@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 // Without SSE2 (arm64), or with MK5_BICUBIC_SCALAR (the x64 proof of the scalar path), the same integers lane by lane.
 #if defined(__SSE2__) && !defined(MK5_BICUBIC_SCALAR)
 #define MK5_BICUBIC_SSE2 1
@@ -56,6 +57,11 @@ template<class Row> void ForRows(unsigned count,Row&& row,unsigned least=kBandRo
     const auto run=[&](unsigned band){for(unsigned y=count*band/bands;y<count*(band+1)/bands;++y)row(y);};
     if(bands<2){run(0);return;}
     RowWorkers::Get().Run(bands,[](void* with,unsigned band){(*static_cast<decltype(run)*>(with))(band);},const_cast<void*>(static_cast<const void*>(&run)));
+}
+// Run-ahead's snapshot (mk2::state::Snapshot::copy), some 17 MB each way: the big blocks on several threads.
+inline void CopyBlock(void* to,const void* from,size_t size){
+    constexpr size_t kPart=size_t(1)<<17;const auto part=[&](unsigned k){const size_t at=k*kPart;std::memcpy(static_cast<uint8_t*>(to)+at,static_cast<const uint8_t*>(from)+at,std::min(kPart,size-at));};
+    if(size<2*kPart)std::memcpy(to,from,size);else ForRows(unsigned((size+kPart-1)/kPart),part,1);
 }
 
 struct CubicTap {

@@ -1,4 +1,5 @@
 """The compiler's local include closure must be sealed by native observations."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import unittest
@@ -14,21 +15,28 @@ class NativeDependencyTests(unittest.TestCase):
         self.assertFalse(observed['passed'])
         sealed=observed['sources']
         from tools.setup import mk2   # generated page units carry their source-tree name in the identity
-        sources=[mk2.source(name).as_posix() for name in sealed if name.endswith('.cpp')]
-        result=quality.command([quality.DEFAULT_CC,'-std=c++17','-Inative/include',
-            '-MM','-MT','native-dependencies',*sources],quality.ROOT,
-            cwd=quality.ROOT,env=native.environment(),timeout=30)
-        self.assertTrue(result['passed'],result['stdout'])
-        self.assertEqual(result['discarded_output_bytes'],0)
+        units=[mk2.source(name) for name in sealed if name.endswith('.cpp')]
+        # One command per source of the tree, side by side: quality.command adds the generated units to the one that
+        # includes their driver.
+        sources=[unit.as_posix() for unit in units if not unit.is_relative_to(quality.ROOT/'generated')]
+        def closure(source):
+            return quality.command([quality.DEFAULT_CC,'-std=c++17','-Inative/include',
+                '-MM','-MT','native-dependencies',source],quality.ROOT,
+                cwd=quality.ROOT,env=native.environment(),timeout=30)
         import shlex   # make-escaped spaces in the absolute generated/ include paths
-        tokens=shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' '))
+        tokens=[]
+        with ThreadPoolExecutor(4) as pool:
+            for result in pool.map(closure,sources):
+                self.assertTrue(result['passed'],result['stdout'])
+                self.assertEqual(result['discarded_output_bytes'],0)
+                tokens+=shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' '))
         def named(path):   # generated includes carry their former source-tree name (native/mk2/<name>)
             if path.parent.parent.as_posix().endswith('generated/mk2'):return 'native/mk2/'+path.name
             return path.relative_to(quality.ROOT).as_posix()
         paths=[(quality.ROOT/token).resolve() for token in tokens if token!='native-dependencies:']
         # toolchain files -MM still lists (Apple clang: the SDK's SDKSettings.json) are no source of the game
         dependencies={named(path) for path in paths if path.is_relative_to(quality.ROOT)}
-        self.assertTrue(dependencies)
+        self.assertEqual({named(unit.resolve()) for unit in units}-dependencies,set(),'a sealed source was not read')
         self.assertEqual(sorted(dependencies-set(sealed)),[],
                          'Native source identity omits compiler dependencies')
 

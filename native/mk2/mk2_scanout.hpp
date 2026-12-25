@@ -383,6 +383,7 @@ class Scanout {
     // then its scenery. Three things of the arcade's would show between the painted stages: the flash's soft sides, the
     // page the game is still wiping (a frame of scraps: the one before stays), and the colour of the page (its sky's).
     mk2doors::Picture end_;bool no_vents_=false;
+    std::tuple<mk2art::Frame,mk2art::Frame,unsigned,mk2select::Follow,decltype(held_),mk5look23::Look,mk2doors::Picture,mk2doors::Picture,mk2doors::Picture> kept_;   // as Fields lists them
     template<class Touched> bool PlainSides(Touched&& touched){
         constexpr size_t W=kWideWidth,M=mk5wide::kWideMargin;if(!remastered_||mode_!=kEndMode)return false;
         const uint32_t plain=wide_work_[size_t(height_/2)*W+M];size_t n=0;if(!(plain&0xffffff))return false;
@@ -418,6 +419,9 @@ class Scanout {
           s.fighter_work_,s.fighters_,s.shade_,s.frame_shade_,s.fighter_blood_,s.vent_under_,s.look_arena_,s.look_sky_);
         if constexpr(A::reading){s.display_enabled_=std::bitset<289>(enabled);s.look_read_=false;}
         s.WideFields(a);
+        if(a.snapshot){   // what one frame leaves the next beyond the save state: a frame undone (F6) gives it back
+            auto live=std::tie(s.art_,s.art_done_,s.lone_,s.select_,s.held_,s.look_was_,s.before_doors_,s.round_,s.end_);
+            if constexpr(A::reading)live=s.kept_;else s.kept_=live;}
     }
     // Widescreen state (W4), kept when the session captures the wide layer (as BootVideo::WideFields): the composed frame
     // is not state, ComposeWide makes it again from the rest.

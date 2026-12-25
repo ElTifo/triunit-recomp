@@ -20,7 +20,9 @@ bool Mk5Window::Pump(){
 void Mk5Window::Mark(Section){}
 BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     if(impl->closed)throw std::runtime_error("input queried after window close");
-    ++impl->samples;base.in01=impl->input;return base;
+    // MK2_TEST_INPUT_FLIP: these bits change every third sample, so that run-ahead undoes its frames too.
+    static const uint32_t flip=std::getenv("MK2_TEST_INPUT_FLIP")?uint32_t(std::stoul(std::getenv("MK2_TEST_INPUT_FLIP"),nullptr,16)):0;
+    ++impl->samples;base.in01=impl->input^(impl->samples/3&1?flip:0);return base;
 }
 // MK2_TEST_PRESENT_HASHES: one line per presented frame with the FNV-1a of its pixels and backdrop (run-ahead tests) over
 // the 400 columns at its centre (a widescreen frame's arcade columns when its window is centred), over all its columns
@@ -68,6 +70,8 @@ std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){
     return out;
 }
 bool Mk5Window::RunAhead()const{return std::getenv("MK2_TEST_RUN_AHEAD")!=nullptr;}
+// MK2_TEST_BEHIND=1: every frame is late; 2: five late, five on time.
+bool Mk5Window::Behind()const{const char* late=std::getenv("MK2_TEST_BEHIND");return late&&(*late=='1'||(impl->presentations/5&1));}
 bool Mk5Window::Training()const{return std::getenv("MK2_TEST_TRAINING")!=nullptr;}
 uint64_t Mk5Window::frames()const{return impl->presentations;}
 uint64_t Mk5Window::input_events()const{return impl->samples;}

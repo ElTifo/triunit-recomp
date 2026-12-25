@@ -142,7 +142,12 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     mk5hitbox::enabled=window&&window->Training();   // training mode (F8): boxes the strike check tests
     bool stop_requested=false,valid_host_admitted=false,live_boundary_validated=false;
     // Run-ahead (F6): the real frames are held; the frame after each one, run from a snapshot, is shown, then undone.
+    // While the controls stay the ones it ended with, that frame is the next real one: it is kept, with its sound and its
+    // inputs (ahead_sound, ahead_inputs), and nothing runs twice.
     bool hold_frames=false,speculating=false;
+    std::vector<int16_t> ahead_sound;std::vector<std::pair<uint64_t,uint32_t>> ahead_inputs;
+    const auto push_sound=[&](mk5audio::WaveOutSink& to,const int16_t* samples,size_t count){
+        if(speculating)ahead_sound.insert(ahead_sound.end(),samples,samples+count);else to.Push(samples,count);};
     uint64_t raster_tick=0; // the native tick of the last complete raster
     uint32_t last_host_input=0xffffffffu;
     uint64_t provider_requests=0,last_host_input_tick=0,stop_observed_tick=0;
@@ -162,14 +167,14 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
         if(remastered){
             const wchar_t* directory=_wgetenv(L"MK1_MUSIC_DIRECTORY");
             if(!directory || !*directory)throw std::runtime_error("MK2 remastered music directory missing");
-            music=std::make_unique<mk2::RemasteredAudio>(machine->dsp,std::filesystem::path(directory),[&](const int16_t*p,size_t n){if(!speculating)sink->Push(p,n);});
+            music=std::make_unique<mk2::RemasteredAudio>(machine->dsp,std::filesystem::path(directory),[&](const int16_t*p,size_t n){push_sound(*sink,p,n);});
         }
         // 10 ms packets: shorter completion waits on the guest thread, and the 60 ms reserve underruns with 20 ms ones
         // (audio_latency_probe).
         sink=std::make_unique<mk5audio::WaveOutSink>(remastered?2:1,mk5audio::WaveOutPacket::Ms10);
         // The frame pacer holds the queue at its reserve (mk5_timing.hpp) instead of rebasing late frames, which drains it.
         mk5audio::detail::hooks.output_clock=true;
-        if(!remastered)audio=std::make_unique<mk2::OriginalAudio>([&](const int16_t* samples,size_t count) {if(!speculating)sink->Push(samples,count);});
+        if(!remastered)audio=std::make_unique<mk2::OriginalAudio>([&](const int16_t* samples,size_t count) {push_sound(*sink,samples,count);});
         machine->dsp.SetDacObserver([&](uint64_t first,const float* samples,size_t count) {if(music)music->Feed(first,samples,count);else audio->Feed(first,samples,count);});
     }
     const auto source_samples=[&]{return music?music->SourceSamples():audio->SourceSamples();};
@@ -309,7 +314,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
                 window->Mark(Mk5Window::kGame);
                 if(pump_host(tick)) {last_host_input=window->Inputs({0xffffffffu,0xffffffffu}).in01;last_host_input_tick=tick;}
                 window->Mark(Mk5Window::kInput);
-                if(!speculating)replay.Observe(tick,last_host_input);
+                if(speculating)ahead_inputs.emplace_back(tick,last_host_input);else replay.Observe(tick,last_host_input);
                 mk5crash::tick.store(tick,std::memory_order_relaxed);mk5crash::input.store(last_host_input,std::memory_order_relaxed);
                 mk5crash::dsp_pc.store(machine->dsp.pc,std::memory_order_relaxed);
                 return last_host_input;
@@ -320,8 +325,26 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
                 const auto now=continuation.State().ready.cycles,next=(raster_tick+1827925)/16+1;
                 return next>now?next:now+1827925/16;
             };
-            mk2::state::Snapshot ahead;
+            mk2::state::Snapshot ahead;ahead.copy=mk5stage::CopyBlock;
+            const mk2::LiveAudio live_audio{audio.get(),music.get()};
+            const auto fields=[&](auto& a){mk2::state::Session(a,continuation,*machine,scanout,live_audio);};
+            auto host=std::make_tuple(raster_tick,last_host_input,last_host_input_tick,provider_requests);
+            const auto undo_ahead=[&]{   // the frame ahead shown last is not the real one
+                if(!speculating)return;
+                ahead.Load(fields);speculating=false;ahead_sound.clear();ahead_inputs.clear();
+                std::tie(raster_tick,last_host_input,last_host_input_tick,provider_requests)=host;
+            };
+            bool shown=false;   // the last frame shown is the real one already
             while(!stop_requested) {
+                // Late, a frame is kept with the buttons it read, as without run-ahead: undoing it costs one more.
+                const bool kept=shown || (speculating && (window->Behind() || window->Inputs({0xffffffffu,0xffffffffu}).in01==last_host_input));
+                shown=false;
+                if(kept){
+                    speculating=false;
+                    if(!ahead_sound.empty())sink->Push(ahead_sound.data(),ahead_sound.size());
+                    for(const auto& [tick,input]:ahead_inputs)replay.Observe(tick,input);
+                    ahead_sound.clear();ahead_inputs.clear();
+                }else undo_ahead();
                 hold_frames=window->RunAhead();   // the window stops it when the frame does not fit
                 if(!hold_frames) {
                     const auto target=continuation.State().ready.cycles+mk2::live_detail::kRequestCycles;
@@ -331,24 +354,26 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
                     window->Mark(Mk5Window::kOther);
                     continue;
                 }
-                for(const auto real=scanout.frames();!stop_requested && scanout.frames()==real;)
+                for(const auto real=scanout.frames();!kept && !stop_requested && scanout.frames()==real;)
                     continuation=mk2::ResumeValidLiveHost(program,std::move(continuation),*machine,frame_end());
                 window->Mark(Mk5Window::kGame);
                 for(const auto request:window->TakeStateRequests())state_request(request,continuation);
                 if(stop_requested)break;
-                // The next frame with the same live inputs: shown, never heard nor recorded, then undone.
-                const mk2::LiveAudio live_audio{audio.get(),music.get()};
-                const auto fields=[&](auto& a){mk2::state::Session(a,continuation,*machine,scanout,live_audio);};
-                const auto host=std::make_tuple(raster_tick,last_host_input,last_host_input_tick,provider_requests);
-                ahead.Save(fields);speculating=true;mk5hitbox::strikes.clear();   // the shown frame's own
+                // The next frame with the same live inputs: shown, and kept or undone at the top of the loop. Late, it runs
+                // as the real one, without the snapshot (24 MB) that undoing it takes: the time is made up sooner.
+                if(window->Behind()){hold_frames=false;shown=true;}
+                else{
+                    host=std::make_tuple(raster_tick,last_host_input,last_host_input_tick,provider_requests);
+                    ahead.Save(fields);speculating=true;
+                }
+                mk5hitbox::strikes.clear();   // the shown frame's own
                 window->Mark(Mk5Window::kOther);
                 for(const auto real=scanout.frames();!stop_requested && scanout.frames()==real;)
                     continuation=mk2::ResumeValidLiveHost(program,std::move(continuation),*machine,frame_end());
                 window->Mark(Mk5Window::kGame);
-                ahead.Load(fields);speculating=false;
-                std::tie(raster_tick,last_host_input,last_host_input_tick,provider_requests)=host;
                 window->Mark(Mk5Window::kOther);
             }
+            undo_ahead();
             continuation.ValidateBoundary(program,*machine);live_boundary_validated=true;
             return continuation.State().ready;
         }

@@ -171,6 +171,11 @@ Result Exercise(const mk2::Program& program,const std::vector<uint8_t>& rom,cons
     auto other=program;other.sha256=std::string(64,'0');
     refused<std::invalid_argument>([&]{mk2::state::CheckLiveState(other,saved,identity);},"state accepted for another program ROM");
     if(tracks){
+        // Run-ahead (F6): a frame undone gives back the painted stages' blood, which a loaded state starts without.
+        auto& video=const_cast<mk2::BootVideo&>(a.current->State().video);const auto floor=[&]{video.DrawBlood(0,0,0,0x01ff01ff);return video.Pools(0).size();};
+        const auto live=[&](auto& s){mk2::state::Session(s,*a.current,*a.machine,a.scanout,a.Audio());};
+        video.KeepSpill(100,200,false);const auto one=floor();mk2::state::Snapshot ahead;ahead.Save(live);video.KeepSpill(140,200,false);
+        check(one && floor()==one+1,"the splash is not kept on the floor");ahead.Load(live);check(floor()==one,"run-ahead lost the floor's blood");
         // Other user tracks (here only one gain differs): another fingerprint, and the state is refused.
         auto folder=tracks->parent_path()/"other-tracks";WriteTracks(folder,-1);
         mk2::DcsLink link;mk2::AdspBoot dsp(std::vector<uint32_t>(376),link);

@@ -914,6 +914,7 @@ private:
     struct Splash{uint16_t low=0,high=0;int16_t width=0,x=0,y=0;};std::array<Splash,7> landings{};
     std::vector<mk5gore::Stain> spills;std::vector<uint16_t> star,wide_star;   // spills: in the world, not state (a loaded fight starts without them)
     std::array<std::vector<mk5gore::Stain>,2> pools;std::array<mk5gore::Stamp,2> stamps;   // each page's stains (VRAM columns, page lines), none of them covered: the painted stages' (mk5_gore.hpp); made again by each DrawBlood
+    std::tuple<std::vector<mk5gore::Stain>,std::array<std::vector<mk5gore::Stain>,2>,std::vector<uint16_t>,std::vector<uint16_t>> kept_blood;   // as Fields lists them
     std::map<std::tuple<int16_t,int16_t,bool>,BloodStain> blood_stains;
     std::vector<uint16_t> blood_layer;
     std::vector<uint16_t> blood_pen;    // per video RAM word under a stain: the floor of its splash pixel
@@ -930,7 +931,10 @@ private:
           v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
           v.vents,v.wide_vents,v.vent_pen,v.moons,v.wide_moons);
         v.WideFields(a);
-        if constexpr(A::reading){v.spills.clear();for(auto& p:v.pools)p.clear();}   // another fight's
+        if(a.snapshot){   // a frame undone (F6) gives the painted stages' blood back
+            auto live=std::tie(v.spills,v.pools,v.star,v.wide_star);
+            if constexpr(A::reading)live=v.kept_blood;else v.kept_blood=live;
+        }else if constexpr(A::reading){v.spills.clear();for(auto& p:v.pools)p.clear();}   // another fight's
     }
     // Widescreen state (W4), kept when the session has the wide layer: a session without it drops a file's, and one with
     // it starts over from VRAM when the file has none (a state saved without widescreen). The shadow pass never spans a

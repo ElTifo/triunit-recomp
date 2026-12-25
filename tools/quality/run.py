@@ -605,7 +605,7 @@ LONGEST = ("mk2-test_save_state-1", "mk2-test_save_state-5", "test_live_suspend.
            "test_valid_cmos_draw_generator.py", "test_host_runtime.py", "mk2-test_valid_cmos_startup-1", "test_reference.py",
            "mk2-test_valid_cmos_startup-4", "test_first_fight_ops.py",
            "test_start_release.py", "test_save_state.py", "test_architectural_dispatch.py", "test_first_fight_video.py",
-           "test_native_dependencies.py")   # 12 s, nearly all of it waiting
+           "test_native_dependencies.py")   # 6 s, nearly all of it waiting
 SPLIT = {"test_launcher_lifecycle.py": 2, "test_valid_cmos_startup.py": 4, "test_reference.py": 8, "test_architectural_dispatch.py": 6, "test_save_state.py": 5}   # independent tests: this many processes
 PYTHON_ONLY = {"test_reference.py", "test_valid_host_edges.py", "test_valid_cmos_draw_generator.py", "mk2-test_valid_cmos_startup-4"}   # no build: 0.2 to 0.9 GB each measured on 22/12
 FAST_LIMIT = 180   # seconds, the commit battery's target on the user's machine: over it the result says so and where the time went, and stands (25/12/2026)

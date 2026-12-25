@@ -27,6 +27,21 @@ inline uint64_t ProducerDeadline(uint64_t next,uint64_t now,uint64_t interval,bo
  if(!next || ((!output_clock || audio_full) && now>next+interval))next=now;
  return next+interval;
 }
+// Run-ahead guard: the game keeps pace while its audio queue (reserve: percent of its startup reserve, -1 unknown) holds.
+// A frame undone after a button changed costs two and is late, then the next ones, each a little early, make the time up:
+// that is no reason to stop. 4 frames in a row over a quarter frame late, each by a sixteenth more than the one before
+// and with the queue under 75%, or 8 in a row with it under half (a slower loss), mean the speculative frame does not
+// fit: stopped, before any underrun.
+struct AheadGuard {
+ uint64_t late=0;unsigned growing=0,low=0;
+ bool behind=false,stopped=false;   // behind: no time for an undone frame now
+ void Frame(uint64_t due,uint64_t now,uint64_t interval,int reserve){
+  const uint64_t by=now>due?now-due:0;
+  behind=by>interval/4;growing=behind&&by>late+interval/16?growing+1:0;late=by;
+  low=reserve>=0&&reserve<50?low+1:0;
+  stopped=stopped||low>=8||(growing>=4&&reserve>=0&&reserve<75);
+ }
+};
 struct Cadence {
  uint64_t next=0,interval=1;
  bool due(uint64_t now)const{return now>=next;}

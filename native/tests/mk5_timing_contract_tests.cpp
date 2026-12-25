@@ -21,6 +21,19 @@ int main() {
         need(mk5timing::ProducerDeadline(110, 121, 10, false) == 131, "late standalone rebase");
         static_assert(!mk5timing::MayTear(1,true,false,true)&&mk5timing::MayTear(1,true,false,false));   // VRR: at the monitor's top rate, never; following the game, yes
         static_assert(mk5timing::MayTear(2,true,false,true)&&!mk5timing::MayTear(2,true,true,false)&&!mk5timing::MayTear(2,false,false,false)&&!mk5timing::MayTear(0,true,false,false));
+        const auto guard = [](std::vector<int> late, int reserve) {   // each frame's lateness, of a frame of 1000
+            mk5timing::AheadGuard g;
+            for (int by : late) g.Frame(10000, uint64_t(10000 + by), 1000, reserve);
+            return g;
+        };
+        need(!guard({650, 500, 370, 290, 180, 80, -30, 650, 520, 390, 270}, 66).stopped, "an undone frame made up does not stop run-ahead");
+        need(!guard({110, 180, 250, 320, 390, 200}, 66).stopped, "nor frames a hair late");
+        need(!guard({355, 366, 379, 432, 491}, 66).stopped, "nor a slow loss, while the audio holds");   // a heavy stretch of a fight, 25/12
+        need(guard({300, 600, 900, 1200}, 66).stopped, "a frame that does not fit does");
+        need(!guard({300, 600, 900, 1200}, 80).stopped, "while the audio holds, not yet");
+        need(guard({0, 0, 0, 0, 0, 0, 0, 0}, 40).stopped && !guard({0, 0, 0, 0, 0, 0, 0}, 40).stopped, "nor may the audio drain");
+        need(guard({300, 600, 900, 1200, -10}, 66).stopped, "stopped for the session");
+        need(guard({260}, 66).behind && !guard({250}, 66).behind && !guard({900, 100}, 66).behind, "late by over a quarter frame: no undoing");
         mk5timing::Cadence cadence;
         cadence.interval = 10;
         cadence.presented(100);

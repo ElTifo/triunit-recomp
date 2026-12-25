@@ -169,7 +169,7 @@ struct Mk5Window::Impl {
     mk5controls::Config controls;mutable std::array<mk5controls::Socd,2> socd{};mutable unsigned pads=0;
     std::vector<Mk5Window::StateRequest> requests;
     uint64_t frames=0,events=0,displayed=0,coalesced=0,late_frames=0;unsigned hitch_lines=0;
-    uint64_t frequency=0,interval=0,next_due=0,work_from=0;unsigned ahead_low=0,ahead_late=0;bool ahead_stopped=false;
+    uint64_t frequency=0,interval=0,next_due=0,work_from=0;mk5timing::AheadGuard ahead_guard;
     mk5timing::Stats producer_timing,work_timing;
     mk5training::History history;std::vector<uint32_t> overlay;
     std::array<unsigned,4> viewport{};
@@ -1144,12 +1144,7 @@ struct Mk5Window::Impl {
         if(!(legacy_pacing&&mk5audio::GameAudioUsesOutputClock())){
             // The native raster clock and the run-ahead guard of mk5_window.cpp's present_frame, in clock_ns.
             uint64_t now=clock_ns();
-            if(controls.runAhead&&!ahead_stopped&&frames>=60){
-                const int reserve=mk5audio::output_reserve_percent;
-                ahead_late=next_due>now?0:ahead_late+1;
-                ahead_low=reserve>=0&&reserve<50?ahead_low+1:0;
-                ahead_stopped=ahead_low>=8||(ahead_late>=4&&reserve>=0&&reserve<75);
-            }
+            if(controls.runAhead&&frames>=60)ahead_guard.Frame(next_due,now,interval,mk5audio::output_reserve_percent);
             if(next_due>now){wait_until(next_due);now=clock_ns();}
             const bool output_clock=mk5audio::GameAudioUsesOutputClock();const int reserve=mk5audio::output_reserve_percent;
             next_due=mk5timing::ProducerDeadline(next_due,now,mk5timing::ProducerInterval(interval,output_clock,reserve),output_clock,reserve>=100);
@@ -1190,7 +1185,8 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     base.in01=mk5controls::shared(held[0],held[1],base.in01,true);
     return base;
 }
-bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&!impl->ahead_stopped;}
+bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&!impl->ahead_guard.stopped;}
+bool Mk5Window::Behind()const{return impl->ahead_guard.behind;}
 bool Mk5Window::Training()const{return impl->controls.training;}
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,const std::vector<uint32_t>& backdrop,
                         const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame& draws,
@@ -1220,7 +1216,7 @@ std::string Mk5Window::presentation_json(bool)const{
     s<<"{\"renderer\":\"SDL_GPU-"<<SDL_GetGPUDeviceDriver(i.device)<<"\",\"video_driver\":\""<<SDL_GetCurrentVideoDriver()<<"\""
      <<",\"present_mode\":\""<<i.present_mode<<"\",\"fullscreen_start\":"<<(i.fullscreen?"true":"false")
      <<",\"gamepads_connected\":"<<i.pads<<",\"native_frame_ms\":18.27925"
-     <<",\"run_ahead\":\""<<(!i.controls.runAhead?"off":i.ahead_stopped?"stopped":"on")<<"\""
+     <<",\"run_ahead\":\""<<(!i.controls.runAhead?"off":i.ahead_guard.stopped?"stopped":"on")<<"\""
      <<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()
      <<",\"producer_intervals\":"<<i.producer_timing.json()<<",\"producer_work_ms\":"<<i.work_timing.json()<<",\"late_frames\":"<<i.late_frames<<",\"hitch_lines\":"<<i.hitch_lines
      <<",\"submitted_frames\":"<<i.frames<<",\"displayed_frames\":"<<i.displayed<<",\"coalesced_host_frames\":"<<i.coalesced

@@ -2,6 +2,7 @@
 // the presentation only (the arcade raster and the Original edition untouched), the moons over their anchors' boxes, a
 // black sky following the key palette's fade, the look of a pixel only the wide layer shows. Invented colours, no ROM byte.
 #include "../mk2/mk2_scanout.hpp"
+#include "../mk2/mk2_state_io.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -561,8 +562,30 @@ void art_in_the_scanout() {
 }
 }
 
+// Run-ahead (F6): a frame run from a snapshot and undone leaves the painted stage's clock and the frame held between two
+// rounds as they were (the blood on its floor: mk2_save_state_tests).
+void undone_frame() {
+    const uint32_t was = mk5stage::gpu_stages.load(); mk5stage::gpu_stages = was | 1u << (mk5stage::kStages2 + unsigned(mk2art::Stage::armory) - 1);
+    for (const bool wide : {false, true}) {
+        std::vector<uint32_t> ticks[2], shown[2];
+        for (const int ahead : {0, 1}) {
+            Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics; b.Palette(0x21, 0xffabd790, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffabf580, {0, 0x0c63, 0x5294});
+            for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102;
+            mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation();
+            mk2::state::Snapshot kept; const auto fields = [&](auto& a) { a(b.video, s); };
+            for (int k = 0; k < 6; ++k) {
+                if (ahead) { kept.Save(fields); b.Frame(s); kept.Load(fields); }
+                if (k == 4) b.Mode(6);
+                b.Frame(s); const auto& f = wide ? s.wide_fighter_frame() : s.fighter_frame(); const auto& p = wide ? s.wide_presentation() : s.presentation();
+                ticks[ahead].push_back(f.dressing.stage.arena ? f.dressing.stage.tick : 0); shown[ahead].insert(shown[ahead].end(), p.begin(), p.end());
+            }
+        }
+        check(ticks[0].back() > 0 && ticks[0] == ticks[1], "run-ahead: the stage's clock counts a frame once"); check(shown[0] == shown[1], "run-ahead: the frames are the same");
+    }
+    mk5stage::gpu_stages = was;
+}
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

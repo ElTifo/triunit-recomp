@@ -293,10 +293,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     // Run-ahead (F6): each real frame is held; the frame after it, run from a snapshot, is shown, then undone.
                     const bool run_ahead=prepared_window&&prepared_window->RunAhead()&&host.audio&&host.gain&&screen;
                     mk2::state::Snapshot ahead;
-                    ahead.copy=[](void* to,const void* from,size_t size){   // 17 MB each way: the big blocks on several threads
-                        constexpr size_t kPart=size_t(1)<<17;const auto part=[&](unsigned k){const size_t at=k*kPart;std::memcpy(static_cast<uint8_t*>(to)+at,static_cast<const uint8_t*>(from)+at,std::min(kPart,size-at));};
-                        if(size<2*kPart)std::memcpy(to,from,size);else mk5stage::ForRows(unsigned((size+kPart-1)/kPart),part,1);
-                    };
+                    ahead.copy=mk5stage::CopyBlock;
                     // Training mode (F8): the window draws the inputs and the boxes the strike check tests (mk5_hitbox.hpp).
                     mk5hitbox::enabled=prepared_window&&prepared_window->Training();
                     const auto boxes=[&]{mk5hitbox::Capture(mk5hitbox::kMk1,m.ram);return mk5hitbox::Take();};

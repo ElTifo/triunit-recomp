@@ -143,19 +143,27 @@ class RunAheadTests(unittest.TestCase):
             remastered={'MK1_MUSIC_MODE':'remastered','MK1_MUSIC_DIRECTORY':str(scratch/'tracks')}
             for edition,extra in (('original',{'MK1_MUSIC_MODE':'original'}),('remastered',remastered),
                                   ('widescreen',dict(remastered,MK2_WIDESCREEN='1'))):
-                def session(ahead):
+                def session(ahead,flip=None,behind=None):
                     flags=dict(extra,MK2_TEST_PRESENT_HASHES='1',MK2_TEST_PCM_HASHES='1',MK2_TEST_CLOSE_AFTER_SAMPLES='400')
                     if ahead:flags['MK2_TEST_RUN_AHEAD']='1'
+                    if flip:flags['MK2_TEST_INPUT_FLIP']=flip
+                    if behind:flags['MK2_TEST_BEHIND']=behind
                     result=q.command(argv,scratch,cwd=scratch,timeout=300,output_limit=4<<20,env=dict(env,**flags))
                     out=result['stdout']
                     # As WindowStateTests: the session ends at the profile guard of the test window, after the live loop.
                     self.assertEqual((result['exit_code'],'native profile requires unambiguous presentation metrics' in out),(1,True),
                                      [l[:300] for l in out.splitlines() if 'cmos_hex' not in l][-20:])
                     return out
-                off,on=session(False),session(True)
+                with ThreadPoolExecutor(6)as pool:   # frames kept, and (an input the game does not read, coming and going) undone
+                    off,on,undone,pressed,behind,mixed=pool.map(lambda x:session(*x),((False,),(True,),(True,'80000000'),(False,'00001000'),(True,'00001000','1'),(True,'80000000','2')))
                 # All the columns (a widescreen frame's 534 included) of each shown frame and its backdrop.
                 shown=lambda out:[json.loads(l)['all'] for l in out.splitlines() if l.startswith('{"present"')]
                 frames=shown_ahead(self,shown(off),shown(on));checkpoints=same_pcm(self,off,on)
+                shown_ahead(self,shown(off),shown(undone));same_pcm(self,off,undone)
+                shown_ahead(self,shown(off),shown(mixed));same_pcm(self,off,mixed)
+                shown_ahead(self,shown(pressed),shown(behind));same_pcm(self,pressed,behind)   # late: kept with the buttons it read (these the game reads)
+                if edition=='widescreen':   # from frame 193 on; the Original's opening shows no button
+                    self.assertTrue(any(a!=b for a,b in zip(shown(pressed),shown(off))),'the button changes no picture: nothing is proven')
                 print(edition,'frames compared',frames,'PCM checkpoints',checkpoints)
         self.assertFalse(cleanup['exists_after'])
 

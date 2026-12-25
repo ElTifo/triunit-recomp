@@ -29,6 +29,8 @@ public:
     void Mark(Section section);
     // Run-ahead (launcher CONTROLS, MK1_CONTROLS): the loop presents the frame after the current one, run speculatively.
     bool RunAhead()const;
+    // The last frame was late: no time to undo one (a changed button enters the next).
+    bool Behind()const;
     // Training mode (launcher CONTROLS): Present draws the input history and the boxes it is given over the image.
     bool Training()const;
     void Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
