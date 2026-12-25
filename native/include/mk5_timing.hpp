@@ -31,15 +31,22 @@ inline uint64_t ProducerDeadline(uint64_t next,uint64_t now,uint64_t interval,bo
 // A frame undone after a button changed costs two and is late, then the next ones, each a little early, make the time up:
 // that is no reason to stop. 4 frames in a row over a quarter frame late, each by a sixteenth more than the one before
 // and with the queue under 75%, or 8 in a row with it under half (a slower loss), mean the speculative frame does not
-// fit: stopped, before any underrun.
+// fit: stopped, before any underrun. Only frames whose loop asked for one ahead count: the opening's hitches, before MK2's
+// loop begins, are not run-ahead's. A loop that asks Behind drops run-ahead's whole cost while late, so its lateness is
+// not run-ahead's either (another program on the same core): only the audio queue stops it.
 struct AheadGuard {
  uint64_t late=0;unsigned growing=0,low=0;
  bool behind=false,stopped=false;   // behind: no time for an undone frame now
+ bool asked=false,sheds=false;
+ bool Ask(){asked=true;return !stopped;}
+ bool Behind(){sheds=true;return behind;}
  void Frame(uint64_t due,uint64_t now,uint64_t interval,int reserve){
+  if(!asked)return;
+  asked=false;
   const uint64_t by=now>due?now-due:0;
   behind=by>interval/4;growing=behind&&by>late+interval/16?growing+1:0;late=by;
   low=reserve>=0&&reserve<50?low+1:0;
-  stopped=stopped||low>=8||(growing>=4&&reserve>=0&&reserve<75);
+  stopped=stopped||low>=8||(!sheds&&growing>=4&&reserve>=0&&reserve<75);
  }
 };
 struct Cadence {

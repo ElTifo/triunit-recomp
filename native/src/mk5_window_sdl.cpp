@@ -1185,8 +1185,8 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     base.in01=mk5controls::shared(held[0],held[1],base.in01,true);
     return base;
 }
-bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&!impl->ahead_guard.stopped;}
-bool Mk5Window::Behind()const{return impl->ahead_guard.behind;}
+bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&impl->ahead_guard.Ask();}
+bool Mk5Window::Behind()const{return impl->ahead_guard.Behind();}
 bool Mk5Window::Training()const{return impl->controls.training;}
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,const std::vector<uint32_t>& backdrop,
                         const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame& draws,

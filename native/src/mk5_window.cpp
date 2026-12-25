@@ -2257,8 +2257,8 @@ void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigne
 void Mk5Window::Keep(const mk5draw::Frame& draws){present_frame(impl.get(),{},0,0,{},{},draws,[](auto&,bool){},true);}
 void Mk5Window::Frontier(uint32_t pc){if(impl->hwnd)PostMessageW(impl->hwnd.load(),kFrontier,pc,0);}
 uint64_t Mk5Window::frames()const{return impl->frames;}
-bool Mk5Window::RunAhead()const{return impl->controls.runAhead && !impl->ahead_guard.stopped;}
-bool Mk5Window::Behind()const{return impl->ahead_guard.behind;}
+bool Mk5Window::RunAhead()const{return impl->controls.runAhead && impl->ahead_guard.Ask();}
+bool Mk5Window::Behind()const{return impl->ahead_guard.Behind();}
 bool Mk5Window::Training()const{return impl->controls.training;}
 uint64_t Mk5Window::input_events()const{return impl->events;}
 bool Mk5Window::GraphicsValidationEnabled()const{return impl->validate_graphics;}
