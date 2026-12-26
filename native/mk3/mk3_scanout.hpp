@@ -32,10 +32,12 @@
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
@@ -119,8 +121,9 @@ struct Scanout {
     std::function<std::array<int, 2>()> look_camera;
     std::function<bool()> look_stage;   // an arena is on the screen (mk3::wide::OnStage; unset: yes): else no picture behind it, but a painted stage stays, where it stood, until its pixels go (the continue screen's doors close over it)
     std::array<int, 2> camera_{}, stood_{};   // stood_: the camera of the page shown, the VBLANK before's
+    std::optional<std::array<int, 2>> built_;   // the camera the last page was drawn with (Built): a blow's shake moves the game's own after that, a frame before it shows; unset (no host tells): the game's own
     int rose_ = 0;   // its column before an uppercut's passage set it (mk3art::Hand)
-    std::tuple<mk3art::Frame, std::vector<FloorBlood::Splash>, std::array<int, 2>, std::array<int, 2>, int> kept_;   // as Fields (mk3_save_state.hpp) lists them
+    std::tuple<mk3art::Frame, std::vector<FloorBlood::Splash>, std::array<int, 2>, std::array<int, 2>, int, std::optional<std::array<int, 2>>> kept_;   // as Fields (mk3_save_state.hpp) lists them
     // The emissives (mk5look23::kEmitKeys3 and kProjectiles3, HDR ARCADE): the frame's, read at Present by look_slot alone (Original too); per
     // visible pixel, 1 over an emissive pen not under a stain, and the wide frame's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;
@@ -184,6 +187,9 @@ struct Scanout {
         const size_t n = size_t(kWideWidth) * kFrameHeight;
         wide_pens.assign(n, kWideBlank); wide_source.assign(n, kBlank); wide_blood.assign(n, 0); wide_frame.assign(n, 0xff000000u);
     }
+    // Run-ahead (F6): this frame is run again after a button changed and the one after it is shown in its place. Only what the
+    // next frames read is kept up, no picture is made: `frame`, `presentation`, the fighters and the wide frame stay the last shown one's.
+    bool unseen = false;
     void WideLine(int y, bool on, size_t row_base, unsigned col, const std::vector<uint16_t>& vram) {
         const auto& layer = *wide;
         const bool have = on && layer.Enabled() && (col & 0x1ff) == unsigned(mk5wide::kMargin);   // the row's low bits ride above the tap
@@ -243,18 +249,22 @@ struct Scanout {
         }
         if (have) layer.AuditRow(wide_audit_work, unsigned(row_base >> 9));
     }
+    // The picture's rows, shared out among the game's thread and its helpers: each row is written by one of them alone.
+    template<class Row> static void Rows(Row&& row) { mk5stage::ForRows(unsigned(kFrameHeight), row, mk5stage::kBandRows / 2, mk5stage::RowWorkers::Game); }
     void PresentWide(const mk5blood::Shade& shade) {
-        bool soft = false;
-        unsigned dim = 0;   // 0: not measured yet
+        std::atomic<bool> softs{false};
+        std::atomic<unsigned> dims{0};   // 0: not measured yet
         const auto faded = [&](unsigned c) {
-            if (!dim) dim = wide_dim ? std::max(1u, wide_dim()) : 256u;
+            unsigned dim = dims.load(std::memory_order_relaxed);
+            if (!dim) dims = dim = wide_dim ? std::max(1u, wide_dim()) : 256u;
             return dim >= 256 ? uint16_t(c) : uint16_t(((c >> 10 & 31) * dim >> 8) << 10 | ((c >> 5 & 31) * dim >> 8) << 5 | ((c & 31) * dim >> 8));
         };
-        for (size_t i = 0; i < wide_frame.size(); ++i) {
+        Rows([&](unsigned y) { uint32_t flags = 0; for (size_t i = size_t(y) * kWideWidth, end = i + kWideWidth; i < end; ++i) {
             const uint32_t code = wide_pens[i] & ~kWideFlags;
-            soft |= (wide_pens[i] & kWideSoftFlag) != 0;
+            flags |= wide_pens[i];
             wide_frame[i] = 0xff000000u | (code < 0x8000 ? colours[code] : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
-        }
+        } if (flags & kWideSoftFlag) softs.store(true, std::memory_order_relaxed); });
+        const bool soft = softs;
         // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown sharp and dimmed.
         if (soft) mk5wide::SoftBackdropSides(wide_frame.data(), unsigned(kFrameHeight), [&](size_t i) { return (wide_pens[i] & kWideSoftFlag) != 0; });
         // A page with soft sides whose margins already hold what each arcade line ends in (the game filled it whole: a
@@ -299,8 +309,8 @@ struct Scanout {
         // shortcut: a menu's soft sides (SoftMargins) keep their pens' marks; no emissive arena shows them.
         const bool lit = emissive.size() == frame.size();
         wide_emissive.assign(lit ? n : 0, 0);
-        for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y)
-            for (size_t x = 0, arcade = y * kFrameWidth; x < size_t(kWideWidth); ++x, ++i) {
+        Rows([&](unsigned y) {
+            for (size_t x = 0, arcade = size_t(y) * kFrameWidth, i = size_t(y) * kWideWidth; x < size_t(kWideWidth); ++x, ++i) {
                 const int source = wide_source[i];
                 if (source >= 0) {
                     const size_t a = arcade + size_t(source);
@@ -329,6 +339,7 @@ struct Scanout {
                     if (actor_backdrop) f.backdrop[i] = back;
                 }
             }
+        });
         if (scenery) mk5wide::SeamBackdrop(wide_source.data(), wide_presentation.data(), wide_backdrop.data(), kWideWidth, kFrameHeight);
         if (actor_backdrop) mk5wide::SeamBackdrop(wide_source.data(), f.underlay.data(), f.backdrop.data(), kWideWidth, kFrameHeight);
         for (size_t k = 0; k < f.layers.size(); ++k) { f.layers[k] = fighters.layers[k]; f.layers[k].x += move; }   // the fighters are world
@@ -369,14 +380,14 @@ struct Scanout {
                 uint32_t* back = &backdrop_pens[size_t(top) * kWidth];
                 const size_t base = (rowaddr << 9) & 0x3fe00;
                 if (top == kTop) { gore_ = layers->blood.pools[base >> 17 & 1]; for (auto& [g, slot, object] : gore_) { g.x = int16_t(g.x - int(col & 0x1ff)); g.y = int16_t(g.y - int(rowaddr & 0xff)); } }
-                std::fill(row_blood.begin(), row_blood.end(), uint16_t(0));
+                if (!unseen) std::fill(row_blood.begin(), row_blood.end(), uint16_t(0));
                 // A stain's floor is read where there is one (a byte store in the loop makes every vector be read again).
-                for (int x = heblnk, c = int(col); x < hsblnk; ++x, ++c) {
+                if (!unseen) for (int x = heblnk, c = int(col); x < hsblnk; ++x, ++c) {
                     back[x] = layers->Backdrop(base + (c & 0x1ff), src[c & 0x1ff]);
                     row_blood[x] = layers->blood.At(base + (c & 0x1ff));
                     if (row_blood[x]) back[x] = FloorBlood::kMark | (row_blood[x] & 0x7fffu);
                 }
-                for (int x = heblnk, c = int(col); x < hsblnk; ++x, ++c) if (row_blood[x]) {
+                if (!unseen) for (int x = heblnk, c = int(col); x < hsblnk; ++x, ++c) if (row_blood[x]) {
                     row_floor_pen[x] = layers->blood.Pen(base + (c & 0x1ff)); row_floor[x] = layers->blood.Floor(base + (c & 0x1ff));
                 }
             }
@@ -384,6 +395,7 @@ struct Scanout {
         } else heblnk = hsblnk = kRight + 1;
         for (int x = kLeft; x < heblnk && x <= kRight; ++x) dest[x] = kBlackPen;
         for (int x = std::max(hsblnk, kLeft); x <= kRight; ++x) dest[x] = kBlackPen;
+        if (unseen) { if (layers) layers->Flush(); return; }
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             uint32_t* back = &backdrop_pens[size_t(top) * kWidth];
@@ -420,14 +432,25 @@ struct Scanout {
 
     // vblank_begin -> frame_update: the visible area through the palette (xRGB_555, pal5bit expansion).
     std::chrono::steady_clock::time_point present_from{};   // for the slow frames' record (mk3_preview_main.cpp), not state
+    void ReadCamera() { if (layers && look_rom && look_camera) { stood_ = camera_; if (!look_stage || look_stage() || !art_) camera_ = built_ ? *built_ : look_camera(); } }
+    void Built() { if (look_camera) built_ = look_camera(); }   // the host, as the game begins to draw a page (mk3::wide::kQueueReset)
+    void ReadArt(const std::vector<uint16_t>& palette) {
+        art_.Read(look_slot && look_rom && look_camera && (!look_stage || look_stage() || art_) ? stages : 0, look_slot, look_rom, palette); layers->blood.liquid = bool(art_);
+        if (!art_.Apart(stood_[1])) rose_ = stood_[0];
+    }
     void Present(const std::vector<uint16_t>& palette) {
         present_from = std::chrono::steady_clock::now();
+        if (unseen) {
+            ReadCamera(); if (layers) ReadArt(palette);
+            ++frames;
+            if (presented) presented(*this);
+            return;
+        }
         const uint32_t* colour = Colours(palette);   // a pen is a palette entry or kBlackPen
-        for (int y = 0; y < kFrameHeight; ++y)
-            for (int x = 0; x < kFrameWidth; ++x) {
-                const uint16_t pen = pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)];
-                frame[size_t(y) * kFrameWidth + x] = colour[pen];
-            }
+        Rows([&](unsigned y) {
+            const uint16_t* const row = &pens[size_t(y + kTop) * kWidth + size_t(kLeft)];
+            for (size_t x = 0; x < size_t(kFrameWidth); ++x) frame[size_t(y) * kFrameWidth + x] = colour[row[x]];
+        });
         mk5blood::Shade shade;
         emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, mk5look23::kProjectiles3, look_slot) : mk5look23::Emits{};
         if (art_.stage >= mk3art::Stage::graveyard) emit_.scene = {};   // painted: its lights are its own, not where the arcade's shine
@@ -448,7 +471,7 @@ struct Scanout {
                 }
             }
         } else emissive.clear();
-        if (layers && look_rom && look_camera) { stood_ = camera_; if (!look_stage || look_stage() || !art_) camera_ = look_camera(); }
+        ReadCamera();
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
@@ -478,27 +501,29 @@ struct Scanout {
                         to[x] = rgb(pen) | (was[i] & flag ? kSceneryRgb : 0);
                 }
             };
-            for (size_t y = 0; y < size_t(kFrameHeight); ++y) {   // a row of both, while its pens are at hand
+            Rows([&](unsigned line) { const size_t y = line;   // a row of both, while its pens are at hand
                 const uint32_t *const row_pens_ = shown_pens + y * kFrameWidth, *const behind = &backdrop_pens[(y + kTop) * kWidth + kLeft];
                 uint32_t *const row = shown + y * kFrameWidth, *const back = &backdrop[y * kFrameWidth];
                 for (size_t x = 0; x < size_t(kFrameWidth); ++x) row[x] = rgb(row_pens_[x]);
                 under(back, behind, DmaLayers::kScenery, y);
-            }
+            });
             fighter_work.Complete(frames + 1, fighters);
             if (fighters.serial) {
-                for (size_t y = 0; y < size_t(kFrameHeight); ++y) {
-                    const size_t at = y * kFrameWidth;
+                Rows([&](unsigned y) {
+                    const size_t at = size_t(y) * kFrameWidth;
                     if (!fighters.underlay.empty()) under(&fighters.underlay[at], &fighters.underlay[at], 0, y);
                     if (!fighters.backdrop.empty()) under(&fighters.backdrop[at], &fighters.backdrop[at], kSceneryRgb, y);
-                }
+                });
                 for (auto& l : fighters.layers) for (uint32_t& v : l.pixels) if (v >> 24) v = 0xff000000u | rgb(v);
             }
-            art_.Read(look_slot && look_rom && look_camera && (!look_stage || look_stage() || art_) ? stages : 0, look_slot, look_rom, palette); layers->blood.liquid = bool(art_);
-            if (!art_.Apart(stood_[1])) rose_ = stood_[0];
+            ReadArt(palette);
+            if (wide && wide_present) fighters.dressing.stage.arena = 0;   // the window paints the wide frame's
+            else {
             mk3art::Hand(art_, kFrameWidth, kFrameHeight, stood_[0], rose_, mk5wide::kWideMargin, [](int, int) { return 0; }, art_.Fall(stood_[1]), uint32_t(frames), colour, [&](size_t i) { return StageDot(i); }, fighters.dressing.stage);
             lamps_[0].Find(fighters.dressing.stage, kFrameWidth, mk5wide::kWideMargin);
-            if (!wide) sides_.Keep(art_, kFrameWidth, kFrameHeight, 0, kFrameWidth, fighters.dressing.stage);
+            sides_.Keep(art_, kFrameWidth, kFrameHeight, 0, kFrameWidth, fighters.dressing.stage);
             Bleed(fighters, presentation_pens, kFrameWidth, 0);
+            }
         }
         if (wide) PresentWide(shade);
         ++frames;

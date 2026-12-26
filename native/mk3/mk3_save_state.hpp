@@ -36,13 +36,15 @@ template<class A> void Fields(A& a, AdspAccess& x) { a(x.boot, x.cycle, x.pc, x.
 template<class A> void Fields(A& a, HostEvent& e) { a(e.kind, e.write_ns, e.end_ns, e.value, e.slice_min_ns, e.slice_max_ns); }
 template<class A> void Fields(A& a, DacBlock& d) { a(d.ns, d.boot, d.cycle, d.address, d.step, d.first, d.count, d.sample_ns, d.arm); }
 template<class A> void Fields(A& a, Scanout& s) {
+    if (a.snapshot) {   // run-ahead's: taken as a frame ends, so what every frame makes anew before it reads it (the pictures, the lines taken) stays out; what one frame leaves the next is in
+        a(s.pens, s.last_partial_scan, s.frames, s.lines, s.look_arena, s.look_sky);
+        auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_, s.built_);   // beyond the save state
+        if constexpr (A::reading) live = s.kept_; else s.kept_ = live;
+        return;
+    }
     a(s.pens, s.frame, s.last_partial_scan, s.frames, s.lines, s.fighter_work, s.fighters, s.backdrop_pens, s.backdrop,
       s.presentation_pens, s.presentation_floor_pen, s.presentation_floor, s.presentation, s.look_arena, s.look_sky);
     s.WideFields(a);
-    if (a.snapshot) {   // what one frame leaves the next beyond the save state: a frame undone (F6) gives it back
-        auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_);
-        if constexpr (A::reading) live = s.kept_; else s.kept_ = live;
-    }
 }
 template<class A> void Fields(A& a, DmaSource& s) { a(s.producer, s.list, s.scroll, s.routine, s.object, s.appender, s.bound); }
 template<class A> void Fields(A& a, DmaQueue& q) { a(q.list, q.scroll, q.routine, q.direct, q.staged, q.appended); }

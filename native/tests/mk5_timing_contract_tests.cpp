@@ -16,6 +16,7 @@ int main() {
         need(mk5timing::ProducerInterval(6400, true, 100) == 6500, "a full audio queue slows the producer");
         need(mk5timing::ProducerInterval(6400, true, 85) == 6400, "a queue under its reserve keeps the native interval");
         need(mk5timing::ProducerInterval(6400, true, 71) == 6300, "a draining queue speeds the producer");
+        need(mk5timing::ProducerInterval(6400, true, 49) == 6000, "a queue under half makes the reserve up at once");
         need(mk5timing::ProducerInterval(6400, true, -1) == 6400 && mk5timing::ProducerInterval(6400, false, 100) == 6400, "no output clock: native");
         need(mk5timing::ProducerDeadline(110, 120, 10, false) == 120, "exact standalone boundary");
         need(mk5timing::ProducerDeadline(110, 121, 10, false) == 131, "late standalone rebase");

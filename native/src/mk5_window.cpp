@@ -2202,7 +2202,7 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
     // Native raster clock, independent of audio packet boundaries. Never skip guest work.
     LARGE_INTEGER now{};QueryPerformanceCounter(&now);
     if(impl->controls.runAhead && impl->frames>=60)
-        impl->ahead_guard.Frame(uint64_t(impl->next_due),uint64_t(now.QuadPart),uint64_t(impl->interval),mk5audio::output_reserve_percent);
+        impl->ahead_guard.Frame(uint64_t(impl->next_due),uint64_t(now.QuadPart),uint64_t(impl->interval),mk5audio::output_guard_percent);
     if(impl->next_due>now.QuadPart){
         arm_pace_timer(impl->pace_timer,impl->next_due-now.QuadPart,impl->frequency);
         if(WaitForSingleObject(impl->pace_timer,INFINITE)!=WAIT_OBJECT_0)throw std::runtime_error("MK5 presentation wait failed");

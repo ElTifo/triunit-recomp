@@ -27,6 +27,8 @@ struct DmaObserver {
     virtual ~DmaObserver() = default;
     virtual void Begin(const DmaDraw&) {}
     virtual void Pixel(size_t /*vram_index*/, uint16_t /*value*/) {}   // every video RAM word the draw stores
+    // n of them side by side from `index` (back: stored from the last to the first), the same as Pixel for each.
+    virtual void Run(size_t index, const uint16_t* values, size_t n, bool back) { for (size_t k = 0; k < n; ++k) { const size_t at = back ? n - 1 - k : k; Pixel(index + at, values[at]); } }
 };
 
 // Last DMA writer of every video RAM word (0 = none since the last Cpu() or Clear()).
@@ -267,6 +269,15 @@ struct DmaLayers : DmaObserver {
         blood.Mask(i);
         fighters.Write(token, i, uint16_t((v & 0x7fff) | (now == DmaClass::Scenery ? 0x8000 : 0)),
                        now == DmaClass::Fighter && stain ? FloorBlood::kMark | (stain & 0x7fffu) : 0);
+    }
+    void Run(size_t i, const uint16_t* v, size_t n, bool back) override {
+        if (token.owner) { DmaObserver::Run(i, v, n, back); return; }
+        const auto at = ptrdiff_t(i);
+        std::copy_n(v, n, stored.begin() + at); pixels[unsigned(now)] += n;
+        std::fill_n(cls.begin() + at, n, uint8_t(uint8_t(now) | shade));
+        if (now == DmaClass::Scenery || now == DmaClass::Clear) std::copy_n(v, n, under.begin() + at);
+        blood.Mask(i, n);
+        fighters.WriteRun(token, i, v, n, now == DmaClass::Scenery ? 0x8000 : 0);
     }
     // CPU stores: the page fill (kPageFill) and the CPU-decoded pictures (kPictureRows) are Scenery; any other CPU
     // store: Cpu (nearest).

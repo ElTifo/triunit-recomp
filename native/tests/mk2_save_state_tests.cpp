@@ -175,7 +175,8 @@ Result Exercise(const mk2::Program& program,const std::vector<uint8_t>& rom,cons
         auto& video=const_cast<mk2::BootVideo&>(a.current->State().video);const auto floor=[&]{video.DrawBlood(0,0,0,0x01ff01ff);return video.Pools(0).size();};
         const auto live=[&](auto& s){mk2::state::Session(s,*a.current,*a.machine,a.scanout,a.Audio());};
         video.KeepSpill(100,200,false);const auto one=floor();mk2::state::Snapshot ahead;ahead.Save(live);video.KeepSpill(140,200,false);
-        check(one && floor()==one+1,"the splash is not kept on the floor");ahead.Load(live);check(floor()==one,"run-ahead lost the floor's blood");
+        const auto under=video.layer_beneath;video.layer_beneath.assign(under.size()+1,0x1234);   // and what the scenery has under the figures
+        check(one && floor()==one+1,"the splash is not kept on the floor");ahead.Load(live);check(floor()==one,"run-ahead lost the floor's blood");check(video.layer_beneath==under,"run-ahead lost the scenery under the figures");
         // Other user tracks (here only one gain differs): another fingerprint, and the state is refused.
         auto folder=tracks->parent_path()/"other-tracks";WriteTracks(folder,-1);
         mk2::DcsLink link;mk2::AdspBoot dsp(std::vector<uint32_t>(376),link);

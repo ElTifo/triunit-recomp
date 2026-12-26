@@ -77,7 +77,14 @@ class RunAheadTests(unittest.TestCase):
             for edition,wide in editions:
                 # --state-test adds the host PCM to every frame line in both runs; its one digest at E is the last line.
                 off,on=(ran[edition,wide,ahead].result() for ahead in ((),('--run-ahead',)))
-                self.assertEqual(on['frames'],off['frames'],'run-ahead changed a real frame line')
+                # A frame run again is never shown and has no picture: its line holds the machine's part alone, and the two after
+                # it have no `flash`, which compares each picture with the two before.
+                gone={f['frame'] for f in on['frames'] if f.get('unseen')};self.assertGreater(len(gone),E//5)
+                def same(f,line):
+                    if f['frame'] in gone:return {k:line.get(k) for k in ('frame','as','cycle','prev','palette','pcm','state','game')}
+                    return {**line,'wide':{**line['wide'],'flash':0}} if 'wide' in line and gone&{f['frame']-1,f['frame']-2} else line
+                self.assertEqual([same(f,f) for f in on['frames']],[same(f,o) for f,o in zip(on['frames'],off['frames'])],'run-ahead changed a real frame line')
+                self.assertEqual(len(on['frames']),len(off['frames']))
                 self.assertTrue(all('pcm' in f and 'state' in f for f in on['frames']) and len({f['pcm'] for f in on['frames']})>1)
                 real={f['frame']:f['rgb'] for f in off['frames']}
                 self.assertEqual([a['ahead'] for a in on['ahead']],[f for f in range(2,E+1) if (f-1)%16])

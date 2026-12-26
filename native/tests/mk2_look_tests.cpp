@@ -91,9 +91,22 @@ void art_floor_row() {
     // A stage's first frame still shows the screen before: dark, nothing of it in front.
     std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kFloorL)); f.fresh = true; hand(mk2art::Stage::tower); check(s.light == 0 && s.fade == 0 && std::none_of(s.kinds.begin(), s.kinds.end(), [](uint8_t k) { return k & mk5stage::kStageFront; }), "art: a stage's first frame is dark");
     f.fresh = false; hand(mk2art::Stage::tower); check(s.light == 1, "art: its second is lit");
-    // The Forest: a letter's dark edge is above row 200, a fighter's shadow falls on the ground from there on, grass and all.
-    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kSkyL | mk2art::kShadeL)); hand(mk2art::Stage::forest);
-    check(s.kinds[size_t(150) * w + 200] != s.kinds[size_t(210) * w + 200], "art: the Forest's ground takes the shadows from row 200 on");
+    // A letter's dark edge is up there; from kGround on that colour is a fighter's shadow, on whatever it falls: a jump's was cut in two where the floor ends.
+    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kWallL | mk2art::kShadeL));
+    for (unsigned stage = 1; stage < unsigned(mk2art::Stage::count); ++stage) { hand(mk2art::Stage(stage));
+        check(s.kinds[size_t(150) * w + 200] & mk5stage::kStageFront && s.kinds[size_t(182) * w + 200] & mk5stage::kStageShadow && s.kinds[size_t(230) * w + 200] & mk5stage::kStageShadow, "art: a jump's shadow is whole up the wall, a letter's edge is no shadow"); }
+}
+// Who falls in the Pit II: the ground nears by the size its stone is drawn at; where he strikes it, only the red of that first page is blood, moved with the blow; then the page is held.
+void art_pit_fall() {
+    constexpr unsigned w = 534, h = 254; std::vector<uint8_t> mask(w * h, uint8_t(17 * mk2art::kFloorL)); std::vector<uint32_t> raw(w * h, 0x00605048u); mk2art::Work work;
+    mk2art::Frame f; f.stage = mk2art::Stage::pit2; f.gpu = true; const mk2art::Planes p{raw.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0};
+    const auto dab = [&](unsigned x, unsigned y, uint32_t c) { raw[y * w + x] = c; mask[y * w + x] = uint8_t(16 * mk2art::kFloorL); };
+    const auto show = [&] { mk2art::Apply(f, p, raw.data(), work); mk2art::Splash(raw.data(), nullptr, f, work); }; const auto deep = [&](unsigned x, unsigned y) { return work.stage.colours[size_t(y) * w + x] >> 24; };
+    f.step = 512; show(); check(work.stage.strike == .5f && work.stage.bolt == 0 && !work.stage.gore, "art: the Pit II's ground, far below");
+    dab(200, 200, 0xffc80000u); f.step = 256 | mk2art::kPitBroken; show(); check(work.stage.strike == 1 && work.stage.bolt == 1 && work.stage.gore && deep(200, 200) == 150 && !deep(201, 200), "art: the red where he struck is blood");
+    dab(300, 60, 0xffc80000u); dab(200, 203, 0xffc80000u); f.sway = 3; show(); check(!deep(300, 60) && deep(200, 203) == 150, "art: red letters over it are none, the blow moves the blood");
+    f.held = true; const auto kinds = work.stage.kinds; mk2art::Apply(f, p, raw.data(), work); check(work.stage.kinds == kinds, "art: that page is held"); dab(20, 100, 0xff123456u); mk2art::Apply(f, p, raw.data(), work);
+    check(work.stage.kinds[100 * w + 20] & mk5stage::kStageFront, "art: the continue's doors close over it");
 }
 // The fight's page, held after it: what the game moves on it stays behind the painted scenery until the next screen comes; then that shows, pixel by pixel.
 void art_held_page() {
@@ -278,7 +291,7 @@ void undone_frame() {
     mk5stage::gpu_stages = was;
 }
 int main() {
-    try { arcade_in_reserve(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); forest_planes(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
+    try { arcade_in_reserve(); art_floor_row(); art_pit_fall(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); forest_planes(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

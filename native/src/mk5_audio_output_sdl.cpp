@@ -61,7 +61,8 @@ struct WaveOutSink::Impl {
    if(underruns<=8)std::clog<<"{\"audio_underrun_sample\":"<<submitted<<",\"producer_gap_ms\":"<<(last_push?now-last_push:0)<<"}\n";}
   last_push=now;
   if(short_target&&submitted>=kSettledFrames){startup_target=short_target;short_target=0;}
-  output_reserve_percent=started?int((submitted-completed)*100/(startup_target*packet_samples)):0;
+  if(started&&submitted>=kSettledFrames&&submitted-completed<=30*kSamplesPerMs)startup_target=policy_target;   // one packet from a hole: the whole reserve again
+  NoteReserve(started,submitted-completed,startup_target*packet_samples);
   const int16_t* out=data;
   if(volume!=100){scaled.resize(count);std::transform(data,data+count,scaled.begin(),[this](int16_t s){return ScaleVolume(s,volume);});out=scaled.data();}
   // Packet by packet, as waveOut fills its slots: a push longer than the queue waits for room one packet at a time.

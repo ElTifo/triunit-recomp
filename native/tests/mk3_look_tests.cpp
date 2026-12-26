@@ -105,6 +105,8 @@ void Painted() {
     Scanout walk; int at = 400; mk5stage::gpu_stages = bit; walk.layers = &r.layers; k.Attach(walk); walk.stages = 1; walk.look_camera = [&] { return std::array<int, 2>{at += 3, 0}; };
     r.Render(walk); r.Render(walk); r.Render(walk); mk5stage::gpu_stages = 0;
     Check(walk.fighters.dressing.stage.wall == at - 3 && walk.fighters.dressing.stage.world == at - 3 - mk5wide::kWideMargin, "painted: walking, the camera of the page shown, not the one after it");
+    Scanout shaken; int high = 0; mk5stage::gpu_stages = bit; shaken.layers = &r.layers; k.Attach(shaken); shaken.stages = 1; shaken.look_camera = [&] { return std::array<int, 2>{400, high}; };
+    high = -10; shaken.Built(); high = -16; r.Render(shaken); r.Render(shaken); Check(shaken.fighters.dressing.stage.fall == 10, "stage: the page stands where the game drew it, not where a blow's shake moved the camera after"); mk5stage::gpu_stages = 0;
     size_t wall = 0, front = 0; bool colours = true;
     for (size_t i = 0; i < s.kinds.size(); ++i) if (s.kinds[i] == mk3art::kWallL) { ++wall; colours &= s.colours[i] == (grey & 0xffffff); } else front += (s.kinds[i] & mk5stage::kStageFront) != 0;
     Check(wall > s.kinds.size() / 2 && colours, "painted: the wall's layer in the arcade's own colours");
@@ -211,17 +213,20 @@ void Passage() {
     }
     const auto& u = rise.fighters.dressing.stage; Check(u.above.arena && u.wall == 173 && u.above.wall == 400, "passage: the game moves the camera to the Street's middle, the Subway's lights stay where it stood");
 }
-// The Pit's lamps are found where the page shows them; cut by the frame's edge (the fall) they stay where they were last whole.
+// The Pit's lamps hang where their plane stands; one seen whole beside it (a finishing move leaves the plane still) says how far that slipped, nothing else does.
 void Hanging() {
     mk3art::Lamps lamps; mk5stage::StagePass s; s.arena = mk5stage::kStages3 + unsigned(mk3art::Stage::pit); constexpr unsigned kW = 400;
-    const auto hang = [&](int first, int rows, int body) {
-        s.kinds.assign(size_t(kW) * 60, mk3art::kFarL);
-        for (int y = 0; y < rows; ++y) for (const int x : {first, first + 133}) for (int c = 0; c < (y < 14 ? 35 : 3); ++c) if (x + c < int(kW)) s.kinds[size_t(y) * kW + size_t(x + c)] = mk3art::kLitL;
+    const auto hang = [&](int wall, int first, int rows, int body) {
+        s.kinds.assign(size_t(kW) * 60, mk3art::kFarL); s.wall = wall; s.head = 0;
+        for (int y = 0; y < rows; ++y) for (const int x : {first, first + 133}) for (int c = 0; c < (y < 14 ? 35 : 3); ++c) if (x + c >= 0 && x + c < int(kW)) s.kinds[size_t(y) * kW + size_t(x + c)] = mk3art::kLitL;
         for (int y = 0; y < 12 && body >= 0; ++y) for (int c = 0; c < 34; ++c) s.kinds[size_t(30 + y) * kW + size_t(body + c)] = mk3art::kLitL | mk5stage::kStageFront;   // of a falling body
         lamps.Find(s, kW, 67); return s.head; };
-    Check(hang(150, 15, -1) == 217 && hang(82, 15, 76) == 149, "lamps: the whole one tells, not the one a body spreads");
-    Check(hang(240, 15, -1) == 307 && hang(240, 5, 100) == 307, "lamps: one past the frame's edge, and cut: where they hung");
-    s.arena = 1; s.head = 5; lamps.Find(s, kW, 67); Check(s.head == 5 && !lamps.held, "lamps: the Pit's alone");
+    Check(hang(400, 115, 15, -1) == 182 && hang(400, 115, 15, 100) == 182, "lamps: where their plane stands, a body before one or not");
+    Check(hang(140, 20, 15, -1) == 247 && lamps.slip == 0, "lamps: another whole one far from there is none of them");
+    Check(hang(400, 120, 15, -1) == 187 && hang(400, 125, 5, 100) == 187 && hang(396, 0, 0, -1) == 188, "lamps: their plane left still: as the last whole one said");
+    s.kinds.assign(s.kinds.size(), mk3art::kFarL); for (int y = 0; y < 15; ++y) for (int c = 0; c < (y < 14 ? 35 : 3); ++c) s.kinds[size_t(y) * kW + size_t(172 + c)] = mk3art::kLitL;
+    lamps.slip = 0; s.wall = 172; s.head = 34; lamps.Find(s, kW, 67); Check(s.head == 239, "lamps: a finishing move begins with them at the arcade's own place");
+    s.arena = 1; s.head = 5; lamps.Find(s, kW, 67); Check(s.head == 5 && !lamps.slip, "lamps: the Pit's alone");
 }
 // The columns a far plane stands off the arcade's place, asked for the page shown (PlaneOff), are those its scroll was moved by (PlaneScroll).
 void PlanesApart() {

@@ -3,6 +3,7 @@
 #include "../include/mk5_stage_bicubic.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -17,7 +18,7 @@ inline constexpr Key kKeys[] = {{Stage::subway, 0xffc32a30, 0, 0xffc39440}, {Sta
     {Stage::soul, 0xffc35390, 6, 0xffc4f230}, {Stage::balcony, 0xffc4f230, 4, 0}, {Stage::belltower, 0xffc3fe70, 7, 0}, {Stage::graveyard, 0xffcc9710, 9, 0},
     {Stage::bridge, 0xffc3d1f0, 5, 0}, {Stage::temple, 0xffc42c60, 8, 0}, {Stage::pit, 0xffc49280, 10, 0}};
 // The planes a stage's shader asks for the place of (uMore.xyz), in thirty-seconds of the camera's way.
-inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 0}};
+inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 8}};
 // An uppercut's passage: the arena above stands kPassage rows up the page, its broken ground going on to kEdge rows over the lower one's first.
 inline constexpr int kPassage = 343, kEdge = 33;
 struct LayerFact { Stage stage; uint32_t palette; Layer layer; };
@@ -152,38 +153,45 @@ template <class Off, class At> void Hand(const Frame& f, unsigned width, unsigne
     if (f.low) s.fall += late; else if (s.above.arena) { s.above.fall += late; s.above.edge += late; }
     const int edge = f.risen && f.above == Stage::none ? foot * int(width) : 0;
     const bool falls = f.stage == Stage::pit && fall < 0;   // the Pit's fall: past its rock, its wall and its blades the wide picture's sides are open, not their neighbour's
-    s.tick = tick; s.light = s.fade = f.light; s.colours.resize(n); s.kinds.resize(n); bool own = false;
-    for (size_t i = 0; i < n; ++i) {
-        const Dot d = dot(i); uint8_t k = (d.pen < 0 && !d.booked) || (f.risen && f.above == Stage::none && (int(i) < edge) != f.low) ? uint8_t(kOut) : d.pen < 0 ? uint8_t(d.booked >> 24) : uint8_t(f.Of(d.pen)); uint32_t c = !k ? 0 : (d.pen < 0 ? d.booked : colours[d.pen]) & 0xffffff;
+    s.tick = tick; s.light = s.fade = f.light; s.colours.resize(n); s.kinds.resize(n);
+    std::atomic<bool> any{false};
+    const bool falling = f.risen && f.above == Stage::none, low = f.low, risen = f.risen;
+    // By value, and its answer returned: a flag written at every pixel beside what the other threads read costs them the cache line each time.
+    const auto lay = [=, &f, &dot, kinds = s.kinds.data(), out = s.colours.data()](size_t i) {
+        const Dot d = dot(i); uint8_t k = (d.pen < 0 && !d.booked) || (falling && (int(i) < edge) != low) ? uint8_t(kOut) : d.pen < 0 ? uint8_t(d.booked >> 24) : uint8_t(f.Of(d.pen)); uint32_t c = !k ? 0 : (d.pen < 0 ? d.booked : colours[d.pen]) & 0xffffff;
         if (const uint32_t by = k && d.pen >= 0 ? f.level[size_t(d.pen >> 8 & 127)] : 0u) c = ((c & 0xff00ff) * by >> 8 & 0xff00ff) | ((c & 0xff00) * by >> 8 & 0xff00);
-        const bool other = d.pen >= 0 && !k; own |= k > kSkyL;
+        const bool other = d.pen >= 0 && !k, own = k > kSkyL;
         if (falls && d.bare) { k = kSkyL; c = 0; }
-        else if (!k && i) { const size_t from = i % width || i < width ? i - 1 : i - width; k = s.kinds[from] & 15; c = s.colours[from]; }
-        s.kinds[i] = uint8_t(k | (d.shade && (!f.risen || k == kFloorL) ? mk5stage::kStageShadow : d.front || other ? mk5stage::kStageFront : 0)); s.colours[i] = c;
-    }
+        else if (!k && i) { const size_t from = i % width || i < width ? i - 1 : i - width; k = kinds[from] & 15; c = out[from]; }
+        kinds[i] = uint8_t(k | (d.shade && (!risen || k == kFloorL) ? mk5stage::kStageShadow : d.front || other ? mk5stage::kStageFront : 0)); out[i] = c;
+        return own;
+    };
+    bool own = false;
+    for (size_t i = 0; i < n; i += width) own |= lay(i);   // a row's first pixel may take the one above's: before the rows, which are shared out
+    mk5stage::ForRows(height, [&](unsigned y) { bool owns = false; for (size_t i = size_t(y) * width + 1, end = i + width - 1; i < end; ++i) owns |= lay(i); if (owns) any.store(true, std::memory_order_relaxed); }, mk5stage::kBandRows / 2, mk5stage::RowWorkers::Game);
+    own |= any;
     if (f.risen) Rise(f, width, height, foot, s);
     if (own) s.arena = mk5stage::kStages3 + unsigned(f.stage);   // else nothing of it on the page: another screen
 }
-// The Pit's two lamps, as the page shows them: their light goes where they hang. The game's camera does not tell it: a stage finishing move leaves their plane still, and at
-// the left end the wide picture sets it apart. A body before one spreads its layer about
-// it, so it is the whole one that tells; in the fall, where the frame's edge and the chain cut both, they stand still. A cache, not state.
+// The Pit's two lamps, as the page shows them: their light and their chains go where they hang. Their plane's place tells it (Hand's `head`), but a stage finishing move
+// leaves that plane still, from the arcade's own place: a whole lamp beside the place told, or the second one, says how far it slipped. A body before one spreads its layer about it, and that is not
+// it: taken for a lamp a hundred columns off, it carried the chains there and back (his play of 26/12). None whole: they keep the last slip. A cache, not state.
 struct Lamps {
-    static constexpr int kWide = 35, kApart = 133, kDots = 493;   // a lamp's columns, the second's first from the first's, a whole one's dots
-    int at = 0; bool held = false;
-    // StagePass::head: the first lamp's first column in the wide frame; `base`: the column of this frame's first.
+    static constexpr int kWide = 35, kApart = 133, kDots = 493, kNear = 12, kHome = 282;   // a lamp's columns, the second's first from the first's, a whole one's dots; how much it slips from a frame to the next; the first's column with the camera at 0
+    int slip = 0;
+    // StagePass::head: from the columns its plane went past the arcade's own to the first lamp's first column in the wide frame; `base`: the column of this frame's first.
     void Find(mk5stage::StagePass& s, unsigned width, int base) {
-        if (s.arena != mk5stage::kStages3 + unsigned(Stage::pit)) { held = false; return; }
-        std::vector<int> sum(width + 1); const int w = int(width);
+        if (s.arena != mk5stage::kStages3 + unsigned(Stage::pit)) { slip = 0; return; }
+        std::vector<int> sum(width + 1); const int w = int(width), place = kHome - (s.wall * kPlanes[int(Stage::pit)][2] >> 5) - s.head;
         for (size_t i = 0; i + width <= s.kinds.size(); i += width) for (unsigned x = 0; x < width; ++x) sum[x + 1] += (s.kinds[i + x] & 15) == kLitL;
         for (unsigned x = 0; x < width; ++x) sum[x + 1] += sum[x];
-        const auto dots = [&](int x) { return sum[size_t(std::clamp(x + kWide, 0, w))] - sum[size_t(std::clamp(x, 0, w))]; };
         const auto lit = [&](int x) { return sum[size_t(x + 1)] > sum[size_t(x)]; };
-        int whole = w; for (int x = 1; x + kWide < w; ++x) if (dots(x) == kDots && lit(x) && lit(x + kWide - 1) && !lit(x - 1) && !lit(x + kWide)) whole = x;
-        if (whole < w) at = base + whole - (dots(whole + kApart) > dots(whole - kApart) ? 0 : kApart);
-        else { const int was = at - base; int most = -1, best = was;
-            for (int x = held ? was - 2 : 1 - kWide; x < (held ? was + 3 : w); ++x) if (const int n = 8 * (dots(x) + dots(x + kApart)) - (held ? std::abs(x - was) : 0); n > most) { most = n; best = x; }
-            at = base + best; }
-        held = true; s.head = at;
+        const auto whole = [&](int x) { return x > 0 && x + kWide < w && sum[size_t(x + kWide)] - sum[size_t(x)] == kDots && lit(x) && lit(x + kWide - 1) && !lit(x - 1) && !lit(x + kWide); };
+        for (int k = 0; k <= 2 * kNear + 1; ++k) {   // where it was last, then beside it, then the arcade's own place (the move begins there)
+            const int by = k > 2 * kNear ? s.head : slip + (k & 1 ? -(k + 1) / 2 : k / 2), x = place + by - base;
+            if (whole(x) || whole(x + kApart)) { slip = by; break; }
+        }
+        s.head = place + slip;
     }
 };
 // The arena below in an uppercut's passage, as the view began to rise. It takes the camera's steps later than the page does (6 rows off at most, seen 26/12),

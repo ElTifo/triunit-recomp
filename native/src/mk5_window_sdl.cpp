@@ -1149,7 +1149,7 @@ struct Mk5Window::Impl {
         if(!(legacy_pacing&&mk5audio::GameAudioUsesOutputClock())){
             // The native raster clock and the run-ahead guard of mk5_window.cpp's present_frame, in clock_ns.
             uint64_t now=clock_ns();
-            if(controls.runAhead&&frames>=60)ahead_guard.Frame(next_due,now,interval,mk5audio::output_reserve_percent);
+            if(controls.runAhead&&frames>=60)ahead_guard.Frame(next_due,now,interval,mk5audio::output_guard_percent);
             if(next_due>now){wait_until(next_due);now=clock_ns();}
             const bool output_clock=mk5audio::GameAudioUsesOutputClock();const int reserve=mk5audio::output_reserve_percent;
             next_due=mk5timing::ProducerDeadline(next_due,now,mk5timing::ProducerInterval(interval,output_clock,reserve),output_clock,reserve>=100);

@@ -17,14 +17,16 @@ inline bool Painted(Stage s) {
 constexpr uint8_t kOut = 0;   // no scenery
 // Scenery palettes the game loads with the figures' (the forest's far brush, Portal's stairs, Kahn's crowd, the Pit II's
 // spikes, the Tomb's ceiling). The figures themselves (Kahn on his throne, his captive, the monks) stay as they are.
-inline constexpr uint32_t kLowScenery[] = {0xffaf9bd0, 0xffafae00, 0xffafa9f0, 0xffafc270, 0xffafc670};
+inline constexpr uint32_t kPitStone = 0xffafc270;   // the stone at the bottom of the Pit II
+constexpr unsigned kPitTile = 128, kPitBroken = 0x8000, kPitRest = 69;   // its side; besides its size on a page: broken, where somebody struck it, and the row that art rests at
+inline constexpr uint32_t kLowScenery[] = {0xffaf9bd0, 0xffafae00, 0xffafa9f0, kPitStone, 0xffafc670};
 inline constexpr uint32_t kPit2Lamps[] = {0xffafa220, 0xffafa110};   // figures' palettes in the other arenas
 // The arenas' keys: a palette present in every visit of its arena over the recorded campaign and in no other chunk. After
 // them, those of a page that holds none: the Dead Pool (its floor), the Pit II's bottom (the fall drops the arena's palettes), the Lair.
 struct Key { Stage stage; uint32_t palette; };
 inline constexpr Key kKeys[] = {{Stage::pit2, 0xffac1230}, {Stage::wasteland, 0xffaba3c0}, {Stage::kahn, 0xffac5160}, {Stage::tower, 0xffafe9b0},
     {Stage::armory, 0xffabf580}, {Stage::portal, 0xffac1920}, {Stage::forest, 0xffabb2d0}, {Stage::tomb, 0xffab7df0}};
-inline constexpr Key kLateKeys[] = {{Stage::deadpool, 0xffab68f0}, {Stage::pit2, 0xffafc270}, {Stage::lair, 0xffad2230}};
+inline constexpr Key kLateKeys[] = {{Stage::deadpool, 0xffab68f0}, {Stage::pit2, kPitStone}, {Stage::lair, 0xffad2230}};
 template <class Pointer> Stage Keyed(Pointer&& pointer) {
     Stage stage = Stage::none;
     for (unsigned s = 0; s < 128; ++s) for (const Key& k : kKeys) if (pointer(s) == k.palette) stage = k.stage;
@@ -51,7 +53,7 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::lair, 0xffad16e0, kMidL}, {Stage::lair, 0xffad2230, kWallL}, {Stage::lair, 0xffad2640, kWallL}, {Stage::lair, 0xffad2060, kFloorL},   // the wall behind, the near piers
     {Stage::lair, 0xffad1c50, kPropsL}, {Stage::lair, 0xffad1ac0, kPropsL}, {Stage::lair, 0xffad1420, kPropsL},   // bones, plinths, chains
     {Stage::pit2, 0xffac1230, kMoonL}, {Stage::pit2, 0xffac0a50, kCloudL}, {Stage::pit2, 0xffac0970, kCloudL}, {Stage::pit2, 0xffac13f0, kFarL}, {Stage::pit2, 0xffac06b0, kMidL},   // the moon, two decks of cloud, the peaks, the far bridge
-    {Stage::pit2, 0xffabfab0, kWallL}, {Stage::pit2, 0xffabfec0, kFloorL}, {Stage::pit2, 0xffac02d0, kPropsL}, {Stage::pit2, 0xffac0e50, kPropsL},   // the bridge; its bones and lamp
+    {Stage::pit2, 0xffabfab0, kWallL}, {Stage::pit2, 0xffabfec0, kFloorL}, {Stage::pit2, 0xffac02d0, kPropsL}, {Stage::pit2, 0xffac0e50, kPropsL}, {Stage::pit2, kPitStone, kFloorL},   // the bridge; its bones and lamp; what lies under it
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 // The stage most of the table's palettes are of: outside the fights (the attract's parade and demo fights, the game over,
@@ -101,7 +103,7 @@ struct Frame {
     Stage stage = Stage::none; bool gpu = false, held = false, left = false, fresh = false, wait = false;   // gpu: painted by the window; held: the last fight page, still shown; left: the mode after the fight; fresh: the stage's first frame; wait: no next screen yet over that page
     std::array<uint32_t, 128> palette{};
     std::vector<uint8_t> parts;   // by pen
-    int cam = 0, was = 0; unsigned tick = 0; float light = 1;   // tick: frames read, the flames' clock; light: the scenery's own fade (its slots' palettes against the ROM's)
+    int cam = 0, was = 0; unsigned tick = 0; float light = 1; unsigned step = 0; int sway = 0;   // step: what the Pit II's bottom is drawn at, 256 its full size (0: the bridge); sway: the blow shakes it, in rows; tick: frames read, the flames' clock; light: the scenery's own fade (its slots' palettes against the ROM's)
     std::array<int, 5> shift{};   // the Forest's planes (Moor)
     explicit operator bool() const { return stage != Stage::none; }
     uint8_t Of(uint16_t pen) const { return parts[pen & 0x7fff]; }
@@ -122,10 +124,11 @@ template <class Pointer, class Rom, class Ram> void Read(Frame& f, Stage stage, 
     f.parts[kClearPen] = Behind(stage);
     if (was) f.light = std::min(1.f, float(now) / float(was));
 }
-struct Work { std::vector<uint32_t> strip; mk5stage::StagePass stage; };   // stage: the frame for the GPU (arena 0: none)
+struct Work { std::vector<uint32_t> strip; mk5stage::StagePass stage; std::vector<uint8_t> struck; int sway = 0, width = 0; };   // stage: the frame for the GPU (arena 0: none); struck: the Pit II's blood (Splash)
 
 // The frame handed to the GPU's pass: the scenery's arcade colours (raw, a fighter over it or not) and layers. What is not known (no owner under it) takes its neighbour's.
 inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row while the Tomb's ceiling shows
+inline constexpr unsigned kGround = 170;   // the shadows' first row: the highest one, a jump's in the Dead Pool, starts at 182
 inline constexpr unsigned kStray = 4;   // the picture's first lines: a few pixels there borrow the scenery's palettes for a frame
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.wall = s.bolt = 0; s.strike = 0; s.shape = 0; s.light = s.fade = f.light;
@@ -139,11 +142,12 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
         s.fall = y ? y - 220 : 0;
         s.wall = f.shift[4]; s.bolt = f.shift[3]; s.strike = float(f.shift[2]); s.shape = uint32_t(std::max(0, f.shift[1])) << 11 | uint32_t(std::clamp(f.shift[0], 0, 2047));   // kForest's slide()
     }
-    if (f.stage == Stage::pit2) {   // the bridge's back edge: the lanterns and the teeth stand over it, so the first row it fills by two thirds
+    if (f.stage == Stage::pit2 && f.step) { s.fall = f.sway; s.strike = 256.f / float(std::max(f.step & (kPitBroken - 1), 1u)); s.bolt = f.step & kPitBroken ? 1 : 0; }   // the ground comes up to who falls
+    else if (f.stage == Stage::pit2) {   // the bridge's back edge: the lanterns and the teeth stand over it, so the first row it fills by two thirds
         unsigned y = 20; for (; y < p.height; ++y) { unsigned on = 0; for (unsigned x = 0; x < p.width; ++x) { const uint8_t k = p.mask[size_t(y) * p.width + x] >> 4; on += k == kWallL || k == kFloorL; } if (on > p.width * 2 / 3) break; }
         const int moved = y < p.height ? int(y) - rest : -int(p.height); const bool up = moved < -6; s.fall = up ? 0 : moved; s.wall = up ? moved : 0;   // somebody falls: the bridge alone goes up, what is far stays
     }
-    const size_t ground = f.stage == Stage::forest ? size_t(200) * p.width : pool || tomb ? size_t(std::max(0, rest + s.fall - (tomb ? 20 : 0))) * p.width : n;   // no floor layer in the Dead Pool, a wall behind the Tomb's: a shadow falls on what is from here on, a letter's edge is above
+    const size_t ground = size_t(kGround) * p.width;   // from here on a shadow falls on whatever it finds (a jump's goes up the wall, the grass, the rail); above, that colour is a letter's edge
     // Leaving a fight, the game copies the HUD's strip over the page: a window off the arcade's would show it twice. That HUD is still: its rows stay (under the Tomb's ceiling the strip lies lower).
     const size_t first = f.left && s.kinds.size() == n ? (tomb && s.fall > 0 ? kUnderCeiling : 56) * size_t(p.width) : 0, ceiling = tomb ? size_t(std::max(0, s.fall)) * p.width : 0; s.colours.resize(n); s.kinds.resize(n); bool own = false;
     for (size_t i = first; i < n; ++i) {
@@ -156,13 +160,23 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
     if (f.fresh) { s.light = s.fade = 0; for (uint8_t& k : s.kinds) k &= 15; }   // the page shown is still the screen before, in the stage's palettes: one dark frame, no flash
     if (!own) s.arena = 0;   // nothing of the stage: another screen (the continue one), while the game still names it
 }
+// Where he struck the Pit II's ground: the red around him on its first page (no fighter's, no text yet) is blood of the floor's (mk5_gore.hpp), as long as it is red there.
+inline void Splash(const uint32_t* shown, const uint8_t* covered, const Frame& f, Work& w) {
+    auto& s = w.stage; const size_t n = s.kinds.size(); s.gore = false; if (!(f.step & kPitBroken)) { w.struck.clear(); return; }
+    const auto red = [&](size_t i) { const uint32_t c = shown[i], r = c >> 16 & 255; return s.kinds[i] & mk5stage::kStageFront && !(covered && covered[i]) && r > 80 && r > 3 * std::max(c >> 8 & 255, c & 255); };
+    if (w.struck.size() != n) { w.struck.resize(n); w.sway = f.sway; for (size_t i = 0; i < n; ++i) w.struck[i] = red(i); }
+    const size_t moved = size_t(ptrdiff_t(f.sway - w.sway) * ptrdiff_t(w.width));
+    for (size_t i = 0; i < n; ++i) { s.colours[i] &= 0xffffff; if (i - moved < n && w.struck[i - moved] && red(i)) { s.kinds[i] = kFloorL; s.colours[i] |= 150u << 24; s.gore = true; } }
+}
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
+    w.width = p.width;
     if (f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (f.wait) w.strip.assign(raw, raw + w.stage.kinds.size());   // the game's page, its fighters 67 columns off in a wide window: what differs from it later is the next screen
         else if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
         if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn || f.stage == Stage::pit2 || f.stage == Stage::lair) {   // one more page comes, bits of the scenery out of place: the last good one stays, the next screen's own pixels over it
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
-            w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
+            w.stage.tick = f.tick; if (f.step) { for (size_t i = 0; i < n; ++i) if (raw[i] != w.strip[i]) w.stage.kinds[i] |= mk5stage::kStageFront; return; }   // the doors take the palettes of the Pit II's bottom
+            size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
             for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; k && k != kShadeL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped blood or letters off: the painted scenery, not the arcade's
             if (!f.wait && other > n / 24) for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; (!k || k == kShadeL) && raw[i] != w.strip[i]) w.stage.kinds[i] |= mk5stage::kStageFront;   // the continue's doors: they close over the painted scenery
             return;

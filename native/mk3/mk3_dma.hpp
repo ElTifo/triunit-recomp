@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace mk3 {
@@ -119,14 +120,15 @@ private:
     // index (command & 0x1f) * 8 + bpp, bpp 0 = 8 bits, mode 0 = dma_draw_none, bit 4 = XFlip; Scale is the
     // xstep/ystep != 0x100 branch (V:815-830). write = false makes only the ROM reads of the write pass.
     void Draw(uint16_t command, uint32_t source, unsigned xstep_reg, unsigned ystep_reg, bool write) {
-        Blit(reg, command, source, xstep_reg, ystep_reg, write, 512, [this](size_t index, uint16_t value) {
-            vram[index] = value;
-            if (observer) observer->Pixel(index, value);
+        Blit(reg, command, source, xstep_reg, ystep_reg, write, 512, [this](size_t index, const uint16_t* values, size_t n, bool back) {
+            std::copy_n(values, n, vram.begin() + ptrdiff_t(index));
+            if (observer) observer->Run(index, values, n, back);
         });
     }
 public:
     // The same blitter over any registers into a destination of `stride` words per line (the widescreen layer,
-    // mk3_wide.hpp): store(index, value) for each word written; write = false makes only the ROM reads.
+    // mk3_wide.hpp): store(index, value) for each word written, or store(index, values, n, back) for each run of words side
+    // by side (back: written from the last to the first); write = false makes only the ROM reads.
     template <class Store>
     void Blit(const std::array<uint16_t, 18>& reg, uint16_t command, uint32_t source, unsigned xstep_reg, unsigned ystep_reg, bool write,
               size_t stride, Store&& store_word) const {
@@ -172,7 +174,8 @@ public:
                 }
                 if ((width >> 8) > width_px - endskip_px) width = (width_px - endskip_px) << 8;  // V:496-497
                 const size_t row = size_t(sy) * stride;
-                const auto store = [&](int x, uint16_t value) { store_word(row + size_t(x), value); };
+                constexpr bool kRuns = std::is_invocable_v<Store&, size_t, const uint16_t*, size_t, bool>;
+                const auto store = [&](int x, uint16_t value) { if constexpr (kRuns) store_word(row + size_t(x), &value, size_t(1), false); else store_word(row + size_t(x), value); };
                 // Every read of the row is inside the ROM: the read-only pass has nothing to find in it, and a row that is
                 // neither scaled nor wrapped in x is clipped once instead of at each pixel.
                 if (ix < width && ((o + uint64_t((width >> 8) - (ix >> 8) + 1) * unsigned(bpp)) >> 3) + 1 < gfx.size()) {
@@ -185,15 +188,23 @@ public:
                             const uint32_t bit = o + uint32_t(k * bpp);
                             return ((unsigned(rom[bit >> 3]) | unsigned(rom[(bit >> 3) + 1]) << 8) >> (bit & 7)) & mask;
                         };
-                        const auto at = [&](int k) { return xflip ? sx - k : sx + k; };
-                        if (zero == COLOR_OP && nonzero == COLOR_OP) { for (int k = from; k < to; ++k) store(at(k), color); }
-                        else if (zero == SKIP && nonzero == COPY) {
-                            for (int k = from; k < to; ++k) if (const unsigned pixel = read(k)) store(at(k), uint16_t(pixel | pal));
-                        } else for (int k = from; k < to; ++k) {
-                            const unsigned pixel = read(k);
-                            const Op op = pixel ? nonzero : zero;
-                            if (op == COLOR_OP) store(at(k), color);
-                            else if (op == COPY) store(at(k), uint16_t(pixel | pal));
+                        uint16_t line[1024];   // the row's words, by column from its leftmost, `low`
+                        const int low = xflip ? sx - to + 1 : sx + from;
+                        const auto cell = [&](int k) { return xflip ? to - 1 - k : k - from; };
+                        const auto run = [&](int a, int b) {   // pixels a to b - 1
+                            if constexpr (kRuns) { const int first = xflip ? to - b : a - from; store_word(row + size_t(low + first), line + first, size_t(b - a), xflip); }
+                            else for (int k = a; k < b; ++k) store_word(row + size_t(low + cell(k)), line[cell(k)]);
+                        };
+                        if (zero == COLOR_OP && nonzero == COLOR_OP) { if (from < to) { std::fill_n(line, to - from, color); run(from, to); } }
+                        else {
+                            int begin = -1;
+                            for (int k = from; k < to; ++k) {
+                                const unsigned pixel = read(k);
+                                const Op op = pixel ? nonzero : zero;
+                                if (op != SKIP) { line[cell(k)] = op == COPY ? uint16_t(pixel | pal) : color; if (begin < 0) begin = k; }
+                                else if (begin >= 0) { run(begin, k); begin = -1; }
+                            }
+                            if (begin >= 0) run(begin, to);
                         }
                         ix = width;
                     }

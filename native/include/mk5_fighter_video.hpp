@@ -78,6 +78,14 @@ public:
         if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride),uint16_t(pen&0x7fff)});
     }
 
+    // Write for `count` pixels side by side of a draw without an actor: their pens' low 15 bits | flag.
+    void WriteRun(DrawToken& draw,size_t pixel,const uint16_t* pens,size_t count,uint16_t flag){
+        if(!enabled()||!count)return;
+        Write(draw,pixel,uint16_t((pens[0]&0x7fff)|flag));
+        std::fill_n(opaque_order_.begin()+ptrdiff_t(pixel),count,draw.order);std::fill_n(opaque_blood_.begin()+ptrdiff_t(pixel),count,0u);
+        uint16_t* const to=opaque_pen_.data()+pixel;for(size_t k=0;k<count;++k)to[k]=uint16_t((pens[k]&0x7fff)|flag);
+    }
+
     template<class Pen>
     void ClearWith(size_t begin,size_t count,Pen pen){
         if(!enabled() || !count)return;

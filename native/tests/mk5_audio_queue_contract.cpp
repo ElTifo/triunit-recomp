@@ -175,9 +175,25 @@ static void balanced_short_reserve(){
  }
  need(_putenv_s("MK1_AUDIO_LATENCY",old_policy.c_str())==0 && _putenv_s("MK1_MUSIC_MODE","")==0,"restore audio policy");
 }
+// A push that finds one packet more than Windows takes ahead (20 ms) restores the whole reserve with nothing lost; one that finds
+// only those 20 ms comes after a hole in the sound: it is counted, once, though the queue never emptied.
+static void thin_queue(){
+ need(_putenv_s("MK1_AUDIO_LATENCY","balanced")==0,"select balanced");
+ for(const unsigned left:{40u,30u,20u}){
+  reset_driver();constexpr size_t packet=480;const auto input=input_samples(560*packet);
+  mk5audio::WaveOutSink sink(1,mk5audio::WaveOutPacket::Ms10);size_t at=0;
+  const auto push=[&]{sink.Push(input.data()+at,packet);at+=packet;};
+  while(at<510*packet){push();if(!paused)elapse_samples(packet);}
+  need(sink.StartupReserveMs()==60,"settled");
+  elapse_ms(unsigned((sink.Submitted()-played.size())/48)-left);push();push();
+  need(sink.StartupReserveMs()==(left>30?60u:80u) && sink.Underruns()==(left>20?0u:1u) && !paused && starved_samples==0,"thin queue");
+  sink.Drain();need(played.size()==at,"thin queue keeps every sample");
+ }
+ need(_putenv_s("MK1_AUDIO_LATENCY","")==0,"restore audio policy");
+}
 int main(){try{
  bounded_jitter();startup_and_tail();measured_underrun_and_recovery();short_stream_drain();mk2_original_packets();
- balanced_short_reserve();
+ balanced_short_reserve();thin_queue();
  std::cout<<"PASS asynchronous playback: startup/recovery reserves, balanced 60 ms target after power-on and its undo, byte-exact PCM and partial drain for 20ms and 10ms packets\n";
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

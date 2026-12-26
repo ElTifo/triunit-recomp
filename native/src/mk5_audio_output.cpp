@@ -20,10 +20,13 @@ struct WaveOutSink::Impl {
  const size_t packet_samples;
  // The balanced reserve after the power-on transient: its target in packets while pending, 0 otherwise.
  static constexpr uint64_t kSettledFrames=5*48000;
+ // Windows takes its next 20 ms out of the queue ahead of time: a push that finds no more than that comes after a hole of
+ // 10 ms in what was heard (measured against a capture of the device), and one packet more is the last safe one.
+ static constexpr uint64_t kHeardMs=20,kNearMs=30;
  size_t active_slots=0,startup_target=0,policy_target=0,short_target=0;unsigned channels=1,volume=100;
  uint64_t max_producer_gap=0;
  struct Slot{std::array<int16_t,kMaxPacketSamples*2> samples{};WAVEHDR header{};bool prepared=false,inflight=false;};
- HWAVEOUT device=nullptr;HANDLE completion=nullptr;std::array<Slot,kQueueSlots> slots{};size_t cursor=0,filled=0,startup_blocks=0;bool started=false;uint64_t submitted=0,completed=0,underruns=0;ULONGLONG last_push=0;
+ HWAVEOUT device=nullptr;HANDLE completion=nullptr;std::array<Slot,kQueueSlots> slots{};size_t cursor=0,filled=0,startup_blocks=0;bool started=false,thin=false;uint64_t submitted=0,completed=0,underruns=0;ULONGLONG last_push=0;
  static void checked(MMRESULT code){if(code!=MMSYSERR_NOERROR)throw std::runtime_error("Windows PCM output error "+std::to_string(code));}
  explicit Impl(unsigned channel_count,WaveOutPacket packet):packet_ms(unsigned(packet)),packet_samples(packet_ms*kSamplesPerMs),channels(channel_count){
   if(channels!=1&&channels!=2)throw std::invalid_argument("Windows PCM channels must be 1 or 2");
@@ -59,13 +62,17 @@ struct WaveOutSink::Impl {
   if(!started && ++startup_blocks>=startup_target)start();
   poll();
  }
+ void starved(ULONGLONG now){++underruns;startup_target=policy_target;short_target=0;
+  if(underruns<=8)std::clog<<"{\"audio_underrun_sample\":"<<submitted<<",\"producer_gap_ms\":"<<(last_push?now-last_push:0)<<"}\n";}
  void push(const int16_t* data,size_t count){
   if(count && !data)throw std::invalid_argument("null PCM buffer");
   if(count%channels)throw std::invalid_argument("partial stereo PCM frame");
-  if(count){auto now=GetTickCount64();if(last_push)max_producer_gap=std::max<uint64_t>(max_producer_gap,now-last_push);poll();if(started && completed==submitted){checked(waveOutPause(device));started=false;startup_blocks=0;++underruns;startup_target=policy_target;short_target=0;
-    if(underruns<=8)std::clog<<"{\"audio_underrun_sample\":"<<submitted<<",\"producer_gap_ms\":"<<(last_push?now-last_push:0)<<"}\n";}last_push=now;
+  if(count){auto now=GetTickCount64();if(last_push)max_producer_gap=std::max<uint64_t>(max_producer_gap,now-last_push);poll();if(started && completed==submitted){checked(waveOutPause(device));started=false;startup_blocks=0;starved(now);}
    if(short_target && submitted>=kSettledFrames){startup_target=short_target;short_target=0;}
-   output_reserve_percent=started?int((submitted-completed)*100/(startup_target*packet_samples)):0;}
+   if(started && submitted>=kSettledFrames){const auto left=(submitted-completed)/kSamplesPerMs;const bool was=thin;thin=left<=kHeardMs;
+    if(thin&&!was)starved(now);else if(left<=kNearMs)startup_target=policy_target;}
+   last_push=now;
+   NoteReserve(started,submitted-completed,startup_target*packet_samples);}
   while(count){auto& slot=slots[cursor];if(!filled)wait(slot);size_t n=std::min(count,packet_samples*channels-filled);
    if(volume==100)std::memcpy(slot.samples.data()+filled,data,n*2);
    else std::transform(data,data+n,slot.samples.data()+filled,[this](int16_t sample){return ScaleVolume(sample,volume);});

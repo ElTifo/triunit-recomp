@@ -893,6 +893,13 @@ struct Layer {
         pens[index]=booked[(pen>>8)&0x7f]?uint16_t(pen|kBooked):pen;fixed[index]=screen_fixed;if(!blood.empty())blood[index]=Blood{};
         Stamp(index);
     }
+    // Write for n pens side by side, all of one palette slot, with the marks to give them.
+    void WriteRun(size_t index,const uint16_t* from,size_t n,uint8_t mark){
+        const uint16_t rom=booked[(from[0]>>8)&0x7f]?kBooked:uint16_t(0);uint16_t* const to=pens.data()+index;
+        for(size_t k=0;k<n;++k)to[k]=uint16_t(from[k]|rom);
+        std::fill_n(fixed.data()+index,n,mark);if(!blood.empty())std::fill_n(blood.data()+index,n,Blood{});
+        if(debug||book.On())for(size_t k=0;k<n;++k)Stamp(index+k);else std::fill_n(written.data()+index,n,serial);
+    }
     // Write for one blit's pixels (one palette slot), the layer's fields read once: each byte store (fixed, blood) would
     // have them all read again per pixel. Taken after the draw's Draw; with debug or the draw record each pixel is Write.
     struct Writer {

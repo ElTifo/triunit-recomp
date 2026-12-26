@@ -44,6 +44,7 @@ class RowWorkers{
 public:
     static bool& inside(){thread_local bool in_band=false;return in_band;}
     static RowWorkers& Get(){static RowWorkers* const workers=new RowWorkers;return *workers;}   // never destroyed: its threads end with the process
+    static RowWorkers& Game(){static RowWorkers* const workers=new RowWorkers;return *workers;}   // the game's thread's own: it never waits for the window's rows
     void Run(unsigned count,void(*run)(void*,unsigned),void* with){
         std::lock_guard<std::mutex> one(call);
         {std::lock_guard<std::mutex> lock(state);job=run;context=with;bands=count;pending=count-1;++generation;}
@@ -52,16 +53,16 @@ public:
         std::unique_lock<std::mutex> lock(state);done.wait(lock,[&]{return !pending;});bands=0;
     }
 };
-template<class Row> void ForRows(unsigned count,Row&& row,unsigned least=kBandRows){
+template<class Row> void ForRows(unsigned count,Row&& row,unsigned least=kBandRows,RowWorkers&(*workers)()=RowWorkers::Get){
     const unsigned bands=RowWorkers::inside()?1u:std::min({kBands,std::max(1u,std::thread::hardware_concurrency()),std::max(1u,count/least)});
     const auto run=[&](unsigned band){for(unsigned y=count*band/bands;y<count*(band+1)/bands;++y)row(y);};
     if(bands<2){run(0);return;}
-    RowWorkers::Get().Run(bands,[](void* with,unsigned band){(*static_cast<decltype(run)*>(with))(band);},const_cast<void*>(static_cast<const void*>(&run)));
+    workers().Run(bands,[](void* with,unsigned band){(*static_cast<decltype(run)*>(with))(band);},const_cast<void*>(static_cast<const void*>(&run)));
 }
 // Run-ahead's snapshot (mk2::state::Snapshot::copy), some 17 MB each way: the big blocks on several threads.
 inline void CopyBlock(void* to,const void* from,size_t size){
     constexpr size_t kPart=size_t(1)<<17;const auto part=[&](unsigned k){const size_t at=k*kPart;std::memcpy(static_cast<uint8_t*>(to)+at,static_cast<const uint8_t*>(from)+at,std::min(kPart,size-at));};
-    if(size<2*kPart)std::memcpy(to,from,size);else ForRows(unsigned((size+kPart-1)/kPart),part,1);
+    if(size<2*kPart)std::memcpy(to,from,size);else ForRows(unsigned((size+kPart-1)/kPart),part,1,RowWorkers::Game);
 }
 
 struct CubicTap {

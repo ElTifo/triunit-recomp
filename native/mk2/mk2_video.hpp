@@ -312,12 +312,16 @@ struct BootVideo {
     // always gets write false), or only the writing one when no read of the draw can fail (its source ends inside the
     // graphics ROM); else both, so a refused draw still changes nothing.
     enum class Passes{both,check,write};
+    // A put with a second form, put(index, pens, n, back), takes the writing pass by runs of pixels side by side (back: drawn
+    // from the last to the first).
+    template<class... F> struct Put:F...{using F::operator()...;};
+    template<class... F> Put(F...)->Put<F...>;
     // The board's DMA over registers r (the destination clip in r12/r13 and r16/r17) and the palette register: every pixel
     // goes to put(index, pen, write), first with write false (the whole draw is validated before any change), then true;
     // between() runs between the passes. Returns the pixels the DMA timing charges.
-    template<class Put,class Between>
+    template<class To,class Between>
     static unsigned Render(uint16_t command,const std::array<uint16_t,18>& r,uint16_t palette_register,
-                           const std::vector<uint8_t>& graphics,Put&& put,Between&& between,size_t stride=512,
+                           const std::vector<uint8_t>& graphics,To&& put,Between&& between,size_t stride=512,
                            Passes passes=Passes::both) {
         // Validate the whole draw before framebuffer mutation.
         const bool fill=(command&15)==12;
@@ -385,7 +389,13 @@ struct BootVideo {
             if(write_pass){if(passes==Passes::both)between();render_scaled(true);}
             return ((width<<8)/xstep)*((height<<8)/ystep);
         }
+        constexpr bool runs=std::is_invocable_v<To&,size_t,const uint16_t*,size_t,bool>;
         auto render=[&](bool write) {
+            std::array<uint16_t,1024> line;unsigned held=0,last=0;   // the run being gathered: its length and its last column
+            const auto flush=[&](size_t row){
+                if constexpr(runs)if(held)put(row+(flip?last:last+1-held),flip?line.data()+line.size()-held:line.data(),size_t(held),flip);
+                held=0;
+            };
             uint32_t offset=source;
             unsigned sy=r[5]&0x1ff;
             for(unsigned y=0;y<height;++y,sy=(command&0x20?sy-1:sy+1)&0x1ff) {
@@ -409,9 +419,13 @@ struct BootVideo {
                             continue;
                         }
                         const auto pixel=fill?0u:extract(bit,mask);
-                        if(fill || opaque_copy || pixel)
-                            put(size_t(sy)*stride+sx,uint16_t(palette|(fill || (command&15)==8?color:pixel)),write);
+                        if(!(fill || opaque_copy || pixel))continue;
+                        const auto pen=uint16_t(palette|(fill || (command&15)==8?color:pixel));
+                        if(!runs || !write){put(size_t(sy)*stride+sx,pen,write);continue;}
+                        if(held && sx!=(flip?last-1:last+1))flush(size_t(sy)*stride);
+                        ++held;line[flip?line.size()-held:held-1]=pen;last=sx;
                     }
+                    flush(size_t(sy)*stride);
                 }
                 if(skip) {
                     offset+=8;
@@ -447,6 +461,10 @@ struct BootVideo {
         const int mirror_extra=mk5wide::kExtra-(wide_mirror_world?wide.shift:0);
         if(wide_mirror){const auto [lo,hi]=mk5wide::Span(dma_registers[4],dma_registers[6],dma_registers[10],(command&0x10)!=0);
             wide.Draw(mk5wide::Kind::real,lo+mirror_extra,hi+mirror_extra);}
+        if(slot_ram&&BackdropEnabled()){   // the ground under the Pit II, one stone side by side; anything else of its colours is what he breaks of it
+            const size_t i=(mk2::wide::kPaletteTable+((dma_palette>>8)&0x7f)*mk2::wide::kPaletteEntry-0x01000000)/16;
+            if(((*slot_ram)[i]|uint32_t((*slot_ram)[i+1])<<16)==mk2art::kPitStone){auto& g=ground[dma_registers[12]>>8&1];const bool stone=dma_registers[6]==mk2art::kPitTile&&dma_registers[7]==mk2art::kPitTile;if(stone)g.step=uint16_t((g.step&mk2art::kPitBroken)|(dma_registers[10]?dma_registers[10]:0x100));else{g.step|=mk2art::kPitBroken;g.sway=int16_t((dma_registers[5]&255)-mk2art::kPitRest);}}
+        }
         if(BackdropEnabled()&&(command&15)!=12){mk2art::Note(stands,dma_registers,command,0);if(wide_mirror)mk2art::Note(wide_stands,dma_registers,command,mirror_extra);}
         // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
         uint32_t vram_author=mk5draw::kUnknown;
@@ -463,13 +481,28 @@ struct BootVideo {
         uint16_t* const under=BackdropEnabled()&&!fighter&&!actor&&(!scenery_known||scenery_slots[(dma_palette>>8)&0x7f])?beneath.data():nullptr;
         const int landing=Landing(dma_registers);const bool flat=landing==int(kFlat[0])||landing==int(kFlat[1]);   // a splash on the floor
         if(landing>=0&&!wide.Enabled())Pool(landing,dma_registers[4]&0x3ff,dma_registers[5]&0xff,(command&0x10)!=0,dma_registers[5]>>8&1);
-        const auto pixels=Render(command,dma_registers,dma_palette,graphics,[&](size_t index,uint16_t pen,bool write){
+        const auto pixel=[&](size_t index,uint16_t pen,bool write){
             auto& dest=vram.at(index);
             if(write){dest=pen;if(under)under[index]=pen;if(flat)star[index]=uint16_t(pen|0x8000);present_pixel(index);wide.VramAuthor(index,vram_author);
                 if(wide_mirror){const int column=int(index&511)+mirror_extra;
                     if(column>=0&&column<mk5wide::kLayerWidth){const size_t at=(index>>9)*mk5wide::kLayerWidth+size_t(column);
                         wide.Write(at,pen,!wide_mirror_world);if(under&&at<layer_beneath.size())layer_beneath[at]=wide.pens[at];if(actor)wide.fixed[at]|=mk5wide::Layer<uint16_t>::kActor;}}}
-        },[&]{prepare_fighter_surface();});
+        };
+        const auto pixels=Render(command,dma_registers,dma_palette,graphics,Put{pixel,[&](size_t index,const uint16_t* pens,size_t n,bool back){
+            if(fighter||flat||wide.book.On()){for(size_t k=0;k<n;++k){const size_t at=back?n-1-k:k;pixel(index+at,pens[at],true);}return;}
+            std::copy_n(pens,n,vram.begin()+ptrdiff_t(index));if(under)std::copy_n(pens,n,under+index);
+            fighters.WriteRun(draw,index,pens,n,scenery?backdrop_owner:0);
+            MaskBlood(index,n);
+            for(size_t k=index;k<index+n;++k)UpdateBackdrop(k,scenery);
+            if(wide_mirror)for(size_t end=index+n;index<end;){   // a VRAM line at a time
+                const size_t c=index&511,take=std::min(end-index,512-c);const int column=int(c)+mirror_extra;
+                const int from=std::max(0,-column),to=std::min(int(take),mk5wide::kLayerWidth-column);
+                if(from<to){const size_t at=(index>>9)*mk5wide::kLayerWidth+size_t(column+from),count=size_t(to-from);
+                    wide.WriteRun(at,pens+from,count,uint8_t((wide_mirror_world?0:1)|(actor?mk5wide::Layer<uint16_t>::kActor:0)));
+                    if(under&&at<layer_beneath.size())std::copy_n(wide.pens.begin()+ptrdiff_t(at),count,layer_beneath.begin()+ptrdiff_t(at));}
+                index+=take;pens+=take;
+            }
+        }},[&]{prepare_fighter_surface();});
         board.dma_command=command; board.io[18]&=uint16_t(~2);
         return pixels;
     }
@@ -531,8 +564,8 @@ struct BootVideo {
     // The Living Forest's planes (mk2art::Moor), for the Remastered scanout: the draws that tell where each stands on each page
     // of VRAM and of the wide layer since the page's build began (StartPage, at the frame's queue reset: after its page
     // clear, before its draws). Not state: a load shows one build without them.
-    mk2art::Stands stands,wide_stands;
-    void StartPage(unsigned page_row){const unsigned page=(page_row>>8)&1;stands[page].clear();wide_stands[page].clear();}
+    mk2art::Stands stands,wide_stands;struct Ground{uint16_t step=0;int16_t sway=0;};std::array<Ground,2> ground{};   // the Pit II's, on each page (mk2art::Frame)
+    void StartPage(unsigned page_row){const unsigned page=(page_row>>8)&1;stands[page].clear();wide_stands[page].clear();ground[page]={};}
     // The main RAM, for the Remastered scanout's painted stages (the palette slots' table, mk2::wide::kPaletteTable); set with
     // wide_rom by BootOps; not state.
     const std::vector<uint16_t>* slot_ram=nullptr;
@@ -799,18 +832,19 @@ struct BootVideo {
             auto e=Record(r[1],r,r[8],wide.booked[slot]?wide.booked_pointer[slot]:slot<wide_palettes.size()?wide_palettes[slot]:0,cls,held);
             e.layer=true;e.booked=wide.booked[slot];e.piece=draw?draw->piece:0;if(draw)e.floor=draw->line;wide.Author(wide.book.Add(e));
         }
-        // mk5wide::Layer::Write through plain pointers (the render's stores cannot move the layer).
-        uint16_t* const pens=wide.pens.data();uint8_t* const marks=wide.fixed.data();uint16_t* const stains=wide.blood.empty()?nullptr:wide.blood.data();
         const size_t size=wide.pens.size();const uint16_t booked=wide.booked[(r[8]>>8)&0x7f]?wide.kBooked:0;   // Layer::Book
         const uint8_t actor=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5wide::Layer<uint16_t>::kActor:0;   // a floor shadow
         uint16_t* const under=scenery_known&&!actor&&!fixed&&layer_beneath.size()==size&&(booked?draw&&draw->layer>=0:scenery_slots[(r[8]>>8)&0x7f])?layer_beneath.data():nullptr;
         const int landing=Landing(r);const bool flat=landing==int(kFlat[0])||landing==int(kFlat[1]);
         if(landing>=0){const unsigned page=r[5]>>8&1;if(wide_star.size()!=size)wide_star.assign(size,0);Pool(landing,int(r[4])-mk5wide::kExtra+wide.page_shift[page],r[5]&0xff,(r[1]&0x10)!=0,page);}
         try{
-            Render(r[1],r,r[8],graphics,[&](size_t i,uint16_t pen,bool write){
-                if(!write||i>=size)return;
-                pens[i]=uint16_t(pen|booked);if(flat)wide_star[i]=pens[i];if(under)under[i]=pens[i];marks[i]=uint8_t(fixed|actor);if(stains)stains[i]=0;wide.Stamp(i);
-            },[]{},mk5wide::kLayerWidth,Passes::write);
+            const auto run=[&](size_t i,const uint16_t* pens,size_t n,bool){
+                if(i>=size)return;
+                n=std::min(n,size-i);wide.WriteRun(i,pens,n,uint8_t(fixed|actor));const auto drawn=wide.pens.begin()+ptrdiff_t(i);
+                if(flat){std::copy_n(drawn,n,wide_star.begin()+ptrdiff_t(i));}
+                if(under)std::copy_n(drawn,n,under+i);
+            };
+            Render(r[1],r,r[8],graphics,Put{[&](size_t i,uint16_t pen,bool write){if(write)run(i,&pen,1,false);},run},[]{},mk5wide::kLayerWidth,Passes::write);
         }catch(const std::runtime_error&){return false;}
         return true;
     }
@@ -871,7 +905,7 @@ private:
     struct Splash{uint16_t low=0,high=0;int16_t width=0,x=0,y=0;};std::array<Splash,7> landings{};
     std::vector<mk5gore::Stain> spills;std::vector<uint16_t> star,wide_star;   // spills: in the world, not state (a loaded fight starts without them)
     std::array<std::vector<mk5gore::Stain>,2> pools;std::array<mk5gore::Stamp,2> stamps;   // each page's stains (VRAM columns, page lines), none of them covered: the painted stages' (mk5_gore.hpp); made again by each DrawBlood
-    std::tuple<std::vector<mk5gore::Stain>,std::array<std::vector<mk5gore::Stain>,2>,std::vector<uint16_t>,std::vector<uint16_t>> kept_blood;   // as Fields lists them
+    std::tuple<std::vector<mk5gore::Stain>,std::array<std::vector<mk5gore::Stain>,2>> kept_blood;   // as Fields lists them
     std::map<std::tuple<int16_t,int16_t,bool>,BloodStain> blood_stains;
     std::vector<uint16_t> blood_layer;
     std::vector<uint16_t> blood_pen;    // per video RAM word under a stain: the floor of its splash pixel
@@ -897,8 +931,8 @@ private:
           v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
           old.vents,old.wide_vents,old.vent_pen,old.moons,old.wide_moons);
         v.WideFields(a);
-        if(a.snapshot){   // a frame undone (F6) gives the painted stages' blood back
-            auto live=std::tie(v.spills,v.pools,v.star,v.wide_star);
+        if(a.snapshot){   // a frame undone (F6) gives the painted stages' blood and the scenery under the figures back
+            a(v.star,v.wide_star,v.beneath,v.layer_beneath);auto live=std::tie(v.spills,v.pools);
             if constexpr(A::reading)live=v.kept_blood;else v.kept_blood=live;
         }else if constexpr(A::reading){v.spills.clear();for(auto& p:v.pools)p.clear();}   // another fight's
     }
