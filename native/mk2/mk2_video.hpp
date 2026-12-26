@@ -27,6 +27,10 @@ inline constexpr std::array<uint32_t,32768> kRgb555=[]{
     return table;
 }();
 [[gnu::always_inline]] inline uint32_t ExpandRgb555(uint16_t color) { return kRgb555[color&0x7fff]; }
+// A put of BootVideo::Render with a second form, put(index, pens, n, back), takes the writing pass by runs of pixels side by
+// side (back: drawn from the last to the first). Outside the class: g++ 11 takes no deduction guide inside one.
+template<class... F> struct Put:F...{using F::operator()...;};
+template<class... F> Put(F...)->Put<F...>;
 struct BootVideo {
     std::vector<uint16_t> palette_ram = std::vector<uint16_t>(32768);
     std::vector<uint16_t> vram = std::vector<uint16_t>(524288);
@@ -312,10 +316,6 @@ struct BootVideo {
     // always gets write false), or only the writing one when no read of the draw can fail (its source ends inside the
     // graphics ROM); else both, so a refused draw still changes nothing.
     enum class Passes{both,check,write};
-    // A put with a second form, put(index, pens, n, back), takes the writing pass by runs of pixels side by side (back: drawn
-    // from the last to the first).
-    template<class... F> struct Put:F...{using F::operator()...;};
-    template<class... F> Put(F...)->Put<F...>;
     // The board's DMA over registers r (the destination clip in r12/r13 and r16/r17) and the palette register: every pixel
     // goes to put(index, pen, write), first with write false (the whole draw is validated before any change), then true;
     // between() runs between the passes. Returns the pixels the DMA timing charges.
