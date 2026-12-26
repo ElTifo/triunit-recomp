@@ -194,7 +194,6 @@ The digests that the generated output must reproduce are in
 | Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
-| Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
 | Stage looks (Remastered) | ✅ | ✅ | ✅ |
 | HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
 | Glowing light in HDR (Windows, macOS) | ✅ | ✅ | ✅ |
@@ -316,17 +315,6 @@ starts (in Mortal Kombat 3 also when the fight moves to another arena). The
 stains dim with the arena when it fades or darkens. It is a presentation
 layer: the game's state, rules and timing do not change.
 
-### Light behind the Dead Pool's air vents (Remastered)
-
-In Mortal Kombat II's Dead Pool, the Remastered edition shows a warm light
-behind the grates of the two air vents of the back wall, where the arcade
-shows a flat dark colour through their bars. Only the openings change: the
-bars, the wall and everything drawn in front of them (fighters, blood, the
-HUD) are the arcade's. The light follows the grates as the camera moves, in
-4:3 and in widescreen, and dims with them when the arena darkens. It is a
-presentation layer: the game's state, rules and timing do not change, and the
-Arcade Original edition does not have it.
-
 ### Stage looks, HUD and text at 8x, glowing light (Windows)
 
 - **Stage looks (Remastered).** Some arenas get a sky, a light or colours of
@@ -334,27 +322,17 @@ Arcade Original edition does not have it.
   Kombat a sunset over the Courtyard, rain over the Palace Gates, the Throne
   Room in the colours of old blood, a blood moon over the Pit,
   and red eyes and blood in Goro's lair; in Mortal Kombat II
-  the second pit under the portal's moon, the wasteland at dusk, a blood moon
-  over the coliseum, the tower lit only by the moonlight from its window, the
-  Armory in iron and blood with crimson lava, the portal in deep indigo, the
-  forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
-  subway with its rails in embers and blood on its walls, the
-  street under siege, a vortex and lightning over it and fire behind its windows, the
-  bridge before a giant blood sun, its horizon in flames, the graveyard under drifting
-  storm clouds with the moon's light behind its tombs, the bank in graphite marble under its golden sconces, the
-  rooftop in slate over a city sunk in cold mist, the balcony in cold mossy
-  stone lit only by its torches, the soul chamber with rising souls and green
-  lightning over a horizon of lava, the belltower cut by beams of moonlight, the
-  temple in cold moonlight whose stained glass colours the floor and the third
-  pit lit from below by its fire, with smoke and rising sparks. The darker
-  Mortal Kombat 3 stages can be switched off one by one: `darkstages`
+  all ten stages drawn by the graphics card with their own light, shadows and
+  reflections (the arcade's scenery stays until a stage is ready and on a
+  machine too slow for it); in Mortal Kombat 3 all eleven stages drawn in the
+  same way: the subway, the street, the bank, the rooftop, the balcony,
+  the bridge, the soul chamber, the belltower, the temple, the graveyard and the
+  third pit. They can be switched off one by one: `darkstages`
   under `[Video.Remastered]` in MK3's `launcher.ini` holds one bit a stage in
   the game's order (2047: all, the default; 2043: all but the Bank, the third;
-  0: the stages as they were).
+  0: the arcade's scenery).
   Mortal Kombat and Mortal Kombat II have the same key in their `launcher.ini`
-  for their looks drawn by place, over the ones above: storm, rain and
-  flooded floors in the first; in the second the tower in candlelight, the forest
-  by hanging lanterns and seven more arenas lit by their own fires, moons and lava.
+  for their own painted stages.
 - **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
   game's screens are drawn at 8x from the game's own letters and bars, in a
   refined style.
@@ -457,11 +435,13 @@ On every system:
   or last input wins.
 - **Run-ahead (off by default, all three games).** *Settings > Controls >
   Run-ahead: 1 frame* shows the frame after the current one, run from an
-  in-memory state with the same inputs and silenced, then undone: one frame
-  less input lag than the arcade. The game itself, its audio and its CMOS are
-  the same as without it. It needs about twice the CPU per frame; when a
-  frame does not fit (the audio queue starts to drain), it turns itself off
-  for that session (`"run_ahead":"stopped"` in the session log).
+  in-memory state with the same inputs: one frame less input lag than the
+  arcade. While the controls do not change, that frame is the real next one
+  and is kept; when they do, it is undone and run again, at about twice the
+  CPU for that frame. The game itself, its audio and its CMOS are the same as
+  without it; when a frame does not fit (the audio queue starts to drain), it
+  turns itself off for that session (`"run_ahead":"stopped"` in the session
+  log).
 - **Training mode (off by default, all three games).** *Settings > Controls >
   Training mode* draws over the image each player's input history (direction,
   buttons, frames held) and the boxes the game itself tests: each fighter's
@@ -542,7 +522,7 @@ the SHA-256 that record holds. Each game has two modes:
 |---|---|---|
 | Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a TV frame drawn in code (Windows) |
 | Audio | The board's audio exactly as the arcade produces it; never reads `custom_audio/` | The board's own sound mastered in stereo (rebuilt treble, equalizer, width, short room); optional music supplied by you in Mortal Kombat and Mortal Kombat II |
-| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); light behind the Dead Pool's air vents (Mortal Kombat II); stage looks and the HUD and text at 8x (Windows) |
+| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); stage looks and the HUD and text at 8x (Windows) |
 | Rules, timing, voices, effects | Arcade | Same as Arcade Original |
 
 `python tools/launcher/build.py` builds the app by hand (`--if-stale` skips an

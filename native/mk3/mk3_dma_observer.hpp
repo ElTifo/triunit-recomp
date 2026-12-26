@@ -223,7 +223,9 @@ inline DmaClass ClassifyDma(const DmaSource& s, const DmaDraw& d, const std::vec
 // Floor blood (mk3_blood.hpp, enabled by EnableFloorBlood): composed when the pump pops the world pass's first entry;
 // every later DMA or CPU store covers it, and a fighter texel over a stain keeps it as its base.
 struct DmaLayers : DmaObserver {
-    static constexpr uint32_t kScenery = 0x10000;
+    static constexpr uint32_t kScenery = 0x10000, kShade = 0x100000;
+    static constexpr uint8_t kShadeCls = 8;   // beside the class: a constant-colour draw (its command's low nibble 8), a fighter's floor shadow
+    uint8_t shade = 0;
     const uint32_t* writer_pc = nullptr;   // Ops::instruction_pc
     const uint32_t* b14 = nullptr;         // ResetTrace::b[14], the queue cursor
     const std::vector<uint16_t>* ram = nullptr;   // Ops::ram (fighter slots); null: no Fighter class
@@ -253,12 +255,13 @@ struct DmaLayers : DmaObserver {
         const DmaSource src = queue.Take(*writer_pc, *b14);
         now = ClassifyDma(src, d, ram);
         if (now == DmaClass::World && src.bound) { now = DmaClass(src.bound); ++bound_draws[now == DmaClass::Fighter ? 0 : now == DmaClass::Scenery ? 1 : 2]; }
-        ++draws[unsigned(now)];
+        if (now == DmaClass::Fighter && blood.liquid && blood.source && d.source == blood.source) now = DmaClass::World;
+        ++draws[unsigned(now)]; shade = (d.command & 15) == 8 && now != DmaClass::Scenery && now != DmaClass::Clear ? kShadeCls : 0;
         token = fighters.Draw(now == DmaClass::Fighter ? src.object : 0);
     }
     void Pixel(size_t i, uint16_t v) override {
         stored[i] = v; ++pixels[unsigned(now)];
-        cls[i] = uint8_t(now);
+        cls[i] = uint8_t(uint8_t(now) | shade);
         if (now == DmaClass::Scenery || now == DmaClass::Clear) under[i] = v;
         const uint16_t stain = blood.At(i);
         blood.Mask(i);
@@ -296,7 +299,7 @@ struct DmaLayers : DmaObserver {
         });
         cpu_begin = cpu_end = 0;
     }
-    // Bits 17-19: the writer's DmaClass (7 = CPU; also a value differing from the last DMA's without the hook).
+    // Bit 20: kShade. Bits 17-19: the writer's DmaClass (7 = CPU; also a value differing from the last DMA's without the hook).
     uint32_t Backdrop(size_t i, uint16_t value) const {
         if (stored[i] != value) return (value & 0x7fffu) | 7u << 17;
         return under[i] | (cls[i] == uint8_t(DmaClass::Scenery) ? kScenery : 0) | uint32_t(cls[i]) << 17;

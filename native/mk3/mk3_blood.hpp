@@ -5,6 +5,8 @@
 // (stage A, routes match, r1fin00/01, r2t0, r2e2, r3s00):
 // - kFrame: header of the splash frame that rests on the floor (35 x 11). The other frames deleted by the same
 //   routine end in the air (drops) and are not kept.
+// - kLandings: the two frames before it, as the drop meets the floor (the list that ends at ffa6b120); kGrown: how much of the pool
+//   has fallen by each, of 256, as MK1 and MK2.
 // - kEnqueue: the object walker stages the draw; A10 = video RAM XY of its first pixel (page, camera and flip
 //   applied), A5 = page, A4 = camera.
 // - kKeep: the splash object deletes itself (A8); the stain stays at the world position of its last staged draw.
@@ -23,6 +25,7 @@
 #pragma once
 #include "mk5_blood_shade.hpp"
 #include "mk5_draw_record.hpp"
+#include "mk5_gore.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -34,9 +37,10 @@
 namespace mk3 {
 
 struct FloorBlood {
-    static constexpr uint32_t kFrame = 0xffc83cb0, kEnqueue = 0xff804410, kKeep = 0xffa6aaf0, kRound = 0xff811430,
+    static constexpr uint32_t kFrame = 0xffc83cb0, kLandings[] = {0xffc83bd0, 0xffc83c40}, kEnqueue = 0xff804410, kKeep = 0xffa6aaf0, kRound = 0xff811430,
         kArenaSwitch = 0xff90ebe0, kWalk = 0xff805060, kWorldList = 0x0105dc10, kPage = 0x0105d7c0, kArenaShown = 0x01062100;
     static constexpr int kWidth = 35, kHeight = 11;
+    static constexpr uint16_t kGrown[] = {110, 200};
     static constexpr uint32_t kMark = 0x00800000;   // a presentation pen holding an RGB555 colour instead of a palette index
     using Colors = std::array<uint16_t, 16>;         // 4-bit frame: palette slot + 0..15
     struct Staged { int16_t x = 0, y = 0; bool flip = false; };   // world position of the first pixel column/row
@@ -51,6 +55,16 @@ struct FloorBlood {
     std::vector<uint16_t> pens;    // per video RAM word under a stain: its Stain::pen (0 = never dimmed)
     std::vector<uint8_t> floor;    // and its Stain::floor
     Pass pass;
+    // The painted stages' floor blood (mk5_gore.hpp; not state: made again by each world pass): each page's splashes, none of
+    // them covered (video RAM columns, page lines), kept and still falling (slot: the palette of the arcade's own picture where
+    // it already lies flat, over the same place; 0xffff: none), and the splash as a depth. landings: the place of each of kLandings against kFrame's.
+    struct Splash { mk5gore::Stain stain; uint16_t slot = 0xffff; uint32_t object = 0; };
+    std::array<std::vector<Splash>, 2> pools;
+    std::vector<Splash> beyond;   // the wide pass's, in the world: the walker leaves out what falls past the arcade's edges (Beyond)
+    std::tuple<std::array<std::vector<Splash>, 2>, std::vector<Splash>, bool> kept;   // pools, beyond and liquid, as Fields (mk3_save_state.hpp) lists them
+    struct Landing { int x = 0, flipped = 0, y = 0; }; std::array<Landing, 2> landings;
+    mk5gore::Stamp stamp;
+    uint32_t source = 0; bool liquid = false;   // source: kFrame's picture in the graphics; liquid: a painted stage is shown, the arcade's flat splash is no fighter's part (Scanout::Bleed takes it off)
 
     // F4 (not state: after a load a stain stays at 4x until the next pass): the stains' pictures for the frame record, by
     // content (mk5draw::MakeStain); per video RAM word under a stain its tag ((picture + 1) << 16 | its offset in the
@@ -82,9 +96,26 @@ struct FloorBlood {
     void Mask(size_t i) { if (!layer.empty()) layer[i] = 0; }
     void Mask(size_t i, size_t n) { if (!layer.empty()) std::fill_n(layer.begin() + ptrdiff_t(i), n, uint16_t(0)); }
     void Clear() {
-        staged.clear(); stains.clear(); pass.cursor = 0;
+        staged.clear(); stains.clear(); pass.cursor = 0; for (auto& p : pools) p.clear(); beyond.clear();
         std::fill(layer.begin(), layer.end(), uint16_t(0)); std::fill(pens.begin(), pens.end(), uint16_t(0));
         std::fill(floor.begin(), floor.end(), uint8_t(0));
+    }
+
+    // A splash the object walker stages, in the world; object 0: it is none, or not on the floor yet.
+    template<class Word> Splash Falling(const uint32_t* a, Word&& word) {
+        const uint32_t o = a[0], frame = o & 15 ? 0 : word(o + 0x1a0) | uint32_t(word(o + 0x1b0)) << 16;
+        const size_t falls = size_t(std::find(std::begin(kLandings), std::end(kLandings), frame) - std::begin(kLandings));
+        if (!enabled() || (frame != kFrame && falls == landings.size())) return {};
+        const bool flip = word(o + 0xf0) & 0x10;   // the DMA start is the right column when mirrored
+        const int x = int16_t(a[10]) - int16_t(a[5]) + int16_t(a[4]), y = int16_t(a[10] >> 16) - int16_t(a[5] >> 16) + int16_t(a[4] >> 16);
+        if (frame != kFrame) { const Landing& at = landings[falls]; return {{int16_t(x + (flip ? at.flipped : at.x)), int16_t(y + at.y), flip, 0, kGrown[falls]}, 0xffff, o}; }
+        staged[o] = {int16_t(x - (flip ? kWidth - 1 : 0)), int16_t(y), flip};
+        return {{staged[o].x, staged[o].y, flip}, uint16_t(word(o + 0x140) & 0x7f00), o};
+    }
+    template<class Word> void Beyond(const uint32_t* a, Word&& word) { if (const Splash s = Falling(a, word); s.object) beyond.push_back(s); }
+    void Lay(Splash s, uint32_t page, uint32_t camera) {
+        s.stain.x = int16_t(s.stain.x - int16_t(camera) + int16_t(page)); s.stain.y = int16_t(s.stain.y - int16_t(camera >> 16));
+        auto& pool = pools[page >> 24 & 1]; pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const Splash& p) { return p.object && p.object == s.object; }), pool.end()); pool.push_back(s);
     }
 
     // Before every TMS instruction (DmaLayers::Step); ram: main RAM words, palette: palette RAM.
@@ -99,11 +130,7 @@ struct FloorBlood {
         case kRound: if (a[0] == 1) Clear(); break;
         case kArenaSwitch: Clear(); break;
         case kEnqueue:
-            if (splash(a[0])) {
-                const bool flip = word(a[0] + 0xf0) & 0x10;   // the DMA start is the right column when mirrored
-                staged[a[0]] = {int16_t(int16_t(a[10]) - (flip ? kWidth - 1 : 0) - int16_t(a[5]) + int16_t(a[4])),
-                                int16_t(int16_t(a[10] >> 16) - int16_t(a[5] >> 16) + int16_t(a[4] >> 16)), flip};
-            }
+            if (const Splash s = Falling(a, word); s.object) Lay(s, a[5], a[4]);
             break;
         case kKeep:
             if (const auto it = staged.find(a[8]); it != staged.end() && splash(a[8]) && palette) {
@@ -116,6 +143,14 @@ struct FloorBlood {
         case kWalk:
             if (a[0] == kWorldList) pass = {a[1] - 0xc0, uint32_t(word(kPage)) | uint32_t(word(kPage + 0x10)) << 16, a[4], a[14], a[13],
                                             word(kArenaShown) != 0};
+            if (a[0] == kWorldList) {
+                pools[pass.page >> 24 & 1].clear();
+                if (pass.shown) {
+                    for (const auto& [pose, stain] : stains) Lay({{std::get<0>(pose), std::get<1>(pose), std::get<2>(pose)}}, pass.page, pass.camera);
+                    for (const Splash& s : beyond) Lay(s, pass.page, pass.camera);
+                }
+                beyond.clear();
+            }
             break;
         }
     }

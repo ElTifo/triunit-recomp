@@ -1155,64 +1155,100 @@ float3 floorp(float2 p,M m,float3 c){float dark=1-.80*m.shadow;[branch]if(m.flr<
     float3 k=c+rf*(.5+al(p,0))*lerp(lerp(.55,1.0,wet),.05,red)*lerp(1,.6,sat((p.y-184)/50));float4 ft=feet(p,rn,1.1,1,234);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.18*(1-.7*red));return lerp(c,k,m.flr)*dark;}
 float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.35*d);}
 )HLSL";
-inline constexpr char kForest[] = R"HLSL(// MK2's LIVING FOREST, the last light: a low sun in the haze between the trunks, their long shadows on the path, the canopy in the dark. Layers: the haze (sky), far trunks (far), brush (trees), the path (floor), the near trunks: the first ones (temple), those behind (flags)
-#define BLOOM .055
-#define EXPO 1.25
-#define SATU .92
-#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+inline constexpr char kForest[] = R"HLSL(// MK2's LIVING FOREST, the old wood at night (the user's picture of 25/12/2026): pale mossy giants with the game's own living faces, a cold teal haze between the far trunks, bare twisted boughs, ferns in rows, roots over the path, a low mist. Drawn whole here, plane by plane where the arcade's stand; its art gives the faces (temple, flags, far) and the one who sits in the brush (trees)
+#define BLOOM .05
+#define EXPO 1.3
+#define SATU .96
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)-1)*.016*(.35+.65*sat(1-hot))
 #define I3(r,g,b,k) (rgb(r,g,b)*(k))
-static const float C0=452;     // the camera of the sheet
-#define GONE (cam-C0)
-#define PACE (SZ.x<500?float4(.3125,.5,.625,.75):float4(.1855,.407,.555,.703))   // of the planes behind the first one, far to near: the arcade's, and the wide picture's
-#define SUN float2(300,150)    // the haze stands still on the screen as the arcade's farthest trunks do, the sun in it
-#define Y0 220.
-#define YB 207.                // the ground goes on under the brush up to here
-// The path's edge: tufts rooted on it and over it, no straight cut. x: with the scenery. rgb: their light, a: their cover; dim: what they keep off the ground
-float4 tufts(float2 q,float e,out float dim){float4 o=0;dim=0;[loop]for(int i=0;i<3;++i){float cw=2.1+.5*i;[loop]for(int j=-3;j<=3;++j){float id=floor(q.x/cw)+j,a=h11(id*1.37+i*31.7),cl=sat(vn(float2(id*cw/19+i*5.3,i*3.1))*2.1-.6);
-        if(h11(id*2.11+i*17.3)<cl*1.15){float hi=(4.5+10*h11(id*3.7+i))*(.45+.75*cl),rx=(id+a)*cw,ry=Y0-2+i*2.4+(h11(id*5.3+i*7)-.35)*5*cl,t=(ry-q.y)/hi,dx=q.x-rx-(h11(id*7.9+i*3)-.5)*9*t*t-.35*sin(tim*1.3+rx*.11)*t*t;
-            dim=max(dim,.75*cl*exp(-abs(q.y-ry-1)/2.6-abs(q.x-rx)/3.2));[branch]if(t>0&&t<1){float k=sat((.62*(1-t*t)+.12-abs(dx))*1.7+.5);float3 g=lerp(I3(34,34,14,.35),lerp(I3(150,150,44,.95),I3(196,140,50,.9),h11(id*9.1)),t*t)*(.2+e*(.3+.85*t));o=lerp(o,float4(g,1),k);}}}}return o;}
-float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
-float gap(float2 p,float l){return SMP(tM0,UV(p),l).x;}
-float thru(float2 p,float l){return dot(SMP(tM0,UV(p),l).xyz,1);}   // where no near trunk stands: what the sun reaches the path by
-// The haze as a lamp: it lights what is beside it, from its side. The masks' ladder ends at 8 pixels: what is farther comes in rings
-float spillo(float2 p,float3 N){static const float3 R[4]={float3(12,6,.092),float3(27,8,.041),float3(48,8,.031),float3(78,8,.022)};float s=.272*gap(p,5);[unroll]for(int i=0;i<4;++i)[unroll]for(int k=0;k<int(R[i].y);++k){float a=(k+.5*i)*2*PI/R[i].y;s+=R[i].z*gap(p+R[i].x*float2(cos(a),sin(a)),5);}
-    float2 g=float2(gap(p+float2(9,0),5)-gap(p-float2(9,0),5),gap(p+float2(0,9),5)-gap(p-float2(0,9),5));return s*(.35+1.4*sat(dot(N,normalize(float3(g*3,.35)))));}
-// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+#define PATH 214.
+// The arcade's planes of trunks, far to near: half a trunk, the foot's row; and their left edges
+static const float2 PL[5]={float2(11,172),float2(14,181),float2(18,188),float2(27.5,199),float2(34,216)};
+static const float TR[5][5]={{93,239,367,505,654},{66,301,470,662,781},{43,247,475,774,-999},{244,494,805,-999,-999},{143,401,698,986,1215}};
+float slide(int k){return (k==4?uWall:k==3?uMore.y:k==2?uMore.x:k==1?floor(uMore.z/2048):fmod(uMore.z,2048))-uOff;}   // each plane's columns, by its trunks as the frame shows them (mk2art::Hand)
+float slideAt(float y){float a=slide(0)*.6,ya=162;[unroll]for(int k=0;k<5;++k){float b=slide(k);if(y<PL[k].y)return lerp(a,b,sat((y-ya)/(PL[k].y-ya)));a=b;ya=PL[k].y;}return a;}
+float ground(float2 p){return p.x+452+(cam-452)*(.00389*p.y+.1495);}   // the path's own column under p
 float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
-float2 relief(float2 p){return clamp(-.812*(1.1*rise(p,.7,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
-float3 skyc(float2 p){return lerp(I3(16,12,14,.6),I3(150,94,62,.7),pow(sat((p.y-10)/150),2))*(.5+.8*fbm(p/float2(50,24)+3,5))+I3(255,170,86,3.2)*glo(p,SUN,24)+I3(255,150,84,.7)*glo(p,SUN,80);}
-// The sun's light in the haze between the trunks: shafts() of the haze and the far trunks alone
-float rays(float2 p){float2 d=(SUN-p)*.9/28;float j=h21(p*res.y/SZ.y),a=0,w=1,t=0;[loop]for(int i=0;i<28;++i){a+=dot(SMP(tM0,UV(p+d*(i+j)),2).xy,float2(1,.35))*w;t+=w;w*=.965;}return a/t;}
-struct Q{float3 P,N;float gl;float3 d,s;};
-void pl(inout Q q,float3 at,float3 c,float r,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
-    [branch]if(at.z<0&&q.P.z>0){float t=-q.P.z/(at.z-q.P.z);float2 k=lerp(q.P.xy,at.xy,t);k.y=min(k.y/AS,YB-2);e*=thru(k,1.5+t*1.2)*step(1,k.y);}   // on the path: between the trunks only
-    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
-float3 scene(float2 p,M m){float back=m.sky+m.far;[branch]if(back>.003){float2 b=SMP(tM0,UV(p),1.7).xy+1e-4;m.far=back*b.y/(b.x+b.y);m.sky=back-m.far;}   // out of the lens's focus
-    float open=m.sky;open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float f=m.flr;float wx=p.x+GONE;
-    [branch]if(p.y>YB-6&&p.y<Y0&&f<.5){float e=sm(YB+4,Y0-1,p.y+11*(fbm(float2(wx/13,p.y/9),4)-.5)+5*(vn(float2(wx/3.1,p.y/2.2))-.5));if(e>.5){m.trees=m.flags=m.temple=m.far=m.sky=0;open=back=0;f=1;}}   // earth between the bushes
-    bool fl=f>.5;float wl=sat(1-back-m.trees-f);float3 c=0;
-    [branch]if(open<.997){float2 pa=fl&&p.y<Y0?float2(p.x,2*Y0+1-p.y):p;float3 a0=alb(pa,1.7*m.far+.7*m.trees);a0=max(a0+(a0-alb(pa,2.4))*.55*wl,a0*.3);float3 a=lerp(lum(a0).xxx,a0,.7)*float3(1,.97,.93)*(wl+f)+lerp(lum(a0).xxx,a0,.4)*float3(.4,.34,.32)*m.far+lerp(lum(a0).xxx,a0,.8)*float3(.85,.95,.8)*m.trees+a0*m.sky;
-        float near=1-m.far;float z=100/max(p.y-112,2);float4 pc=PACE;float way=GONE*(m.flags>.5?pc.w:m.trees<.5?1:p.y<173?pc.x:p.y<182?pc.y:p.y<192?pc.z:1);
-        float2 w=fl?float2((p.x-267+GONE*(.00389*p.y+.1495))*z+471,z*200):p+float2(way+(m.flags>.5?275:172),0),g=w*1.3*(fl?float2(1,1):float2(1.7,.38));
-        float4 mt=float4(.10,.2,1.5,0)*(wl+f)+float4(.06,.2,.75,0)*(m.far*.3+m.trees);float k=mt.z*(fl?sat(1.5-z*.5):1)*near;
-        float n0=.5;float2 gr=0;[branch]if(near>.01){n0=fbm(g,5);gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k;a*=1+(n0-.5)*1.1*k;a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near;
-            [branch]if(p.y<Y0&&!fl)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near*sm(Y0,Y0-24,p.y);}
-        float2 rl=relief(p)*(fl?2:1)-.6*rise(p,.3,.3)*wl;Q q;q.gl=mt.y;q.d=0;q.s=0;
-        q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-YB)/(254-YB)))):float3(p.x,p.y*AS,-260*m.far-110*m.trees);q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
-        float ao=max((1-.35*(1-thru(p,5))*sat(m.far+m.trees))*(1-(fl?.55*exp(-max(p.y-YB,0)/6):.3*exp(-abs(p.y-Y0)/5))),.12);
-        q.d=(lerp(I3(34,32,30,.25),I3(74,96,142,.72),.5-.5*q.N.y)*(fl?.9:1)+I3(255,160,90,.8)*spillo(p,fl?float3(0,-.6,.8):q.N))*ao;
-        pl(q,float3(SUN.x,140,-60),I3(255,158,78,14),210,.06);pl(q,float3(240,40,110),I3(150,165,205,1.05),120,.12);pl(q,float3(SUN.x,120,34),I3(255,150,74,1.2),90,.12);
-        c=a*q.d*(.35+.65*ao)+q.s*mt.x*near*(.4+1.2*n0)*(.35+1.95*lum(a0));
-        c=lerp(c,I3(120,82,66,.5)*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),sat((m.far+m.trees*.15+wl*.06)*.42*(.55+.45*sat((p.y-20)/120))));}
-    [branch]if(open>.003){float3 k=skyc(p);[branch]if(p.y>160){float2 u=float2(p.x+GONE*PACE.z,p.y);float n=fbm(u/float2(9,5),4),l=fbm(u/float2(1.5,3.4)+n*3,4),e=exp(-abs(p.x-SUN.x)/110);k=lerp(k,lerp(lerp(I3(36,29,13,.5),I3(122,92,40,.66),e),lerp(I3(104,88,34,.6),I3(196,152,60,.75),e),sm(.34,.72,l*.7+n*.35))*(.6+.6*e),sm(169,174,p.y+10*(n-.5)+4*(l-.5)));}c=lerp(c,k,open);}   // under the bushes' tops the ground goes on in the haze: no sky
-    [branch]if(p.y>YB-9&&p.y<Y0+12){float dim,e=.12+1.1*thru(float2(p.x,YB-8),3.5)*(.35+.65*exp(-abs(p.x-SUN.x)/150));float4 g=tufts(float2(wx,p.y),e,dim);c=lerp(c*(1-dim*(fl?1:.4)),g.rgb,g.a);}
-    c+=I3(255,160,84,.75)*pow(rays(p),1.4)*exp(-length((p-SUN)*float2(1,AS))/150)*(1-.85*open)*(.7+.6*fbm(p/float2(34,20)+tim*.03,4));
-    float2 up=float2(p.x+GONE*.4,p.x+GONE*(m.flags>.5?PACE.w:1));   // the canopy
-    [branch]if(back>.003&&p.y<130)c*=lerp(1,sm(34,122,p.y+16*fbm(float2(up.x/22,2),4)-8),sat(back));[branch]if(p.y<73)c*=lerp(1,sm(16,66,p.y+14*fbm(float2(up.y/14,3),4)-7),sat(wl+m.trees));return c;}
-float3 floorp(float2 p,M m,float3 c){float dark=1-.85*m.shadow;[branch]if(m.flr<.004)return c*dark;float2 rl=relief(p)*2.6;
-    float3 rn=float3(rl.x,-1,rl.y);float r=.10*(.5+al(p,0))*lerp(1,.45,sat((p.y-Y0)/(254-Y0)));
-    float3 k=c+reflect2(p,Y0,1.75,rn,1.05,1)*r;float4 ft=feet(p,rn,1.1,1,234);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.10);return lerp(c,k,m.flr)*dark;}
-float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+float2 relief(float2 p){return clamp(-.812*(.7*rise(p,1.2,.5)+.7*rise(p,2.6,.9)+.9*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.4,.4);}
+float3 haze(float y){float e=(y-168)/(y<168?27.:20.);return lerp(I3(8,12,17,1),I3(24,92,104,.72),exp(-e*e))+I3(18,30,44,.35)*sm(10,90,y);}
+void under(inout float4 o,float4 s){o+=(1-o.a)*float4(s.rgb*s.a,s.a);}      // front to back
+// ---- bark: plates that peel off in long pieces, deep cracks between them. x: height, y: how much of a crack
+float2 bark(float2 q,float s){float2 w=float2(vn(q/11+s),vn(q/11+s+9))-.5+.8*(float2(vn(q/3.7+s),vn(q/3.7+s+5))-.5)+.45*(float2(vn(q/1.3+s),vn(q/1.3+s+3))-.5);float a=voro(float2(q.x/6.2,q.y/21)+w*float2(1.1,.8)+s).y,r=ridge(float2(q.x/3.6,q.y/27)+w*.9+s,4),n=fbm(float2(q.x/1.5,q.y/3.4)+w+s,4),z=vn(q/float2(5,13)+s*2);
+    float ck=sat(sm(.05+.17*z,.0,a)*(.35+.9*z)+.8*sm(.70,.88,r)*(1-.5*z));return float2(sat(.45*sm(.0,.4,a)+.42*(1-r)+.55*n-.10),ck);}
+#define MEAN .30   // the art's own middle light on a trunk
+float4 trunk(float2 p,int k,float mk){float s0=slide(k),hw=PL[k].x,foot=PL[k].y,sc=hw/34,d=1e3,sd=0;[unroll]for(int i=0;i<5;++i){float x=p.x+s0-TR[k][i]-hw+.5;if(abs(x)<abs(d)){d=x;sd=k*7.3+i*3.1+1;}}
+    [branch]if(abs(d)>hw*2.6||p.y>foot+hw*.5)return 0;
+    float t=sat((p.y-foot+70*sc)/(70*sc)),side=d<0?1:2,wv=(fbm(float2(p.y/(13*sc),sd+side*5),3)-.5)*hw*.13;float w=hw*(1+.95*t*t+.55*t*t*t*t*t*vn(float2(sd*3,side)))+wv,u=d/w;[branch]if(abs(u)>1.02)return 0;
+    float a=asin(clamp(u,-.999,.999)),fin=a*3.1+sd,bot=foot+hw*(.17*(1-u*u)+.20*(vn(float2(fin*1.5,sd))-.45)+.07*(vn(float2(fin*5,sd))-.5));float cov=aa(max(abs(d)-w,(p.y-bot)));[branch]if(cov<.003)return 0;
+    float zs=pow(sc,.55);float2 q=float2(a*hw*1.15,p.y*AS)/zs;q.x+=(vn(float2(q.y/38,sd))-.5)*5;float e=.35;float2 h=bark(q,sd);float2 g=float2(bark(q+float2(e,0),sd).x-h.x,bark(q+float2(0,e),sd).x-h.x)/e;
+    // the art of this trunk where the game shows it: its face
+    float r=1,f=0;float2 rl=0;[branch]if(mk>.02){float l1=al(p,.8);l1+=(l1-al(p,2.6))*.5;r=clamp(l1/MEAN,.06,1.9);float mid=k==4?138:k==3?128:128,tall=k==4?46:k==3?34:26;f=mk*sm(1.3,.85,abs(p.y-mid)/tall);rl=relief(p)*mk;}
+    float keep=1-.35*f;   // the bark gives way to the face
+    float but=pow(t,3);float2 ro=float2(0,0);[branch]if(but>.01){float rr=fin*2.3;ro.x=(vn(float2(rr+.1,sd))-vn(float2(rr-.1,sd)))*5*but;}      // the foot's buttresses
+    float3 N=normalize(float3(sin(a)*.95-g.x*1.15*keep+rl.x*1.9*(.35+f)-ro.x,-.12*t-g.y*.9*keep+rl.y*1.9*(.35+f),cos(a)*.9+.18));
+    float big=fbm(q/float2(16,34)+sd,4),fine=fbm(q*1.6,3);float3 c=lerp(I3(82,68,50,1),I3(188,176,146,1),sm(.36,.62,big+.25*(h.x-.6)));c*=(.62+.76*fine);c=lerp(c,I3(26,20,14,1),h.y*.9*lerp(1,.75,f));
+    float moss=sat(sm(.50,.66,fbm(q/float2(9,22)+sd+40,4)+.20*t+.10*abs(u)-.06)-f*.7)*(1-.5*h.y);c=lerp(c,I3(52,60,24,1)*(.5+fine),moss*.75);
+    c=lerp(c,lerp(I3(120,108,88,1),I3(184,172,142,1),sm(.5,1.5,r))*(.60+.75*fine)*(.55+.6*h.x),f*.6);c*=lerp(1,pow(r,1.7),mk*lerp(.30,1,f));
+    float top=(.13+.87*sm(8,96,p.y))*(1-.62*sm(132,foot,p.y));float ao=lerp(1,.35+.65*h.x,keep)*(1-.6*sm(foot-10*sc,foot+6*sc,p.y))*(1-.75*pow(abs(u),3.5));
+    float3 L=normalize(float3(-.48,-.60,.66));float n=pow(sat(dot(N,L)*1.12-.08),1.25)*sm(-.15,.25,dot(float2(sin(a)*.95,cos(a)*.9+.18),L.xz));float3 li=I3(228,222,204,1.75)*n*top+I3(64,96,112,.20)*(.55-.45*N.y)*(.35+.65*top)+I3(30,120,132,.7)*pow(sat(abs(u)*1.02),7)*sm(60,150,p.y)*(k<4?1:.6);
+    c*=li*ao;c+=I3(200,205,200,.05)*pow(sat(dot(N,normalize(L+float3(0,0,1)))),24)*top*(1-h.y);
+    static const float FOG[5]={.66,.50,.34,.10,.0},DIM[5]={.55,.62,.7,.62,1};c=lerp(c*DIM[k],haze(p.y),FOG[k]*(.55+.45*sm(60,150,p.y)));return float4(c,cov);}
+// ---- a bough: from a trunk's side outwards, with its own smaller ones. q: x outwards, y up, columns
+float way_(float x,float len,float up,float sd){float s=x/len;return up*(1.5*s-.8*s*s)+(vn(float2(x/23,sd))-.5)*17*sat(s*4)+(vn(float2(x/8.5,sd+7))-.5)*6*sat(s*6);}
+float2 bough(float2 q,float len,float up,float r0,float sd){float2 o=0;[branch]if(q.x<-2||q.x>len*1.15||abs(q.y-up*.4)>len*.62+20)return 0;      // x: cover, y: how lit
+    [loop]for(int j=0;j<7;++j){float x0=j?len*(.10+.115*j+.05*h11(sd+j*3.7)):0,l=j?len*(.62-.055*j)*(.7+.5*h11(sd*1.7+j)):len,rr=j?r0*.52*(1-x0/len*.8):r0;float x=q.x-x0;[branch]if(x<0||x>l)continue;
+        float y=j?way_(x0,len,up,sd)+way_(x,l,(j&1?1:-1)*l*(.30+.35*h11(sd+j*5.1)),sd+j*11.3)-0*x:way_(q.x,len,up,sd);float y2=j?way_(x0,len,up,sd)+way_(x+.6,l,(j&1?1:-1)*l*(.30+.35*h11(sd+j*5.1)),sd+j*11.3):way_(q.x+.6,len,up,sd);
+        float sl=(y2-y)/.6,th=rr*pow(1-x/l,.75)+.16,v=(q.y-y)/sqrt(1+sl*sl);float cv=aa(abs(v)-th);if(cv>o.x){o.x=cv;o.y=sat(.5+.5*v/th);}}return o;}
+float4 boughs(float2 p,int k){float4 o=0;[branch]if(p.y>128)return 0;float s0=slide(k),hw=PL[k].x;[loop]for(int i=0;i<5;++i){float x=p.x+s0-TR[k][i]-hw+.5;[branch]if(abs(x)>hw+215||TR[k][i]<0)continue;[unroll]for(int j=0;j<2;++j){float sg=x<0?-1:1,sd=k*13+i*5.7+j*31+(sg>0?2.3:0);float2 q=float2(abs(x)-hw*.9,((j?26:62)+14*h11(sd)-p.y)*AS);
+        float2 b=bough(q,(j?150:120)*(.8+.4*h11(sd+3)),(j?16:26)*(h11(sd+8)*1.6-.3),(j?4.2:2.6)*hw/34,sd);[branch]if(b.x>.003){float n=fbm(p/float2(3.1,1.7)+sd,3);float3 c=lerp(I3(10,10,9,1),I3(104,100,84,1),b.y*b.y*n*1.3*(j?.55:1.));c=lerp(c,haze(p.y),k==4?.0:.22);o=lerp(o,float4(c,1),b.x);}}}return o;}
+// ---- leaves of the canopy: loose sprays of small leaves, denser to the top
+float4 leaves(float2 p,float cell,float dens,float sd,float3 col){float4 o=0;[unroll]for(int j=0;j<2;++j){float2 q=p/cell+j*7.31+sd,i=floor(q);[loop]for(int y=-1;y<=1;++y)[loop]for(int x=-1;x<=1;++x){float2 g=i+float2(x,y),r=h22(g+sd*3);float2 c=(g+.5+(r-.5)*.9-j*7.31-sd)*cell;
+        float a=r.y*6.28;float2 d=mul(float2x2(cos(a),sin(a),-sin(a),cos(a)),(p-c)*float2(1,AS));float l=cell*(.34+.3*r.x),e=length(float2(d.x/l,d.y/(l*.42)))-1;float v=aa(e*l*.42);[branch]if(v<=o.a)continue;
+        float cl=fbm(c/float2(30,17)+sd,4);[branch]if(cl+dens*(1-c.y/105)*.5-.12*c.y/60>=.56+.12*r.x)o=float4(col*(.35+1.3*h21(g+9))*(.6+.8*sat(d.y/l+.5)),v);}}return o;}
+// ---- one fern: fronds arching out of a root. q from the root, y up, in columns; s its reach. xyz light, a cover
+float2 fern(float2 q,float s,float sd){float2 o=0;[loop]for(int i=0;i<8;++i){float h=h11(sd+i*3.31),an=(i-3.5)*.40+(h-.5)*.34;float2 dr=float2(sin(an),cos(an));float l=s*(.72+.42*h11(sd*1.3+i*5.7)),dp=l*(.16+.42*abs(dr.x)),t=dot(q,dr)/l;[unroll]for(int e=0;e<2;++e)t=dot(q+float2(0,dp*t*t),dr)/l;
+        [branch]if(t<=.02||t>=1)continue;float2 c=q+float2(0,dp*t*t);float v=c.x*dr.y-c.y*dr.x,tw=l*.19*pow(sat(1-t),.75)*sm(.0,.22,t),av=abs(v);[branch]if(av>tw)continue;float n=9+s*.35,z=frac(t*n-av/l*2.6+h),lf=sm(.0,.30,z)*sm(1.,.62,z);
+        float k=sat((lf*(1-av/tw*.55)-.16)*3.2);k=max(k,sat(1.4-av/.32));[branch]if(k<.02)continue;float up=v*(dr.x>0?-1:1);float li=(.22+.78*t)*(.55+.45*lf)*(up>0?1.15:.7)*(.75+.5*h);o=lerp(o,float2(li,1),k);}return o;}
+// A row of them rooted near row y0 in the plane that glides by gl
+float4 row_(float2 p,float y0,float s,float cell,float dens,float gl,float sd,float lit){[branch]if(p.y<y0-s*1.25-4||p.y>y0+7)return 0;float4 o=0;float X=p.x+gl,b=floor(X/cell);[loop]for(int i=-2;i<=2;++i){float id=b+i,r=h11(id*1.93+sd),r2=h11(id*3.17+sd+5);float cl=vn(float2(id*cell/41+sd,sd*2));[branch]if(r2>dens+(cl-.5)*1.1)continue;
+        float2 q=float2(X-(id+.5+(r-.5)*.8)*cell,(y0+(r2-.5)*7-p.y)*AS);float sz=s*(.62+.6*r)*(.75+.5*cl);[branch]if(abs(q.x)>1.4*sz+1||q.y>1.4*sz+1||q.y<-.9*sz-1)continue;q.x+=.02*q.y*sin(tim*.7+id*1.7);float2 f=fern(q,sz,id*7.7+sd);
+        [branch]if(f.y>.003){float3 c=lerp(I3(12,28,20,1),I3(74,106,78,1),f.x*f.x)*(.35+1.0*f.x)*lit*(.7+.6*r2);o=lerp(o,float4(c,1),f.y);}}return o;}
+// ---- a root along the ground, from a to b; r its girth. xyz colour, a cover; sh: what it keeps off the earth
+void root(inout float4 o,inout float sh,float2 q,float2 a,float2 b,float r,float sd){float2 d=b-a;float t=(q.x-a.x)/d.x;[branch]if(t<-.02||t>1)return;float len=abs(d.x);float x=t*len;
+    float y=a.y+d.y*pow(sat(t),.8)+((vn(float2(x/19,sd))-.5)*9+(vn(float2(x/6.1,sd+3))-.5)*3.2+(vn(float2(x/2.3,sd+5))-.5)*.8)*sat(t*5),th=r*(.95*pow(sat(1-t),.8)+.07)*(.7+.65*vn(float2(x/7,sd+9)));float v=(q.y-y)/th,in_=sm(.0,.14,t);
+    sh=max(sh,in_*.85*exp(-max(v-.6,0)*1.1)*step(-.6,v)*sm(1,.85,t));[branch]if(abs(v)>1.2)return;float cv=aa((abs(v)-1)*th)*in_;float2 g=float2(x/4.6,v*1.3*r/3+sd);float n=fbm(g,5),k=ridge(float2(x/10,v*r*.55+sd)+n*.6,4);float nx=fbm(g+float2(.12,0),4)-fbm(g-float2(.12,0),4);
+    float lt=pow(sat(.60-.62*v+nx*1.1),1.7);float3 c=lerp(I3(44,36,27,1),I3(142,128,102,1),sat(n*1.5-.35))*sat(1.35-1.15*sm(.55,.95,k));float ms=sm(.40,.72,fbm(float2(x/13,v*.5+sd+20),4)+.16*(-v))*(.4+.9*n);c=lerp(c,I3(50,62,26,1),ms*.8);
+    o=lerp(o,float4(c*(lt*I3(214,216,204,.80)+I3(56,84,96,.10)),1),cv*sm(1,.93,t));}
+float3 earth(float2 p){float X=ground(p),z=100/max(p.y-112,2);float2 w=float2((X-719)*z,z*200);float n=fbm(w/19,5),g=fbm(w/3.1,3);float3 c=lerp(I3(30,24,17,1),I3(92,76,56,1),n*.75+.35*g-.1);
+    float ms=sm(.50,.66,fbm(w/float2(34,20)+11,4)+.2*g-.1);c=lerp(c,lerp(I3(26,34,14,1),I3(80,92,38,1),g),ms*.8);
+    [unroll]for(int j=0;j<2;++j){float cs=j?2.3:3.6;float2 q=w/float2(cs,cs*1.15)+j*5.3,i=floor(q);[loop]for(int y=-1;y<=1;++y)[loop]for(int x=-1;x<=1;++x){float2 h=i+float2(x,y),r=h22(h+j*31);[branch]if(r.x<.42)continue;float2 d=(q-h-.5-(h22(h+7)-.5)*.8);float a=r.y*6.28;d=mul(float2x2(cos(a),sin(a),-sin(a),cos(a)),d);float e=length(float2(d.x/.46,d.y/.20))-1;
+        float v=sat(.5-e*.2*cs/max(px()*z,.05));float3 lc=lerp(I3(40,30,20,1),I3(116,90,62,1),h11(r.x*91+r.y*17))*(.55+.7*sat(.5-d.y*2.5));c=lerp(c*(1-.22*sat(1.2-abs(e))),lc,v*.6);}}
+    c*=I3(206,208,200,1.0)*(.56+.80*fbm(w/float2(75,40)+3,3));return c;}
+static const float4 RW[10]={float4(175,8,7,.32),float4(178,9,8,.35),float4(181,10,8,.38),float4(184,11,9,.42),float4(188,12,10,.48),float4(191,14,12,.55),float4(195,15,13,.62),float4(198,16,14,.70),float4(205,18,17,.85),float4(211,19,19,1.)};   // the brush: row, reach, spacing, light; two behind each plane
+static const float4 LV[2]={float4(.8,3.9,.8,8.1),float4(.9,5.2,1.,2.7)};
+float3 scene(float2 p,M m){float4 o=0;float pr=p.y-PATH;
+    // the mist that lies on the path's edge, before all but the path's own roots
+    float wx=p.x+slide(4);float mi=sm(182,206,p.y)*sm(238,212,p.y);[branch]if(mi>.003){float n=fbm(float2(wx/64-tim*.030,p.y/15+tim*.012),5),n2=fbm(float2(wx/27+tim*.022+9,p.y/8),4);mi*=sat((n-.46)*3.2+.35*(n2-.5))*.42;under(o,float4(I3(108,134,144,.62)*(.6+.8*n2),mi));}
+    // the path's edge and all that stands on it
+    float X=ground(p);
+    float sh=0;float4 rt=0;[branch]if(p.y>PATH-16){float s4=slide(4);[loop]for(int i=0;i<5;++i){float cx=TR[4][i]+33.5,x=p.x+s4-cx;x+=(cam-(cx-267))*(.00389*max(p.y,PATH+2)+.1495-.99);[branch]if(abs(x)<225)[loop]for(int j=0;j<6;++j){float sg=j&1?1:-1,h=h11(i*7.1+j*3.3),h2=h11(i*2.9+j*5.9);root(rt,sh,float2(x*sg,p.y),float2(24+7*(j>>1),PATH-3+2*(j>>1)),float2(80+90*h,PATH+1+9*(j>>1)+9*h2),1.7+2.6*h2,i*11+j*3.7);}}
+        static const float4 MO[4]={float4(40,1,0,0),float4(446,1,0,0),float4(985,-1,0,0),float4(1392,-1,0,0)};   // the great roots that reach the path from its sides
+        [loop]for(int k=0;k<4;++k){float x=(X-MO[k].x)*MO[k].y;[branch]if(x>-30&&x<185)[loop]for(int j=0;j<5;++j){float h=h11(k*5.3+j*7.7);root(rt,sh,float2(x,p.y),float2(-24,PATH-2+5*j),float2(60+105*h,PATH+14+7.5*j+5*h),2.7+3.4*h11(k*3+j*2.1),k*17+j*5.1+60);}}}
+    under(o,rt);
+    [branch]if(o.a<.995)under(o,row_(p,PATH+5,11,15,.30,ground(float2(p.x,PATH+5))-p.x,3.1,.95));
+    [branch]if(o.a<.995){float ed=PATH+1+5*(vn(float2(X/13,3))-.5)+3*(vn(float2(X/4.1,5))-.5);float cv=sat((p.y-ed)*.8+.5);[branch]if(cv>.003){float s4=slide(4),cs=0;[unroll]for(int i=0;i<5;++i){float x=(p.x+s4-TR[4][i]-33.5)/62;cs=max(cs,exp(-x*x*x*x)*exp(-max(p.y-PATH,0)/7));}under(o,float4(earth(p)*(1-sh)*(1-.8*cs)*(.45+.55*sm(PATH,PATH+12,p.y)),cv));}}
+    // plane by plane, near to far: a trunk, its boughs and leaves, the brush behind it and the one who sits there
+    [loop]for(int k=4;k>=0;--k){[branch]if(o.a>.995)break;under(o,trunk(p,k,k==4?m.temple:k==3?m.flags:m.far));
+        [branch]if(k>2&&o.a<.995&&p.y<128){under(o,boughs(p,k));float4 lv=LV[k-3];under(o,leaves(p+float2(slide(k)*lv.x,0),lv.y,lv.z,lv.w,k>3?I3(30,42,40,.62):I3(34,52,54,.5)));}
+        [branch]if(p.y>146)[loop]for(int j=0;j<2;++j){float4 r=RW[k*2+1-j];[branch]if(j==1&&k==4&&m.trees>.01){float x=p.x+slide(3);[branch]if(x>196&&x<262&&p.y<206){float3 a=alb(p,0);a+=(a-alb(p,1.8))*.5;a=max(lerp(lum(a),a,a.g>a.r?.55:.9),0);under(o,float4(a*I3(214,212,190,.95),sm(1.,.86,length(float2((x-229)/33,(p.y-176)/33)))*m.trees));}}
+            under(o,row_(p,r.x,r.y,r.z,.84,slideAt(r.x),r.x*.37,r.w));}}
+    [branch]if(o.a<.995){float3 c=haze(p.y)*(.72+.56*fbm(float2(p.x+slide(0)*.4-tim*1.1,p.y*2.2)/46,4));float br=sm(172,176,p.y+5*vn(float2((p.x+slide(0))/4,1)));
+        float4 b=0;
+        [loop]for(int k=2;k>=0;--k){float cw=22+9*k,x=p.x+slide(0)*(.30+.25*k)+k*37,id=floor(x/cw);[unroll]for(int j=-1;j<=1;++j){float r=h11((id+j)*2.7+k*9.1),dx=x-(id+j+.5+(r-.5)*.7)*cw,hw=(1.1+1.5*h11((id+j)*5.1+k))*(1+.55*k)*(1+.6*pow(sat((p.y-140)/32),3)),wv=(vn(float2(p.y/15,(id+j)*3.3))-.5)*3;under(b,float4(lerp(I3(9,14,17,1),haze(p.y)*.8,.62-.22*k),aa(abs(dx+wv)-hw)));}}
+        under(b,float4(c,1));c=lerp(b.rgb,I3(12,30,24,1)*(.5+fbm(float2(p.x+slide(0),p.y*2)/5,3)),br);under(o,float4(c,1));}
+    return o.rgb;}
+float3 floorp(float2 p,M m,float3 c){return c*(1-.85*m.shadow);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.75*d)/(1-.35*d);}
 )HLSL";
 inline constexpr char kArmory[] = R"HLSL(// MK2's ARMORY, the foundry: the channel of lava lights the stone and the slabs from below, a cold breath of light from above, the blades dark against it. Layers: wall, its seal (sp2), pillars (trees), floor, the near weapons (flags), the far ones (far), lava (sp1)
 #define BLOOM .055
@@ -1526,6 +1562,455 @@ float3 floorp(float2 p,M m,float3 c){float acid=sat(m.sp1+m.moon)*sm(172,178,p.y
     return lerp(c,I3(34,58,26,.35)*(.35+1.1*fbm(float2(x*.05,p.y*.3),4))+rf*(.62+1.2*sm(.62,.75,fbm(float2(x*.22,p.y*1.3-tim),4))),acid);}
 float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
 )HLSL";
+inline constexpr char kSubway[] = R"HLSL(// MK3's SUBWAY, water on the tracks (the user's sheet of 22/12/2026): the tube lamps are warm and few, the tiles wet and cold, the flooded track holds them both. Layers: the tiled wall (wall), pillars, ceiling and platform before it (trees), signs, benches and bins (flags), floor, the tubes (sp1), the rails (sp2)
+#define BLOOM .055
+#define EXPO 1.3
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 169.
+#define DS (cam-uWall)        // the frame's first column in the arcade's
+#define DW (floor(uWall*.25)+uMore.x-67)   // each plane's own way with the camera, in whole columns as the arcade moves it, and what the wide picture moves it by: the wall
+#define DP (floor(uWall*.625)+uMore.y-67)  // the pillars, the tubes and all that stands before it
+#define NL 5
+static const float LX[NL]={-8.5,212.75,434.5,655.25,875.75};   // the tubes, in the pillars' plane
+// The track's rows go by their depth, from .614 of the camera at its edge; in the wide picture from the pillars' place there to the fighters' own, 77 rows down
+float2 track(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uWall-400)*(.614+(p.y-Y0)*.00478)+lerp(uMore.y,DS+67,(p.y-Y0)/76.8))*z+360,z*200);}
+float burns(float x){return x<-30||x>564?1:lerp(.4,1,sm(.2,.6,SMP(tM2,UV(float2(clamp(x,uOff+2,531-uOff),43)),1).x));}   // a tube that goes out takes most of its light with it
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.1*rise(p,.7,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+.06)/1.06);float3 e=c/(1+l*l/(r*r));q.d+=e*n;
+    float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+float3 scene(float2 p,M m){float3 a0=alb(p,0),a=a0;[branch]if(m.flr>.99&&p.y>Y0+6)return a0*float3(.42,.40,.36);   // under the water (floorp): only what the blood takes for its light
+    float f=m.flr,wl=sat(1-f);bool fl=f>.5;
+    a=lerp(lum(a).xxx,a,.45)*float3(.92,.95,.94)*wl+lerp(lum(a).xxx,a,.3)*float3(.55,.62,.62)*f;float4 mt=float4(.3,.5,.9,1.6)*wl+float4(.2,.4,1.4,1.4)*f;float z=100/max(p.y-112,2);
+    float2 w=fl?track(p):p+float2(m.flags>.5?DP+217:m.temple>.5?DW+207:DP+57,0),g=w*mt.w;float k=mt.z*(fl?sat(1.5-z*.5):1);
+    float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k;a*=1+(n0-.5)*1.1*k;a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5));
+    [branch]if(p.y<Y0&&!fl)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*sm(Y0,Y0-24,p.y);
+    float2 rl=relief(p);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,26*m.flags);
+    q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl-gr*.7,.62));
+    float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5)*.7)*1.1)*(1-m.flags)*(1-.5*f);ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)),.12);
+    float glow=.75*SMP(tM2,UV(p),5).x;
+    [loop]for(int i=0;i<NL;++i){float x=LX[i]-DP;[branch]if(abs(x-267)<400){float on=burns(x);float3 c=I3(255,216,166,3.4)*on;pl(q,float3(x-22,50,26),c,54);pl(q,float3(x+22,50,26),c,54);float2 d=float2(max(abs(p.x-x)-35,0),(p.y-50)*AS);glow+=(.09*exp(-dot(d,d)/1800)+.05*exp(-dot(d,d)/7000))*on;}}
+    q.d+=(lerp(I3(50,46,42,.2),I3(84,104,118,.6),.5-.5*q.N.y)*(fl?.9:1)+I3(255,214,160,.4)*glow)*ao;
+    a*=lerp(1,.5,sm(150,166,p.y+4*fbm(float2(w.x/14,3),4))*(1-f));   // the tide's mark
+    return a*q.d*(.35+.65*ao)+q.s*mt.x*(.4+1.2*n0)*(.35+1.95*lum(a0))+a0*I3(255,226,180,2.2)*m.sp1;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 w=track(p);
+    float2 r=float2(fbm(float2(w.x*.05,w.y*.10-tim*.5),4)-.5,fbm(float2(w.x*.06+7,w.y*.12+tim*.4),4)-.5);float3 rn=float3(r.x*.7,-1,r.y*.7);
+    float3 k=I3(16,24,26,.5)+reflect2(p,Y0-3,1.45,rn,.22,1)*.95;float4 ft=feet(p,rn,.5,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.4);
+    return lerp(c,k,m.flr*.94*sm(Y0-1,Y0+5,p.y));}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kStreet[] = R"HLSL(// MK3's STREET, curfew (the user's sheet of 22/12/2026): a red dusk of smoke behind the fortress, the houses dark, two street lamps their only light, the road wet. Layers: sky (its painted clouds and vortex too), city (far), the skip (trees), houses (temple), road (floor), lamp posts (flags), fortress (sp2); the papers in the wind are none of them
+#define BLOOM .055
+#define EXPO 1.3
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 176.
+#define DW (floor(uWall*.5)+uMore.x-67)      // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by: the houses
+#define DP (floor(uWall*.8125)+uMore.y-67)   // the posts
+static const float LX[2]={299.5,745.75};      // the two posts, in their plane; each has a head on either side
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float cd7(float2 q,int w,int o){return sat((fbm(q+float2(fbm(q*.6+3.1,w),fbm(q*.6+8.7,w))*1.7,o)-.42)*2.6);}
+// The dusk: smoke that runs away to the horizon, the fires under it behind the fortress
+float3 skyc(float2 p){float h=sat(p.y/140),v=max(140-p.y,0)*.45+58,g=glo(p,float2(267,128),70),far=glo(p,float2(267,128),154);
+    float2 q=float2((p.x-267)/v*1.15,330/v)*1.8+float2(tim*.01+2,2),dir=float2(.4104,.9119);float3 hor=I3(74,40,28,.7),gl=I3(255,90,34,.35),c=lerp(I3(12,12,16,.8),hor,pow(h,2.4))+gl*g;
+    float d=cd7(q,3,6);[branch]if(d>.003){float s=0;[loop]for(int i=1;i<=5;++i)s+=cd7(q+dir*i*.084,3,4);float k=exp(-s*.66);float3 cl=lerp(I3(14,13,16,.8),I3(96,50,34,.6),k*(.25+.75*far))+gl*g*.35*k;c=lerp(c,lerp(cl,hor,.55*h*h*h),d*.94);}
+    return c;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+// A lamp; what stands before the houses holds its light back
+void pl(inout Q q,float3 at,float3 c,float r){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+.06)/1.06);float3 e=c/(1+l*l/(r*r));
+    [branch]if(max(e.r,e.b)<.0006)return;[branch]if(q.P.z<24){float t=(26-q.P.z)/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=1-.93*prop(x,2+t*1.5)*sm(0,.04,t);}
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+float3 scene(float2 p,M m){float open=sat(m.sky+m.cloud+m.moon);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float3 c=0;float2 lp[2]={float2(LX[0]-DP,6),float2(LX[1]-DP,6)};
+    [branch]if(open<.999){float f=m.flr,wl=sat(1-m.far-m.trees-f-m.flags-open),av=lum(alb(p,0));bool fl=f>.5;float3 a0=alb(p,1.6*m.far);
+        float3 g0=lum(a0).xxx,a=lerp(g0,a0,.6)*(float3(.94,1,1.08)*(wl+m.flags+f)+float3(.5,.46,.46)*m.far)+lerp(g0,a0,.55)*float3(.9,.92,.9)*m.trees;
+        float4 mt=float4(.14,.25,1.1,1.4)*(wl+m.flags)+float4(.084,.25,.55,1.4)*(m.far*.3+m.trees)+float4(.22,.4,1.3,1.6)*f;float z=100/max(p.y-112,2),fd=fl?sat(1.5-z*.5):1,near_=1-m.far;
+        float2 w=fl?persp(p,112,100)+float2(27,0):p+float2(m.flags>.5?DP+142:DW+107,0),g=w*mt.w;float k=mt.z*fd*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k*near_;a*=1+(n0-.5)*1.1*k*(1-m.far*.8);a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near_;
+        [branch]if(p.y<Y0&&!fl&&near_>.01)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near_*sm(Y0,Y0-24,p.y);
+        float2 rl=relief(p);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,-260*m.far-110*m.trees+26*m.flags);
+        q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
+        float4 s0=SMP(tM0,UV(p),5.2),s1=SMP(tM1,UV(p),5.2);float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(1-m.flags)*(1-.5*f)-.35*(1-sat(s0.x+s0.y+s0.z+s1.z+s1.w))*sat(m.far+m.trees);
+        ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)),.12);
+        q.d+=lerp(I3(50,46,42,.2),I3(84,108,150,.9),.5-.5*q.N.y)*(fl?.9:1)*ao;
+        [loop]for(int i=0;i<2;++i){[branch]if(abs(lp[i].x-267)<520)pl(q,float3(lp[i],46),I3(255,210,164,7),46);}
+        c=a*q.d*(.35+.65*ao)+q.s*mt.x*(1-m.far)*(.4+1.2*n0)*(.35+1.95*av)+a0*I3(255,150,70,1.2)*m.sp2+alb(p,.8)*1.25*sm(.46,.72,al(p,.6))*m.far;
+        float3 fog=I3(58,34,28,.6);c=lerp(c,fog*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),(m.far+m.trees*.5+(wl+m.flags)*.06)*.45*(.55+.45*sat((p.y-20)/120)));
+        c=lerp(c,fog*.55,m.sp2*sm(66,106,p.y+10*fbm(p/9,3)-5)*.8);}   // the fortress stands on rock the art cut away: its foot goes into the air of the city
+    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    [unroll]for(int j=0;j<2;++j)c+=I3(255,186,110,1)*(.20*glo(p,lp[j],26)+.05*glo(p,lp[j],90)*(.6+.8*fbm(p/30+tim*.05,4)));
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 w=persp(p,112,100)+float2(27,0);float v=al(p,0),wet=sm(.48,.56,fbm(w*float2(.02,.034)+3.7,6)-(v-.3)*.25);
+    float2 rl=relief(p)*2.94;float3 rn=float3(rl.x*lerp(.9,.12,wet),-1,rl.y*lerp(.9,.12,wet));float fres=lerp(.10*(.5+v),.55,wet)*lerp(1,.45,sat((p.y-Y0)/54));
+    float3 k=c*(1-.55*wet)+reflect2(p,Y0,1.75,rn,lerp(1.05,.10,wet),1)*fres;float4 ft=feet(p,rn,lerp(1.1,.15,wet),1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*lerp(.10,.5,wet));return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kBank[] = R"HLSL(// MK3's BANK, midnight in the hall (the user's sheet of 22/12/2026): the marble dark, two sconces its only light, the burning city in the windows. Layers: sky (its painted clouds too), city (far), marble (temple), floor, the green columns (flags), fortress (sp2)
+#define BLOOM .055
+#define EXPO 1.3
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 206.
+#define DW (floor(uWall*.75)+uMore.x-67)      // the frame's first column in the hall's one plane, as the arcade moves it and the wide picture moves it by
+static const float2 LX=float2(317,680);      // the two sconces, in that plane
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain: persp, by the arcade's pace of its rows (.76 of the camera's way at the first, .954 at the fighters' feet)
+float2 tread(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*.954)*z+uHome+27,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float cd7(float2 q,int w,int o){return sat((fbm(q+float2(fbm(q*.6+3.1,w),fbm(q*.6+8.7,w))*1.7,o)-.42)*2.6);}
+// The night over the city: smoke that runs away to the horizon, the fires under it behind the fortress
+float3 skyc(float2 p){float h=sat(p.y/140),v=max(140-p.y,0)*.45+58,g=glo(p,float2(267,130),60),far=glo(p,float2(267,130),132);
+    float2 q=float2((p.x-267)/v*1.15,330/v)*1.68+float2(tim*.01+3,3),dir=float2(.4104,.9119);float3 hor=I3(110,46,34,.7),gl=I3(255,90,44,.3),c=lerp(I3(14,12,18,.7),hor,pow(h,2.4))+gl*g;
+    float d=cd7(q,3,6);[branch]if(d>.003){float s=0;[loop]for(int i=1;i<=5;++i)s+=cd7(q+dir*i*.084,3,4);float k=exp(-s*.66);float3 cl=lerp(I3(16,13,18,.8),I3(110,54,42,.6),k*(.25+.75*far))+gl*g*.35*k;c=lerp(c,lerp(cl,hor,.55*h*h*h),d*.94);}
+    return c;}
+// The light the arcade painted on the floor under the windows, taken out in part
+float plain(float2 p){float v=0;[unroll]for(int i=0;i<5;++i)v+=al(float2(p.x+(i==1?14:i==2?-14:0),clamp(p.y+(i==3?14:i==4?-14:0),Y0+9,248)),5);return sqrt(clamp(.36/(v/5+.03),.5,2.4));}
+// Where the arcade has no art: a gap in its city, two columns wide; in a passage, the hall's ends over the windows; solid 2: over the hall, nothing
+void mend(inout float2 p,inout M m){[branch]if(m.sky<.02)return;
+    [branch]if(abs(p.x-465.7)<2.4&&p.y<141&&p.y>56){float2 q=float2(p.x-4.4,p.y);M n=masks(q,0);[branch]if(n.far<.6){q.x+=8.8;n=masks(q,0);}[branch]if(n.far>.6){p=q;m=n;}return;}
+    [branch]if(p.y<56){float d=p.x<267?1:-1;[branch]if(abs(p.x-267)>200)[loop]for(int i=1;i<40;++i){[branch]if(masks(float2(p.x+d*i,p.y),0).temple>.9){p.x+=2*d*i;m=masks(p,0);return;}}
+        m.solid=2;}}
+// A lit window of the city: a dot, brighter than what lies on either side of it both ways; a building's pale edge is not one
+float spark(float2 p){float v=al(p,.6);return sm(.05,.14,v-max(max(al(p+float2(3,0),1),al(p-float2(3,0),1)),max(al(p+float2(0,3),1),al(p-float2(0,3),1))))*sm(.33,.46,v);}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+.06)/1.06);float3 e=c/(1+l*l/(r*r));
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+float3 scene(float2 p,M m){mend(p,m);[branch]if(m.solid>1.5)return I3(14,12,18,.35);float open=sat(m.sky+m.cloud+m.moon);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float3 c=0;float2 lp=LX-DW;
+    [branch]if(open<.999){float f=m.flr,wl=sat(1-m.far-f-m.flags-open),av=lum(alb(p,0));bool fl=f>.5;float3 a0=alb(p,1.6*m.far);[branch]if(fl)a0*=plain(p);
+        float3 g0=lum(a0).xxx,a=lerp(g0,a0,.8)*float3(.92,.93,.96)*(wl+f)+lerp(g0,a0,.6)*float3(.45,.42,.42)*m.far+lerp(g0,a0,.9)*float3(.8,.95,.85)*m.flags;
+        float4 mt=float4(.4,.55,.5,1.2)*wl+float4(.072,.165,.075,.36)*m.far+float4(.5,.6,.5,1.6)*f+float4(.9,.7,.4,1.4)*m.flags;float z=100/max(p.y-112,2),fd=fl?sat(1.5-z*.5):1,near_=1-m.far;
+        float2 w=fl?tread(p):p+float2(DW+(m.flags>.5?167:7),0),g=w*mt.w;float k=mt.z*fd*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k*near_;a*=1+(n0-.5)*1.1*k*(1-m.far*.8);a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near_;
+        [branch]if(p.y<Y0&&!fl&&near_>.01)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near_*sm(Y0,Y0-24,p.y);
+        float2 rl=relief(p);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,-260*m.far+24*m.flags);
+        q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
+        float4 s0=SMP(tM0,UV(p),5.2),s1=SMP(tM1,UV(p),5.2);float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(1-m.flags)*(1-.5*f)-.35*(1-sat(s0.x+s0.y+s0.z+s1.z+s1.w))*m.far;
+        ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)),.12);
+        q.d+=lerp(I3(50,46,42,.2),I3(96,110,140,.6),.5-.5*q.N.y)*(fl?.9:1)*ao;
+        [unroll]for(int i=0;i<2;++i)pl(q,float3(lp[i],78,16),I3(255,190,120,9),36);
+        c=a*q.d*(.35+.65*ao)+q.s*mt.x*(1-m.far)*(.4+1.2*n0)*(.35+1.95*av)+a0*I3(255,205,120,1)*m.sp2+alb(p,.6)*2*spark(p)*m.far;
+        c=lerp(c,I3(60,34,34,.6)*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),(m.far+(wl+m.flags)*.06)*.4*(.55+.45*sat((p.y-20)/120)));}
+    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    float globe=sm(.80,.95,al(p,0));[unroll]for(int j=0;j<2;++j)c+=I3(255,214,150,3)*globe*glo(p,float2(lp[j],86),7)+I3(255,186,116,.3)*glo(p,float2(lp[j],84),30);
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float v=al(p,0);float2 rl=relief(p)*2.646;float3 rn=float3(rl.x,-1,rl.y);
+    float3 k=c+reflect2(p,Y0,1.75,rn,1.05,1)*(.3*(.5+v)*lerp(1,.45,sat((p.y-Y0)/54)));float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.3);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kRooftop[] = R"HLSL(// MK3's ROOFTOP, the city gone dark (the user's sheet of 22/12/2026): a cold moon behind the clouds, the city below without a light, one fire in it, the fortress lit from its own windows. Layers: sky (its vortex and painted clouds too), city (far), its fire (sp1), parapet (temple), the great gargoyles at both ends (trees), floor, the small ones (flags), fortress (sp2)
+#define BLOOM .055
+#define EXPO 1.35
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 206.
+#define MN float2(440,47)   // the moon stands still, as the sky does
+#define FTR sm(80,110,p.y)
+#define FOG I3(36,46,68,.6)
+#define DW (floor(uWall*.75)+uMore.x-67)      // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by: the parapet
+#define DG (floor(uWall*.90625)+uMore.y-67)   // the great gargoyles
+#define DF (floor(uWall*.25)+uMore.z-67)      // the city's fire, the fortress
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain: persp, by the arcade's pace of its rows (.76 of the camera's way at the first, .954 at the fighters' feet)
+float2 tread(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*.954)*z+uHome+27,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float cd7(float2 q,int w,int o){return sat((fbm(q+float2(fbm(q*.6+3.1,w),fbm(q*.6+8.7,w))*1.7,o)-.40)*2.6);}
+float flick(float i){return .84+.32*vn(float2(tim*3.1+i*17.3,i*5.7));}
+float stars(float2 p){float2 i=floor(p/4.),f=frac(p/4.);float2 r=h22(i);float b=h21(i+7.7);float d=length((f-.2-.6*r)*float2(1,AS))*4;return pow(b,44)*sm(.42,0,d)*1.8;}
+float4 moonD(float2 p,float2 c,float r,float3 col,float seed){float2 d=(p-c)*float2(1,AS)/r;float l=length(d);if(l>1.05)return 0;float z=sqrt(sat(1-l*l));float2 q=d/(1+z*.6)*3.1+seed;float t=.60+.5*fbm(q,6)-.22*sm(.46,.62,fbm(q*.45+7,4));float2 v=voro(q*1.6);t*=.86+.2*sm(.0,.35,v.x)+.12*sm(.42,.36,abs(v.x-.12)*4);float k=aa((l-1)*r);return float4(col*t*(.35+.75*z),1)*k;}
+// The night: clouds that run away to the horizon, lit by the moon behind them
+float3 skyc(float2 p,float bare){float h=sat(p.y/150),v=max(150-p.y,0)*.45+58,g=glo(p,MN,60),far=glo(p,MN,132);
+    float2 q=float2((p.x-267)/v*1.15,330/v)*1.68+float2(tim*.01+8,8),dir=float2(.4104,.9119);float3 hor=I3(52,64,90,.7),gl=I3(170,190,225,.35),c=lerp(I3(10,14,24,.8),hor,pow(h,2.4))+gl*g;
+    float d=cd7(q,3,6);[branch]if(d>.003){float s=0;[loop]for(int i=1;i<=5;++i)s+=cd7(q+dir*i*.084,3,4);float k=exp(-s*.66);float3 cl=lerp(I3(12,16,26,.85),I3(126,142,172,.8),k*(.25+.75*far))+gl*g*.35*k;c=lerp(c,lerp(cl,hor,.55*h*h*h),d*.94);}
+    c+=stars(p)*.4*bare;float l=max(length((p-MN)*float2(1,AS))-11,0),t=1;float3 m=I3(228,226,214,1);[branch]if(l<90){t=1-.7*clouds(float2(p.x/70+2.2,p.y/17),float2(.3,-.8),.46).x;c=over(c,moonD(p,MN,11,m,3.7)*t);}
+    return c+m*(.10*exp(-l/6.05)+.05*exp(-l/28.6))*(.5+.5*t);}
+struct Q{float3 P,N;float gl;float3 d,s;};
+// The moon's light; what stands before the parapet holds it back
+void pl(inout Q q,float3 at,float3 c,float r){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+.06)/1.06);float3 e=c/(1+l*l/(r*r));
+    [branch]if(q.P.z<24){float t=(26-q.P.z)/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=1-.93*prop(x,.5+t*1.5)*sm(0,.04,t);}
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// Where the arcade has no art: a gap in its city, two columns wide; the great gargoyles' steps, which end a little before the wall and the picture's foot (their edge goes on down at its own slope)
+void mend(inout float2 p,inout M m){
+    [branch]if(abs(p.x-465.7)<2.4&&p.y<174&&p.y>56&&m.sky>.02){float2 q=float2(p.x-4.4,p.y);M n=masks(q,0);[branch]if(n.sky>.4){q.x+=8.8;n=masks(q,0);}[branch]if(n.sky<.4){p=q;m=n;}}
+    float g=p.x+DG,s=step(500,g),k=s*2-1,e=lerp(2.2,1121.8,s),f=lerp(248.7,247,s);bool wall=(g-e)*k>0;[branch]if(p.y>166&&(wall||p.y>f)){float2 q=float2(p.x+(wall?2*(e-g):0),min(p.y,2*f-p.y));M n=masks(q,0);
+        [branch]if(n.trees>.5&&(wall||p.y<f||masks(float2(p.x-k*3*(p.y-f)+3*(vn(p*float2(1.1,2.3))-.5)*sat(p.y-f),f-.6),0).trees>.5)){p=q;m=n;}}}
+float3 scene(float2 p,M m){mend(p,m);float open=sat(m.sky+m.cloud+m.moon);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float3 c=0,g0=alb(p,0);m.far=sat(m.far+m.sp1);
+    float dark=sm(.15,.06,al(p,2))*sm(118,96,p.y)*m.far,town=m.cloud*sm(.10,.17,al(p,1))*sm(.62,.40,(g0.r-g0.g)/(g0.r+.02));float3 day=0;float foot=m.sp2*sm(82,111,p.y+8*fbm(p/9,3)-4);m.sp2-=foot;   // dark: the art's own black between the buildings is sky; town: the far city painted with the red sky gives back its buildings; foot: the fortress stands on a rock the art cut straight: it goes over into the city's air
+    [branch]if(open<.999||town>.003){m.far+=foot;float f=m.flr,wl=sat(1-m.far-m.trees-f-m.flags-open),av=lum(g0);bool fl=f>.5;float l0=av;
+        float3 a=lerp(l0.xxx,g0,.25)*(float3(.95,.98,1.05)*(wl+m.trees+m.flags+f)*lerp(1,.35,m.sp2)+float3(.42,.48,.6)*m.far);
+        float4 mt=float4(.2,.35,1.2,1.4)*(wl+m.trees+m.flags+f)+float4(.036,.105,.18,.42)*m.far;float z=100/max(p.y-112,2),fd=fl?sat(1.5-z*.5):1,near_=1-m.far;
+        float2 w=fl?tread(p):p+float2(m.trees>.5?DG+7:DW+(m.flags>.5?167:7),0),g=w*mt.w;float k=mt.z*fd*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k*near_;a*=1+(n0-.5)*1.1*k*(1-m.far*.8);a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near_;
+        [branch]if(p.y<Y0&&!fl&&near_>.01)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near_*sm(Y0,Y0-24,p.y);
+        a=lerp(a,lerp(l0.xxx,g0,.25)*float3(.294,.336,.42),m.sp2*FTR);
+        float2 rl=relief(p);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,-260*m.far+26*m.flags+28*m.trees);
+        q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
+        float4 s0=SMP(tM0,UV(p),5.2),s1=SMP(tM1,UV(p),5.2);float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(1-m.flags)*(1-.5*f)-.35*(1-sat(s0.x+s0.y+s1.z+s1.w))*m.far;
+        ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)*(1-m.trees)),.12);
+        q.d+=lerp(I3(50,46,42,.2),I3(110,128,164,.6),.5-.5*q.N.y)*(fl?.9:1)*ao;
+        [branch]if(near_>.01)pl(q,float3(MN.x,-20,160),I3(180,200,235,2),260);q.d+=I3(150,175,215,.9)*sat(q.N.x*.8+.35)*m.far;
+        c=a*q.d*(.35+.65*ao)+q.s*mt.x*near_*(.4+1.2*n0)*(.35+1.95*av)+g0*I3(255,170,90,1)*(1-FTR)*m.sp2;
+        c=lerp(c,FOG*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),(m.far+(wl+m.flags+m.trees)*.06)*.42*(.55+.45*sat((p.y-20)/120)));day=l0*q.d*.5;}
+    [branch]if(max(open,dark)>.003){float3 s=skyc(p,sat(open*2-1));c=lerp(c,s,sat(open+dark));}
+    c=lerp(c,lerp(day,FOG*.8,.45),town*.9);c=lerp(c,FOG*.9,m.sp2*sat((p.y-58)/90)*.42);
+    [branch]if(m.far>.01)c+=(g0*sm(.06,.3,g0.r-g0.b)*5+I3(255,120,44,.28))*m.far*glo(p,float2(159-DF,108),15)*flick(3);
+    return c;}
+float3 floorp(float2 p,M m,float3 c){mend(p,m);[branch]if(m.flr<.004)return c;float2 w=tread(p);float v=al(p,0),wet=sm(.46,.54,fbm(w*float2(.02,.034)+3.7,6)-(v-.3)*.25);
+    float2 rl=relief(p)*2.94;float3 rn=float3(rl.x*lerp(.9,.12,wet),-1,rl.y*lerp(.9,.12,wet));float fres=lerp(.10*(.5+v),.55,wet)*lerp(1,.45,sat((p.y-Y0)/54))*sm(0,14,Y0-(p.y-Y0)*1.75+uMore.w);   // (in a passage: what it mirrors is on the page)
+    float3 k=c*(1-.55*wet)+reflect2(p,Y0,1.75,rn,lerp(1.05,.10,wet),1)*fres;float4 ft=feet(p,rn,lerp(1.1,.15,wet),1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*lerp(.10,.5,wet));return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kBalcony[] = R"HLSL(// MK3's BALCONY, the skylight (the user's sheet of 22/12/2026): cold dark stone, one pale beam that falls on the well in the hall behind the arches and through them on the floor, the two torches small and warm. Layers: the dark behind it all (sky), the hall (far), its well (sp2), walls and arches (temple), the wall behind the statues (cloud), their ledges (trees), floor, statues and torch stands (flags), the torches' fire and the bricks it lights (sp1)
+#define BLOOM .055
+#define EXPO 1.35
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 180.
+#define DW (floor(uWall*.6875)+uMore.x-67)   // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by: the walls
+#define DF (floor(uWall*.375)+uMore.y-67)    // the hall's floor and well
+#define DB (floor(uWall*.5)+uMore.z-67)      // the wall behind the statues
+#define WX (346-DF)                          // the beam, over the well
+#define DC (floor(uWall*.25)+2*uMore.y-uMore.z-67)   // the hall's columns: the plane where its floor ends (181 and 418)
+static const float2 TX=float2(190,781);      // the two torches, on the walls
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// How far the arches are open there: what the hall shows
+float open1(float2 p,float l){float e=exp2(l)*.0625,s=0;[unroll]for(int i=0;i<4;++i){float2 u=UV(p+float2(i&1?e:-e,i&2?e:-e));float4 a=SMP(tM0,u,l);s+=a.x+a.y+SMP(tAlb,u,l).a;}return sat(s*.25)*sm(176,168,p.y);}   // (not the seam between wall and floor)
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain: persp, by the arcade's pace of its rows (.6875 of the camera's way at the first, 1.02 at the fighters' feet)
+float2 tread(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*1.0208)*z+uHome+27,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float flick(float i){return .86+.28*vn(float2(tim*3.1+i*17.3,i*5.7));}
+float beam(float2 p){return exp(-pow((p.x-WX+(p.y-140)*.10)/(20+p.y*.13),2));}
+float3 skyc(float2 p){float b=beam(p)*sm(150,110,p.y);float3 c=I3(6,8,10,.4);[branch]if(b>.002)c+=I3(190,206,220,.8)*b*(.35+.8*fbm(float2(p.x+DF,p.y)/float2(20,40)+tim*.04,5));return c;}
+// The beam's own streaks, from the lamp outwards, slow
+float ray(float2 p){float a=(p.x-WX)/max(p.y-8,6);return fbm(float2(a*7+DF*.004,tim*.05),4)*.65+fbm(float2(a*23,tim*.08+9),3)*.35;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+// so: how soft the shadows of what stands before the walls are, below 0 none; a lamp behind the walls (z below 0) lights the floor through the arches alone
+void pl(inout Q q,float2 p0,float3 at,float3 c,float r,float so,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));[branch]if(max(e.r,e.b)<.0006)return;
+    [branch]if(so>=0&&at.z>26&&q.P.z<24){float t=(26-q.P.z)/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=1-.93*prop(x,so+t*1.5)*sm(0,.04,t);}
+    [branch]if(so>=0&&at.z<0&&q.P.z>0){float t=-q.P.z/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=open1(x,so+t*4.5)*sm(168,134,x.y)*(.8+.4*ray(q.P.xy/float2(1,AS)))*step(1,x.y)*sm(2,9,q.P.z);}
+    [branch]if(at.z<0&&at.z>-100&&q.P.z<=0)e*=sat(1.6*open1(p0,5.5));   // on the walls: an arch's own edge
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// A candle's flame: a dot, brighter than what lies on either side of it both ways
+float spark(float2 p){float v=al(p,.6);return sm(.05,.14,v-max(max(al(p+float2(3,0),1),al(p-float2(3,0),1)),max(al(p+float2(0,3),1),al(p-float2(0,3),1))))*sm(.33,.46,v);}
+// The air of the room, lit through the arches by the same lamp: the way from what is seen to the lamp, as far as the wall
+float shaft(float2 p){float2 a=float2(WX,20);float s=0;[unroll]for(int i=0;i<8;++i){float t=(i+.5)*.07;float2 x=lerp(p,a,t),u=UV(x);float4 b=SMP(tM0,u,2.4+t*4);float l=length(float3((p-a)*float2(1,AS),70/(1-t)));
+    s+=sat(b.x+b.y+SMP(tAlb,u,2.4+t*4).a)*sm(176,166,x.y)*step(1,x.y)/(1+l*l/9000);}return s*.125*(.25+1.5*ray(p));}
+float3 scene(float2 p,M m){[branch]if(p.y<2.5&&m.sky>.01){M o=masks(float2(p.x,5-p.y),0);[branch]if(o.cloud>.5){p.y=5-p.y;m=o;}}   // the wall behind the right statue starts two rows down: it goes on to the edge
+    float hall=sat(m.sky+m.moon+m.far+m.sp2),open=sat(m.sky+m.moon);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float3 c=0,g0=alb(p,0);m.sp2=sat(m.sp2/max(hall,.05))*step(.05,hall);m.sp2*=1-sat(open/max(hall,.05));
+    [branch]if(hall>.05){float4 b=SMP(tM0,UV(p),1.7);float w=SMP(tAlb,UV(p),1.7).a,t=max(b.x+b.y+w,.02);open=hall*b.x/t;[branch]if(m.sp2<.5)g0=lerp(g0,alb(p,1.4)/max(1-b.x/t,.25),hall);}   // the hall lies out of focus
+    float fr=sat((hall-open)/max(1-open,.05));   // the hall's share of what is no opening: its edge takes none of the room's light
+    [branch]if(open<.999){float av=lum(g0),f=m.flr,wl=sat(1-fr-f-m.trees-m.flags),near_=1-fr;bool top=f+m.trees>.5;
+        float3 a=lerp(av.xxx,g0,.3)*float3(1,1,.97)*lerp(near_,.35,m.sp2)+lerp(av.xxx,g0,.35)*float3(1.76,1.79,1.76)*fr*(1-m.sp2);
+        float4 mt=lerp(float4(top?.24:.16,top?.33:.3,1.2,1.4),float4(.0288,.09,.18,.42),fr);float z=100/max(p.y-112,2),fd=top?sat(1.5-z*.5):1;
+        float2 w=f>.5?tread(p):p+float2(m.cloud>.5?DB:DW,0),g=w*mt.w;float k=mt.z*fd*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k*near_;a*=1+(n0-.5)*1.1*k*(1-fr*.8);a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near_;
+        [branch]if(p.y<Y0&&!top&&near_>.01)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near_*sm(Y0,Y0-24,p.y);
+        float2 rl=relief(p);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=top?float3(p.x,(Y0-2)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,-260*fr+26*m.flags);
+        q.N=normalize(top?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-fr*.5)*(1-.8*fr*sat(open*3))-gr*.7,.62));
+        float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(1-m.flags)*(top?.5:1)-.35*(1-open1(p,5.2))*fr;ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)),.12);
+        q.d+=lerp(I3(60,56,52,.34),I3(112,122,134,1.15),.5-.5*q.N.y)*(top?.9:1)*ao;
+        [branch]if(near_>.01){pl(q,p,float3(WX,20,-70),I3(206,220,232,14),104,2.6,.06);pl(q,p,float3(530,-60,140),I3(196,210,226,1.7),190,1,.06);}
+        [branch]if(fr>.01)pl(q,p,float3(WX,-10,-215),I3(206,222,236,8),90,-1,.3);
+        float fire=.06;[unroll]for(int i=0;i<2;++i){float x=TX[i]-DW;[branch]if(x>-120&&x<654){fire+=1.3*glo(p,float2(x,88),20)*flick(i);pl(q,p,float3(x,88,34),I3(255,150,74,3.9)*flick(i),62,-1,.12);}}
+        [unroll]for(int e=0;e<2;++e){float x=(e?TX[1]+96:TX[0]-96)-DW;[branch]if(near_>.01&&x>-190&&x<724)pl(q,p,float3(x,-30,120),I3(176,200,232,4.4),130,-1,.2);}   // the cold light of the corners, on the statues
+        [branch]if(near_>.01&&!top){float2 v=float2(WX,20)-p;float l=length(v);q.d+=I3(206,222,236,5)*open1(p+v/l*min(l,5),1.8)*near_/(1+l*l/9000);}   // the stone round the arches and their sills, where the light passes
+        float dim=fr*sm(116,124,p.y);dim=1-dim+1.6*dim*sm(181,225,p.x+DC)*sm(418,374,p.x+DC);
+        c=a*q.d*(.35+.65*ao)*dim+q.s*mt.x*near_*sat(1-hall*3)*(.4+1.2*n0)*(.35+1.95*av)+g0*I3(255,170,96,.9)*fire*m.sp1+g0*I3(190,215,205,1)*m.sp2+alb(p,.6)*2.5*spark(p)*fr*(1-m.sp2);}
+    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    [unroll]for(int j=0;j<2;++j)c+=I3(255,140,60,.07)*glo(p,float2(TX[j]-DW,84),46)*flick(j);
+    return c+I3(196,214,232,.17)*shaft(p)+I3(196,212,226,.22)*beam(p)*fr*(1-m.sp2)*(1-open)*sm(156,120,p.y);}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 rl=relief(p)*2.646;float3 rn=float3(rl.x,-1,rl.y);
+    float3 k=c+reflect2(p,Y0,1.75,rn,1.05,1)*(.26*(.5+al(p,0))*lerp(1,.45,sat((p.y-Y0)/54)));float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.14);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kBelltower[] = R"HLSL(// MK3's BELLTOWER, the lantern on the beam (the user's sheet of 22/12/2026): old wood in the dark, warm where a lantern hangs, the moon behind the windows and its pale light through them to the floor. Layers: sky and moon, the round wall (far), timber (temple), ropes (flags), floor; the pit under it (trees)
+#define BLOOM .055
+#define EXPO 1.3
+#define SATU .95
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.024*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 178.
+#define DF (floor(uWall*.25)+uMore.x-67)     // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by: the round wall
+#define DW (floor(uWall*.75)+uMore.y-67)     // the pillars, the rails and the lanterns
+#define DP (floor(uWall*.5)+(uMore.x+uMore.y)*.5-67)   // the thin posts
+#define MN float2(302-floor(uWall*.125)-uMore.z+67,71)   // the moon
+static const float2 LX=float2(437,790);      // the two lanterns: beside the first pillar, and before the last windows
+float prop(float2 p,float l){float e=exp2(l)*.0625,s=0;[unroll]for(int i=0;i<4;++i){float2 u=UV(p+float2(i&1?e:-e,i&2?e:-e));s+=SMP(tM0,u,l).w+SMP(tM1,u,l).y;}return sat(s*.25);}
+// How far the windows are open there
+float open1(float2 p,float l){float e=exp2(l)*.0625,s=0;[unroll]for(int i=0;i<4;++i){float2 u=UV(p+float2(i&1?e:-e,i&2?e:-e));s+=SMP(tM0,u,l).x+SMP(tM1,u,l).w;}return sat(s*.25)*sm(101,97,p.y)*sm(8,20,p.y);}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain, by the arcade's pace of its rows (.752 of the camera's way at the first, 1.11 at the fighters' feet)
+float2 tread(float2 p){float z=150/max(p.y-50,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*1.11)*z+uHome,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float flick(float i){return .92+.16*vn(float2(tim*2.1+i*17.3,i*5.7));}
+float stars(float2 p){float2 i=floor(p/4.),f=frac(p/4.);float2 r=h22(i);float b=h21(i+7.7);float d=length((f-.2-.6*r)*float2(1,AS))*4;return pow(b,44)*sm(.42,0,d)*1.8;}
+float4 moonD(float2 p,float2 c,float r,float3 col,float seed){float2 d=(p-c)*float2(1,AS)/r;float l=length(d);if(l>1.05)return 0;float z=sqrt(sat(1-l*l));float2 q=d/(1+z*.6)*3.1+seed;float t=.60+.5*fbm(q,6)-.22*sm(.46,.62,fbm(q*.45+7,4));float2 v=voro(q*1.6);t*=.86+.2*sm(.0,.35,v.x)+.12*sm(.42,.36,abs(v.x-.12)*4);float k=aa((l-1)*r);return float4(col*t*(.35+.75*z),1)*k;}
+float3 skyc(float2 p){float2 m=MN;float l=max(length((p-m)*float2(1,AS))-17,0),h=sat(p.y/110);float3 c=lerp(I3(10,13,26,.8),I3(44,54,82,.62),h*h);
+    float2 q=float2((p.x-m.x)/84+2.2,p.y/21);float k=fbm(q+float2(tim*.006,0)+.9*fbm(q*1.7+3,3),5);float g=exp(-l/52);
+    c=lerp(c,I3(96,112,150,.5)*(.25+1.5*g),sm(.42,.72,k)*.8);c+=I3(150,172,214,.34)*g;c+=stars(p)*.42*sm(.6,.42,k)*sm(10,46,l);
+    float t=1-.5*sm(.46,.72,k);c+=I3(228,226,216,.13)*exp(-l/9)*t;[branch]if(l<2)c=over(c,moonD(p,m,17,I3(228,226,216,.8),3.7)*t);return c;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+// so: how soft the shadows on the round wall of the timber and the ropes before it, below 0 none; a lamp behind the wall (z below 0) lights the room through the windows alone
+void pl(inout Q q,float2 p0,float3 at,float3 c,float r,float so,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));[branch]if(max(e.r,e.b)<.0006)return;
+    [branch]if(so>=0&&at.z>20&&q.P.z<8){float t=(20-q.P.z)/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=1-.9*prop(x,so+t*1.5)*sm(0,.05,t);}
+    [branch]if(at.z<0){float t=-q.P.z/(at.z-q.P.z);float2 x=lerp(q.P.xy,at.xy,t);x.y/=AS;e*=open1(x,so+t*2.4)*sm(108,72,x.y)*sm(4,34,q.P.z)*(.7+.6*fbm(float2(x.x/9,x.y/40+tim*.03),3));}
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// The moon's light in the room's air: the way from what is seen up to it, as far as the wall
+float shaft(float2 p){float2 a=float2(MN.x,-70);float s=0;float j=h21(floor(p*4));[unroll]for(int i=0;i<8;++i){float t=(i+.25+.5*j)*.085;float2 x=lerp(p,a,t);s+=open1(x,2.2+t*3)*(1-t);}
+    float b=(p.x-a.x)/(p.y+70);return s*.125*(.45+1.1*fbm(float2(b*9+4,tim*.03),4))*sm(40,104,p.y);}
+// The lantern itself, on its rod from the beam
+void lamp(float2 p,float x,float f,inout float3 c){float2 d=(p-float2(x,88))*float2(1,AS);[branch]if(abs(d.x)>6||d.y>9)return;float b=max(abs(d.x)-3.4-.12*d.y,abs(d.y)-6),cap=min(max(abs(d.x)-4.4,abs(d.y+7)-1.2),max(abs(d.x)-4.6,abs(d.y-7)-1.1)),ring=abs(length(d-float2(0,-11))-2.6)-.4,rod=max(abs(d.x)-.34,d.y+13.4),bar=abs(abs(d.x)-1.9)-.22;
+    c=lerp(c,I3(24,20,16,.5)+I3(255,160,80,.05)*sm(-60,-8,d.y),aa(min(min(cap,ring),rod)));float2 h=d-float2(0,1.5);c=lerp(c,I3(255,176,92,1)*(.4+2.8*exp(-dot(h,h)/9))*(1-.8*aa(bar))*f,aa(b));}
+// The storeys a loser falls through to the spikes, far below the fight's floor: bare wood and stone, a cold light down the shaft
+#define PIT 290
+float3 storey(float2 p,M m){float3 g=alb(p,0);float v=lum(g);float2 w=float2(p.x+DW,p.y);float n=fbm(w*float2(1.2,.8),4);float3 N=normalize(float3(relief(p),.62)),a=lerp(v.xxx,g,.5)*(.7+.6*n);
+    return a*(I3(112,128,166,3.2)*sat(dot(N,normalize(float3(-.3,-.75,.55))))+I3(255,176,104,1)*sat(dot(N,normalize(float3(.5,-.5,.6))))+I3(40,44,56,1))*(1-sat(m.sky))+I3(9,11,20,.5)*m.sky;}
+float3 scene(float2 p,M m){[branch]if(p.y>PIT)return storey(p,m);float open0=m.sky;float open=sat(m.sky+m.moon);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)))*sm(101,99.5,p.y);   // (under the windows the art lets the sky through its joints)
+    float3 c=0,g0=alb(p,0);float2 lx=LX-DW;
+    [branch]if(open<.999){float av=lum(g0),f=m.flr,wd=m.temple,rp=m.flags,st=sat(1-f-wd-rp-m.trees);bool top=f>.5;
+        float3 a=lerp(av.xxx,g0,.6-.35*st)*lerp(float3(1,.95,.88),float3(1.06,.98,.9),st);
+        float pw=p.x+DW,p5=p.x+DP,p6=p.x+(DP+DW)*.5;bool pillar=(pw>344&&pw<404)||(pw>596&&pw<659),thin=!pillar&&((p5>292&&p5<331)||(p5>468&&p5<505)),mid=!pillar&&!thin&&((p6>350&&p6<389)||(p6>588&&p6<626)),up=pillar||thin||mid||p.y<112;
+        float2 w=top?tread(p):p+float2(st>.5?DF:thin?DP:mid?(DP+DW)*.5:DW,0),g=w*(top?float2(.3,1.3):wd>.5?up?float2(1.1,.26):float2(.26,1.1):1.1);float z=150/max(p.y-50,2),k=(top?.8:wd>.5?.72:1.05)*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k;a*=1+(n0-.5)*.9*k;a*=1-.4*sm(.42,.68,fbm(w/float2(46,38)+7,4));
+        float2 rl=relief(p);Q q;q.gl=top?.34:.3;q.d=0;q.s=0;q.P=top?float3(p.x,(Y0-2)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,22*wd+15*rp);
+        q.N=normalize(top?float3(rl.x*.5-gr.x*.6,-1,.22+rl.y*.6-gr.y*.6):float3(rl-gr*.7,.62));
+        float ao=1-.7*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(top?0:st);ao=max(ao*(1-.45*exp(-abs(p.y-Y0)/7)),.14);
+        q.d+=lerp(I3(60,54,48,.3),I3(104,118,152,.95),.5-.5*q.N.y)*ao;
+        [unroll]for(int i=0;i<2;++i){[branch]if(lx[i]>-260&&lx[i]<800){pl(q,p,float3(lx[i],90,42),I3(255,170,92,6.5)*flick(i),66,1,.05);[branch]if(top)pl(q,p,float3(lx[i],110,52),I3(255,164,86,2.2)*flick(i),84,-1,.1);}}
+        float2 mn=MN;[branch]if(top||wd+rp>.5)pl(q,p,float3(mn.x,-80,-90),I3(150,178,230,6.4),220,3.4,.12);
+        [branch]if(st>.3){float2 v=mn+float2(0,-30)-p;float l=length(v);q.d+=I3(150,176,226,1.6)*open1(p+v/l*5,1.8)*st;}   // the stone round the windows, where the light passes
+        c=a*q.d*(.35+.65*ao)+q.s*(top?.2:.14)*(.4+1.2*n0)*(.35+1.95*av);}
+    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    [unroll]for(int j=0;j<2;++j){[branch]if(lx[j]>-200&&lx[j]<734){float f=flick(j);lamp(p,lx[j],f,c);c+=I3(255,160,80,.15)*glo(p,float2(lx[j],88),34)*f*(.75+.5*fbm(p/float2(26,18)+float2(tim*.05,-tim*.03),3));}}
+    c+=I3(140,166,220,.27)*shaft(p);return p.y>200?lerp(c,storey(p,m),open0):c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004||p.y>PIT)return c;float2 rl=relief(p)*2.646;float3 rn=float3(rl.x,-1,rl.y);
+    float3 k=c+reflect2(p,Y0,1.5,rn,1.1,1)*(.17*(.5+al(p,0)));float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.1);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.8*d)/(1-.55*d);}
+)HLSL";
+inline constexpr char kGraveyard[] = R"HLSL(// MK3's GRAVEYARD, the gravedigger's lantern (the user's sheet of 22/12/2026): a clouded night, the little lantern the arcade left on the open grave's stone lit, warming the tombs, the tree and the path round it, a lamp under each great tomb's eaves, the moon behind its clouds. Layers: sky and moon; hills (far); the lake and the far tree (cloud); tombs at half the camera's way (trees), five eighths (flags), three quarters with the tree and the grave (temple), seven eighths: headstones (sp1), the great tombs and the grass (sp2); the path.
+#define BLOOM .06
+#define EXPO 1.32
+#define SATU .95
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.024*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 212.
+#define FOOT 197.     // the row the lantern's light stands over
+#define D16 (floor(uWall*.5)+uMore.x-67)     // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by
+#define D24 (floor(uWall*.75)+uMore.y-67)
+#define D28 (floor(uWall*.875)+uMore.z-67)
+#define MN float2(175,61)
+static const float2 LG=float2(493.1,148.6);  // the arcade's own little lantern, on the grave's stone
+static const float3 LE=float3(55,1033,97);       // the two great tombs' lamps, on theirs, and their row
+static const float4 HK=float4(67.6,.32,67.8,-.27);  // the cornice's lower edge over each: its row and slope
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The path's own grain, by the arcade's pace of its rows (.875 of the camera's way at the first, 1.06 at the fighters' feet)
+float2 tread(float2 p){float z=155/max(p.y-84,2);return float2((p.x-267+uFloor.x+uFloor.y*p.y)*z+uHome,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float flick(float i){return .92+.16*vn(float2(tim*2.1+i*17.3,i*5.7));}
+float stars(float2 p){float2 i=floor(p/4.),f=frac(p/4.);float2 r=h22(i);float b=h21(i+7.7);float d=length((f-.2-.6*r)*float2(1,AS))*4;return pow(b,44)*sm(.42,0,d)*1.8;}
+float4 moonD(float2 p,float2 c,float r,float3 col,float seed){float2 d=(p-c)*float2(1,AS)/r;float l=length(d);if(l>1.05)return 0;float z=sqrt(sat(1-l*l));float2 q=d/(1+z*.6)*3.1+seed;float t=.60+.5*fbm(q,6)-.22*sm(.46,.62,fbm(q*.45+7,4));float2 v=voro(q*1.6);t*=.86+.2*sm(.0,.35,v.x)+.12*sm(.42,.36,abs(v.x-.12)*4);float k=aa((l-1)*r);return float4(col*t*(.35+.75*z),1)*k;}
+float3 skyc(float2 p){float2 m=MN;float l=length((p-m)*float2(1,AS)),h=sat(p.y/125);float3 c=lerp(I3(9,11,19,.85),I3(38,46,66,.72),h*h);
+    float2 q=float2(p.x/92,p.y/26)+float2(-tim*.010,0);float2 w=float2(fbm(q*.8+3.1,4),fbm(q*.8+8.7,4));float k=fbm(q+1.7*w,6),k2=fbm(q+1.7*w+float2((m.x-p.x),(m.y-p.y)*2)/max(l,8)*.12,5);
+    float g=exp(-l/58),d=sm(.34,.66,k);c+=stars(p)*.35*(1-d);
+    float3 lit=I3(12,15,24,.9)+I3(120,138,178,.62)*(.10+1.5*g)*(.35+2.2*sat(k-k2+.18));c=lerp(c,lit,d*.9);c+=I3(150,168,206,.20)*g*(1-.6*d)+I3(170,184,214,.30)*exp(-l/20)*(1-.55*d);
+    [branch]if(l<22)c=over(c,moonD(p,m,19,I3(226,226,218,.62),3.7)*(1-.86*sm(.30,.52,k)));return c;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// What the headstones before a lamp leave of it on the ground: their shadows run from its foot towards the eye
+float past(float2 p,float x){[branch]if(p.y<208.5)return 1;float t=(p.y-207)/(p.y-FOOT);float2 a=float2(lerp(p.x,x,t),201);float l=1+2.6*t;float s=SMP(tM2,UV(a),l).x;return 1-.8*sat(s*1.25)*sm(258,214,p.y);}
+// A lamp under the eaves: an iron plate bolted under the cornice, a chain, a rusted cage round blown glass, its flame and the soft shade of its cap and foot
+void met(inout float3 c,float sd,float2 n,float2 d,float f){float k=aa(sd);[branch]if(k<=0)return;float r=fbm(d*1.5+13,5);float3 N=float3(n,sqrt(sat(1-dot(n,n))));N=normalize(N+float3(0,0,.05)+(r-.5)*float3(.7,.7,0));
+    float3 b=lerp(I3(66,62,60,.9),I3(134,76,44,.8),sm(.48,.66,r))*(.55+.9*r),L=float3(-d,3.5);float l=length(L);L/=l;
+    float3 e=b*(I3(150,160,186,1.1)*sat(.16-.6*N.y-.6*N.x)+I3(255,196,140,.8)*N.x*N.x*N.x*N.x+I3(255,166,86,2.4)*f*sat(dot(N,L)-.1)/(1+l*l/120))+I3(255,196,130,.45)*f*(.4+1.2*r)*pow(sat(dot(N,normalize(L+float3(0,0,1)))),24)/(1+l*l/120);c=lerp(c,e,k);}
+void lamp(float2 p,float2 at,float2 hk,float f,float seed,inout float3 c){float2 d=(p-at)*float2(1,AS);float T=(hk.x-at.y)*AS;[branch]if(abs(d.x)>46||d.y<T-4||d.y>44)return;
+    c*=1-.30*exp(-d.x*d.x/70)*(exp(-(d.y+15)*(d.y+15)/60)+exp(-(d.y-14)*(d.y-14)/50));   // its cap and foot, soft on the wall
+    float dy=d.y-T-hk.y*d.x;[branch]if(abs(d.x)<5){c*=1-.35*sat(1-(dy-.8)/3)*step(.8,dy)*sm(4.4,3.2,abs(d.x));}
+    d.x-=(.012*sin(tim*.8+seed)+.006*sin(tim*1.9+seed*2))*(d.y-T);[branch]if(abs(d.x)>8||d.y>11)return;
+    float u=d.y-T-3.6,v=(frac(u/5+.5)-.5)*5,w=(frac(u/5)-.5)*5,x=d.x,y=d.y,on=max(-u-.6,y+15.2);
+    met(c,max(length(float2(x,max(abs(w)-1.5,0)))-.45,on),float2(sat(abs(x)/.5)*sign(x),w*.2),d,f);
+    float fl=length(float2(x,max(abs(v)-1.05,0)))-.9;met(c,max(abs(fl)-.34,on),float2(x*sign(fl),v*.35*sign(fl)),d,f);
+    met(c,max(abs(x)-3.6,abs(dy)-.95),float2(0,dy*.8),d,f);met(c,length(float2(abs(x)-2.4,dy))-.55,float2(abs(x)-2.4,dy)*1.6,d,f);
+    float2 e=float2(x,y-T-2.2);fl=length(e)-1.35;met(c,abs(fl)-.42,normalize(e+1e-3)*clamp(fl*2.2,-.9,.9),d,f);
+    e=float2(x,y+14.2);fl=length(e)-1.7;met(c,abs(fl)-.4,normalize(e+1e-3)*clamp(fl*2.2,-.9,.9),d,f);
+    float R=4.05+.45*cos(y*.26),g=aa(max(abs(x)-R,abs(y)-5.6));[branch]if(g>0){float nx=clamp(x/R,-1,1),fr=nx*nx*nx*nx;float3 k=c*I3(255,208,150,.62)*(1-.6*fr)+I3(255,140,52,1)*f*(.75*exp(-(x*x+y*y*.55)/13)+.10);
+        k*=1-.45*sm(-1.5,-5.6,y)-.22*sm(.45,.7,fbm(d*1.1+31,4));
+        float wx=x-(vn(float2(tim*3.1+seed,y*.3+tim*2.3))-.5)*1.5*sat((2.6-y)/6.4),s=(y+4)/6.6,hw=2.5*pow(sat(s),.85)*sqrt(sat(1-s)),core=sm(.35,-.55,abs(wx)-hw)*step(0,s)*step(s,1);
+        k=lerp(k,lerp(I3(255,128,34,2.2),I3(255,226,160,4.2),sm(0,.9,hw-abs(wx)))*f*lerp(1,.45,sm(.8,1,s)),core);
+        k+=I3(186,204,238,.30)*exp(-pow((nx+.66)/.07,2))*sm(5,3,abs(y))+I3(255,214,160,.35)*exp(-pow((nx-.74)/.05,2))*sm(4.6,2,abs(y+1));c=lerp(c,k,g);
+        met(c,max(abs(x)-1.1-.35*(y-3),abs(y-4.2)-1.5),float2(x*.6,-.3),d,f);}
+    met(c,max(min(min(abs(abs(x)-R-.1),abs(abs(x)-.47*R))-.32,abs(abs(y)-3.9)-.26),max(abs(x)-R-.4,abs(y)-5.8)),float2(x/(R+.6),0),d*float2(1,1),f);
+    float s=sat((y+11.6)/5.6),h=1.7+4.1*pow(s,1.5);met(c,max(abs(x)-h,abs(y+8.8)-2.8),float2(x/h*.95,-.3-.25*cos(s*19)),d,f);met(c,max(abs(x)-6,abs(y+5.9)-.55),float2(x/6.4,.55),d,f);
+    met(c,max(abs(x)-1.9,abs(y+12)-.7),float2(x/2.1,-.2),d,f);h=y<6.5?5.3:y<8.6?4.2+.5*pow(abs(y-7.5),2):5.5;met(c,max(abs(x)-h,abs(y-7.6)-2),float2(x/h*.95,y<6.5?-.6:y<8.6?.15:-.35),d,f);}
+// The open grave: the dug earth piled on the arcade's own mound, its clods strewn over the grass, and the hole before it. e: columns from its middle, row
+float crest(float x){float2 k=float2(x+13,x-15)/float2(11,11.5);return 191.5-9.6*(exp(-.9*k.x*k.x)+exp(-.9*k.y*k.y));}
+float2 dug(float2 e){float t=crest(e.x),n=fbm(e*float2(.17,.32)+3,4)-.5;float s=min((1-length(float2(e.x/39,(e.y-193)/13.5)))*12,(e.y-t)*1.4)+n*lerp(1.6,10,sm(t,t+7,e.y));
+    float2 k=float2((e.x-1)/(20+(e.y-200)*.7),(e.y-200.4)/4.7);k*=k;return float2(s,(1-sqrt(sqrt(k.x*k.x+k.y*k.y)))*7+n*4);}   // how far inside the earth, inside the hole
+float clod(float2 e){e.y*=AS;float2 w=e+2.2*(vn(e*.5)-.5);return fbm(e*.22+17,5)*6.5+sat(.55-voro(w*float2(.23,.30)).x)*2.6+sat(.5-voro(w*.61+7).x)*.8;}
+float3 scene(float2 p,M m){float open=sat(m.sky+m.moon);float3 c=0,sk=0,g0=alb(p,0);
+    float2 L0=float2(LG.x-D24,LG.y);float2 LL=LE.xy-D28;
+    [branch]if(open>.003||m.far>.003){sk=lerp(skyc(p),I3(24,27,42,.6),sm(148,156,p.y));}
+    [branch]if(open<.999){float av=lum(g0),mx=max(g0.r,max(g0.g,g0.b))+1e-4,f=m.flr,near=sat(m.sp1+m.sp2),hill=m.far,lake=m.cloud,back=m.trees,mid=m.flags,wd=m.temple;bool top=f>.5;
+        float xw=p.x+D24;float3 gs=alb(p,1.8);float xn=p.x+D28,x5=p.x+(D16+D24)*.5;
+        // the ground, the arcade's mist on it: by its colour, but for the pedestals' shaded sides; before the great tombs, past their steps
+        float gn=sm(.24,.11,gs.r/max(max(gs.g,gs.b),1e-4))*sm(158,167,p.y);bool foot=wd>.5?(xw>237.5&&xw<288&&p.y<182.2)||(xw>751&&xw<796+clamp((p.y-172.5)*2.2,0,8.7)&&p.y<188.5)||(p.y<178&&((xw>834&&xw<865)||(xw>182&&xw<210)||(xw>312&&xw<339)))||(xw>654.3&&xw<677.3&&p.y<181.8)||(xw>558&&xw<582.3&&p.y<190.5):mid>.5&&((x5>405&&x5<432&&p.y<174.8)||(x5>465&&x5<(p.y<168?496:p.y<175.7?491.5:498.3)&&p.y<180.7));
+        gn=foot?0:gn;gn=max(gn,wd*step(446,xw)*step(xw,540)*sm(-1.5,1.5,p.y-190-4*(vn(float2(xw/7,3))-.5)));
+        gn=lerp(gn,sm(-1.2,1.2,(xn<520?xn-131+(p.y-169)*2.33:968+(p.y-170)*2.5-xn)+3*(vn(xn/3)-.5))*step(166,p.y),m.sp2)*sat(1-m.sp1-f)*(1-lake);   // the ground: grass, and the mist the arcade draws on it
+        float2 e=float2(xw-488+(D28-D24-38)*sat((p.y-190)/22),p.y),dg=-20;float E=0,H=0;[branch]if(abs(e.x)<56&&p.y>179&&p.y<211.5&&f<.5){dg=dug(e);float t=crest(e.x),lo=sm(t+1,t+5,p.y);
+            E=sm(-lerp(.7,3.2,lo),lerp(.9,2.4,lo),dg.x+lo*(vn(float2(e.x*1.5,p.y*.4))-.5)*3.2);E=max(E,lo*.85*sm(.60,.68,fbm(e*float2(.8,1.25)+40,3)+.13*sm(-8,0,dg.x)-.06)*sm(-13,-4,dg.x));E=max(E,wd*(1-gn)*sm(1.4,2,gs.r/max(gs.b,1e-4))*step(t-1.5,p.y));E*=1-m.sp1;H=sm(-.2,.9,dg.y)*E;}
+        float g1=gn;gn*=1-E;float tree=wd*step(440,xw)*step(xw,690)*(p.y<108||(xw>540&&xw<632))+lake*sm(140,132,p.y);tree=sat(tree)*(1-gn);
+        float2 w=top?tread(p):p+float2(near>.5?D28:mid>.5?(D16+D24)*.5:back>.5?D16:lake+hill>.5?0:D24,0);float gd=max(f,gn);float2 g=w*(top?float2(1.1,1.5):gn>.5?float2(1.5,.55):tree>.5?float2(1.3,.3):1.1);
+        float k=(top?1:.95)*sat(1-m.solid)*(1-.8*sat(hill+lake)-.35*back);float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k;
+        float3 a=lerp(av.xxx,g0,.45)*lerp(float3(1.02,.98,.94),float3(.72,.95,.52)*1.25,gn);a*=1+(n0-.5)*(gd>.5?.9:.6)*k;a*=1-.34*sm(.42,.68,fbm(w/float2(38,30)+7,4))*(1-gn);a=lerp(a,a*float3(1,.86,.72),tree);a=lerp(a,I3(64,80,48,.46)*(.3+1.4*n0),.7*gn);
+        float2 rl=relief(p)*lerp(.72,1,max(f,near))*(1-.5*hill);Q q;q.gl=top?.34:gn>.5?.12:.26;q.d=0;q.s=0;
+        q.P=float3(p.x,p.y*AS,near*8-back*46-mid*20-lake*90-hill*160);float3 G=float3(p.x,206*AS,max((p.y-FOOT)*(top?2.1:1.5)+14,-30));q.P=lerp(q.P,G,gd);
+        q.N=normalize(lerp(float3(rl-gr*.28,.74),float3(rl.x*.7-gr.x*.55,-1,.30+rl.y*.7-gr.y*.55),gd));
+        [branch]if(E>.002){float h=clod(e);float2 dh=float2(clod(e+float2(.35,0))-h,clod(e+float2(0,.35))-h)/.35;float v=fbm(e*float2(.5,.6)+60,4);float2 st=voro(e*float2(.75,.95)+9);
+            float3 so=lerp(I3(40,29,20,.62),I3(104,78,52,.62),sat(.1+1.5*(v-.35)+.13*(h-3.4)));so=lerp(so,I3(116,106,92,.6)*(.6+.6*v),sm(.075,.045,st.x)*sm(.5,.6,vn(e*.31+3)));a=lerp(a,so,E);
+            q.N=normalize(lerp(q.N,normalize(float3(-dh.x*.52+.3*sin(e.x*.21)*sm(196,186,p.y),-.5+dh.y*.42,.75)),E));q.P=lerp(q.P,float3(p.x,p.y*AS,lerp(8,44,sat((p.y-183)/24))),E);q.gl=lerp(q.gl,.2,E);}
+        a*=1-.35*sm(-7,-.5,dg.x)*(1-E)*g1;   // the grass trodden round it
+        float up=.5-.5*q.N.y,ao=1-.55*exp(-abs(p.y-Y0)/5);
+        q.d+=lerp(I3(50,54,66,.40),I3(100,118,158,1.0),up)*ao*(1-.35*hill)*(1-.52*f);float far=1-hill-.7*lake;
+        pl(q,float3(MN.x,-120,-40),I3(150,172,216,1.5),900,.25);   // the moon, over the hills: tops and edges
+        pl(q,float3(L0,17),I3(255,168,86,7.6)*far*flick(0)*past(p,L0.x),60,.12);pl(q,float3(L0.x,L0.y+8,46),I3(255,164,84,2.1)*far*flick(0)*past(p,L0.x),104,.2);
+        [unroll]for(int i=0;i<2;++i){float x=i?LL.y:LL.x;[branch]if(x>-160&&x<700){pl(q,float3(x,LE.z,34),I3(255,168,88,6.5)*far*flick(i+3),62,.1);[branch]if(gd>.5)pl(q,float3(x,150,60),I3(255,164,84,2.4)*flick(i+3),84,.15);}}
+        c=a*q.d*(.4+.6*ao)+q.s*(top?.24:gn>.5?.05:.12)*(.4+1.2*n0)*(.35+1.95*av);
+        c=lerp(c,a*q.d*float3(.36,.50,.62),E);c*=lerp(1,lerp(.34,.0,sm(195.5,198.5,p.y+2*vn(e*.6))),H);c+=a*I3(255,170,92,.8)*far*flick(0)*E*(1-H)*sm(-3,-.2,dg.y)*step(200,p.y);   // down the hole; its near lip, facing the lantern
+        a*=1-H;float hot=(1-E)*sm(.35,.75,g0.r)*sm(1.7,2.6,g0.r/max(g0.b,.004));c+=g0*I3(255,180,96,1)*hot*(1-gn)*step(140,p.y)*sm(168,160,p.y)*(wd*7*flick(0)+lake*2.4);   // the arcade's own lights: the little lantern, the houses' windows
+        // the mist between the planes, lit by what stands in it
+        float ms=fbm(float2((p.x+D16)/70+tim*.03,p.y/16-tim*.008),4);float dep=hill*.62+lake*.55+back*.34+mid*.2+wd*.08*(1-tree);dep=lerp(dep,.8*sm(196,162,p.y),gn);float low=sm(118,176,p.y)*(1-.8*sm(188,206,p.y));
+        float3 fog=I3(38,48,70,.62)+I3(255,160,84,.30)*exp(-length((p-L0)*float2(1,AS))/62);c=lerp(c,fog,sat(dep*(.35+.65*low)*(.7+.6*ms))*(1-hot)*(1-.8*H));}
+    c=lerp(c,sk,open);
+    float2 v=(p-L0)*float2(1,AS);float af=.7+.6*fbm(float2(p.x/30+tim*.05,p.y/18-tim*.03),3);c+=(I3(255,162,80,.15)*exp(-length(v)/30)+I3(255,160,84,.045)*exp(-length(v)/88))*af*flick(0);
+    c+=I3(255,186,104,.5)*exp(-dot(v,v)/14)*flick(0);[unroll]for(int j=0;j<2;++j){float x=j?LL.y:LL.x;[branch]if(x>-120&&x<654){c+=I3(255,162,80,.12)*glo(p,float2(x,LE.z),34)*flick(j+3)*af;lamp(p,float2(x,LE.z),j?HK.zw:HK.xy,flick(j+3),j*7.3+1,c);c+=I3(255,170,90,.10)*glo(p,float2(x,LE.z),7)*flick(j+3);}}
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 rl=relief(p)*2.646;float3 rn=float3(rl.x,-1,rl.y);
+    float3 k=c+reflect2(p,Y0,1.5,rn,1.1,1)*(.12*(.5+al(p,0)));float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.08);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.8*d)/(1-.55*d);}
+)HLSL";
 inline constexpr char kWasteland[] = R"HLSL(// MK2's WASTELAND, the last ember (the user's words of 23/12/2026: no planet, nothing in the air, darker: the arcade's own picture under a storm): a black sky over a dying red horizon, the ruins against it, the pyres the only warm light. Layers: sky and its painted bands (cloud), the ruins (trees), the pyres and the statues (temple), the rocks (flags), the road (floor)
 #define BLOOM .07
 #define EXPO 1.3
@@ -1566,5 +2051,427 @@ float3 floorp(float2 p,M m,float3 c){float dark=1-.8*m.shadow;[branch]if(m.flr<.
     float2 rl=relief(p)*2;float3 rn=lerp(float3(rl.x,-1,rl.y),float3(0,-1,0),.75*wet);
     float3 k=c*(1-.25*wet)+reflect2(p,212,1.75,rn,lerp(1.,.4,wet),1)*lerp(.10,.42,wet)*lerp(1,.6,sat((p.y-212)/50));float4 ft=feet(p,rn,1,1,234);k=lerp(k,ft.rgb*.3+k*.2,ft.a*(.12+.2*wet));return lerp(c,k,m.flr)*dark;}
 float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.5*d);}
+)HLSL";
+inline constexpr char kBridge[] = R"HLSL(// MK3's BRIDGE, the city burns (the user's sheet of 22/12/2026; sparks only at the fire, 26/12/2026): a giant red sun, whole, in a smoky sky; a line of fire along the horizon behind the roofs, with its own few sparks; the glass wall shows the blaze; asphalt with thin wet patches. Layers: sky, the burning part of it (cloud) and the roofs before it (sp1), which stand still; houses (far) and the glass wall (sp2) at a quarter of the camera's way; parapet, towers, rail (temple), girders and posts (flags) at 26 of 32; floor; papers in the wind (solid)
+#define BLOOM .085
+#define EXPO 1.
+#define SATU 1.
+#define TONE(c) aces((c)*EXPO)
+#define VIG .72
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.018*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 206.
+#define D8 (floor(uWall*.25)+uMore.x-67)      // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by: houses and glass
+#define D26 (floor(uWall*.8125)+uMore.y-67)   // the bridge
+static const float2 SU=float2(338,84);        // the sun: on the sky, which stands still
+#define SR 62.
+static const float4 LA=float4(24.8,44.8,1020.2,44.3);   // the two round towers' lamps, on the bridge's plane
+// Screen colours taken back through the film curve: a light of 1 shows that colour
+float3 inv(float3 g){float3 y=pow(sat(g)*.985,2.2),a=2.43*y-2.51,b=.59*y-.03;return (-b-sqrt(max(b*b-4*a*.14*y,0)))/(2*a);}
+float3 c8(float r,float g,float b){return float3(r,g,b)/255;}
+float lu(float3 a){return dot(a,float3(.299,.587,.114));}
+float3 grd(float3 a,float s,float g,float3 m){float l=lu(a);return inv((l+(a-l)*s)*m*g);}
+float3 r3(float t,float3 a,float t1,float3 b,float3 c){return t<t1?lerp(a,b,sat(t/t1)):lerp(b,c,sat((t-t1)/(1-t1)));}
+float3 r4(float t,float3 a,float t1,float3 b,float t2,float3 c,float3 d){return t<t1?lerp(a,b,sat(t/t1)):t<t2?lerp(b,c,(t-t1)/(t2-t1)):lerp(c,d,sat((t-t2)/(1-t2)));}
+float prop(float2 p,float l){float e=exp2(l)*.0625;return .25*(SMP(tM1,UV(p+float2(e,e)),l).y+SMP(tM1,UV(p+float2(-e,e)),l).y+SMP(tM1,UV(p+float2(e,-e)),l).y+SMP(tM1,UV(p-float2(e,e)),l).y);}
+// Open sky there, and the glass
+float2 ow(float2 p,float l){float2 u=UV(p);return float2(SMP(tM0,u,l).x+SMP(tM1,u,l).z+SMP(tM2,u,l).x,SMP(tAlb,u,l).a);}
+// The art's own relief, from the logarithm of its light (Masks)
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain, by the arcade's pace of its rows, measured: .807 of the camera's way at row 208, 1.14 at row 252
+float2 tread(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uFloor.x+uFloor.y*239)*(.807+.00757*(p.y-208)))*z+uHome+27,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+// How much burns at that column of the horizon: a few great fires, low ones between them
+float hearth(float x){return .30+1.15*sm(.34,.72,vn(float2(x/31+4.3,tim*.05)));}
+// The fire there: x its heat, y how much of it hides what is behind
+float2 fire(float2 p){float h=(148.5-p.y)*AS;[branch]if(h<0||h>62)return 0;float2 o=0;float I=hearth(p.x);
+    [unroll]for(int j=0;j<2;++j){float s=j?4.6:8.2,v=j?17:21,H=(j?17:34)*(j?.45+.6*I:I);float2 q=float2(p.x/s+j*31,(h/AS-tim*v)/(-s*1.9));
+        q.x+=(fbm(float2(q.x*.7,q.y*.8)+5+j*3,3)-.5)*(1.1+h*.03);float n=fbm(q,4),t=h/(H*(.45+1.1*vn(float2(p.x/(s*.9)+j*17,tim*1.1+j*5)))+1);
+        float d=n*1.6-.2-t*.74,k=sat(d*3.4)*sm(1.1,.65,t);o.x=max(o.x,sat(sat(d*1.5+.1)*(.42+1.05*sm(.30,.66,fbm(q*float2(1.7,1.2)+9,3)))*(1.05-.35*sat(t)))*(j?.86:1)*k);o.y=max(o.y,k);}
+    return o;}
+// Its sparks: born at the flames, up with the hot air, slower and redder until they are out
+float3 sparks(float2 p){[branch]if(p.y<92||p.y>147)return 0;float3 c=0;float w=max(.24,px()*.55),c0=floor(p.x/8);
+    [unroll]for(int i=-1;i<=1;++i)[unroll]for(int k=0;k<3;++k){float a=c0+i,b=h21(float2(a,k*7+3)),T=1.7+1.9*b,f=tim/T+b*31,id=floor(f);f-=id;float2 r=h22(float2(a*3+k,id)+.5),r2=h22(float2(a*5-k,id)+91.5);
+        float x=(a+r.x)*8,I=hearth(x);[branch]if(r.y<.62*I-.12){float R=(13+25*r2.x)*sat(.35+.6*I),g=1-(1-f)*(1-f),y=141-10*I*r2.y-R*g;float s=(r2.y-.5)*4+f*3;
+            float2 d=p-float2(x+R*g*.16+sin(s+f*7)*1.5*f,y);float2 dir=normalize(float2(.16+cos(s+f*7)*.35,-1));float al_=dot(d,dir),ac=d.x*dir.y-d.y*dir.x;al_/=1+2.2*(1-f);
+            c+=exp(-(al_*al_+ac*ac)/(w*w))*(.24/w)*pow(1-f,1.3)*sm(0,.08,f)*(.65+.7*vn(float2(tim*9,b*57)))*lerp(I3(255,60,10,2.2),I3(255,176,78,5),(1-f)*(1-f));}}
+    return c;}
+float3 sun(float2 p){float2 d=(p-SU)*float2(1,AS)/SR;float r=length(d),mu=sqrt(sat(1-r*r)),t=d.y*.5+.5;
+    return inv(r3(t,c8(206,20,12),.5,c8(252,66,24),c8(255,172,66)))*(.72+.42*pow(mu,.6))*(.80+.42*(fbm(d*3.2+9,5)*.6+fbm(d*9+3,3)*.4));}      // darker at its rim, mottled, whole: nothing crosses it
+// The roofs before the fire: the arcade's; and in the wide picture a factory's chimney where its art has a gap six columns wide
+float roof(float2 p,float l){float e=exp2(l)*.0625;float2 u=UV(p);float r=SMP(tM2,u,l).x;r*=sm(85.5,86.5,p.y)/max(r+SMP(tM0,u,l).x+SMP(tM1,u,l).z,.2);
+    // the great block before the sun shares its lit side's colours with the sky: a clean roof, its left corner whole; and no slivers of the chimneys lost in the haze
+    r*=1-max(step(abs(p.x-322),28)*sm(96.4,95.6,p.y),max(step(abs(p.x-444.5),2),step(abs(p.x-477.5),2))*step(p.y,132));r=max(r,sat(.5-max(abs(p.x-316)-15,96.1-p.y)/max(.8,e*2))*step(p.y,144));
+    [branch]if(SZ.x<500)return r;float d=abs(p.x-464.2),w=2.55+(p.y-60)*.012;float k=max(d-w-.45*step(p.y,62.6)*step(60.2,p.y),59.4-p.y),h=max(max(abs(p.x-462.2)-7.2,121.5-p.y),-9);return max(r,sat(.5-min(k,h)/max(px(),e*2)));}
+// Fire and sky seen there, past the roofs
+float lit(float2 p,float l){return ow(p,l).x*(1-roof(p,l));}
+float3 skyc(float2 p){float t=p.y/144;float2 q=float2(p.x/84-tim*.004,p.y/15);q+=float2(fbm(q*.9+3,3),fbm(q*.9+8,3))*1.1;float n=fbm(q,5),n2=fbm(q+float2(.10,.22),5);
+    float3 c=inv(r4(t,c8(9,1,5),.45,c8(46,4,12),.8,c8(98,13,12),c8(156,42,14)));float r=length((p-SU)*float2(1,AS))-SR,disc=aa(r),near=exp(-max(r,0)/46);
+    c*=.35+1.25*n+2.4*(n-n2)*(.4+near);c+=I3(255,58,18,.30)*near*(.55+.9*n)+I3(255,90,30,.35)*exp(-max(r,0)/7);[branch]if(disc>0)c=lerp(c,sun(p),disc);
+    [branch]if(p.y>70){float I=hearth(p.x);
+        // smoke off the fires, lit from below; thin before the sun
+        float2 s=float2(p.x/24-tim*.03,p.y/19+tim*.11);s+=(fbm(p/18+float2(0,tim*.05),3)-.5)*1.4;float k=sat(fbm(s,5)*2.3-.85)*sm(78,132,p.y)*(.55+.45*I);
+        c=lerp(c,I3(30,6,6,.8)+I3(255,92,24,.46)*sm(98,146,p.y)*(.5+.5*I),k*.66*(1-disc*lerp(.95,.45,sm(118,140,p.y))));
+        c+=I3(255,78,18,.52)*exp(-abs(p.y-145)/(8+7*I))*(.25+.75*I)*(.55+.7*fbm(float2(p.x/22+3,tim*.4),3));
+        float2 f=fire(p);c=lerp(c,max(c,inv(r4(f.x,c8(130,16,4),.26,c8(226,70,12),.60,c8(255,146,38),c8(255,226,142)))),f.y);c+=sparks(p);}
+    float w=roof(p,0);[branch]if(w>.004){float l=abs(p.x-463)<9&&SZ.x>500?.10:al(p,0),I=hearth(p.x);float2 wc=p/float2(2.1,2.9),wi=floor(wc);wc=abs(wc-wi-.5);float3 b=inv(lerp(c8(9,2,3),c8(74,18,12),sat(l*1.8)))*(1+1.1*exp(-(146-p.y)/12)*I);
+        float rim=lit(p+float2(0,-.8),.6)+.6*lit(p+normalize(SU-p)*.9,.6);b+=I3(255,72,20,.26)*rim*(.35+.65*exp(-length((p-SU)*float2(1,AS))/90)+.35*I*sm(110,140,p.y));
+        b+=I3(255,128,48,.42)*step(.91,h21(wi+3))*(.4+.6*h21(wi+8))*sm(.32,.22,wc.x)*sm(.34,.24,wc.y)*step(37,wi.y)*step(wi.y,48)*sm(.93,.99,roof((wi+.5)*float2(2.1,2.9),2.5))*step(9,abs(p.x-463));c=lerp(c,b,w);}
+    return c;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r,float wrap,float sp){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4)*sp;}
+// Past its last columns the arcade has no art (4:3, both ends): the tower goes on, mirrored
+bool ends(float2 p){float x=p.x+D26;return x<9.5||x>1037.5;}
+float3 scene(float2 p,M m){float2 pt=p;[branch]if((m.sky+m.cloud+m.sp1+m.sp2+m.far>.01||(SZ.x<500&&m.solid+m.flr<.5))&&ends(p)){float x=p.x+D26,e=x<500?9.5:1037.5;p.x=e-(x-e)*.72-D26;m=masks(p,0);}   // pt: where it stands
+    float open=sat(m.sky+m.cloud+m.sp1);open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float3 c=0;
+    [branch]if(open<.999){float f=m.flr,wl=sat(1-m.far-m.sp2-f-m.flags-open),bk=sat(m.far+m.sp2);bool fl=f>.5,back=bk>.5;float3 a0=SMP(tAlb,UV(p),0).rgb;
+        float l0=lu(a0),v0=lum(lin(a0));
+        float3 gz=l0<.235?lerp(c8(8,1,2),c8(70,12,6),l0/.235):lerp(c8(70,12,6),c8(240,120,70),(l0-.235)/.765);
+        float3 a=grd(a0,.3,.50,float3(1.06,.94,.94))*wl+grd(a0,.3,.40,float3(1.1,.8,.8))*m.far+grd(a0,.2,.84,float3(1,.96,1))*f+grd(a0,.3,.56,float3(1.05,.95,.95))*m.flags+inv(gz)*m.sp2*(.35+.65*sm(.55,.95,m.sp2));
+        float4 mt=float4(.5,.42,.8,1.5)*(wl+f)+float4(.09,.126,.12,.45)*m.far+float4(1.2,.62,.5,2.)*m.flags;float z=100/max(p.y-112,2),fd=fl?sat(1.5-z*.5):1;
+        float2 w=fl?tread(p):pt+float2(back?D8:D26,0),g=w*mt.w;float k=mt.z*fd*(1-bk*.8)*sat(1-m.solid);
+        float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*mt.z*fd*(1-bk)*sat(1-m.solid);a*=1+(n0-.5)*1.1*k;
+        [branch]if(!back){a*=1-.25*sm(.42,.68,fbm(w/float2(46,38)+7,5));[branch]if(!fl&&p.y<Y0)a*=1-.33*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*sm(Y0,Y0-24,p.y);}
+        float ed=min(abs(pt.x+D26-9.5),abs(pt.x+D26-1037.5));if(SZ.x>500)ed=9;float2 rl=relief(p)*sm(.5,7,ed);Q q;q.gl=mt.y;q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(pt.x,p.y*AS,-260*bk+20*m.flags);
+        q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-bk*.5)-gr*.5,.62));
+        // the sky and the glass as broad lamps
+        float2 o1=ow(p,5),o2=ow(p,6.2),o3=ow(p,7.2),o4=ow(p,8.2);float ao=1-.75*sat((prop(p,4.6)*.5+prop(p,5.8)*.7)*1.1)*(1-m.flags)*(1-.5*f);ao=max(ao*(1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags)),.12);
+        float2 gx=ow(p+float2(9,0),5.5)-ow(p-float2(9,0),5.5),gy=ow(p+float2(0,9),5.5)-ow(p-float2(0,9),5.5);float3 N=fl?float3(0,-.6,.8):q.N;
+        float sa=(.3*o1.x+.45*o2.x+.5*o3.x+.4*o4.x)*(.35+1.4*sat(dot(N,normalize(float3(gx.x*3,gy.x*3,.35))))),sb=(.3*o1.y+.45*o2.y+.6*o3.y+.6*o4.y)*(.35+1.4*sat(dot(N,normalize(float3(gx.y*3,gy.y*3,.35)))));
+        q.d+=(lerp(float3(1.08,.98,.95)*.95,float3(1.05,1.08,1.18)*1.32,.5-.5*q.N.y)*(fl?.9:1)+float3(1.15,.26,.12)*sa+float3(.70,.147,.042)*sb)*ao;
+        [branch]if(m.far>.01){pl(q,float3(SU.x,96,-215),float3(16,3.6,1.3)*m.far,64,.12,1);pl(q,float3(p.x,150,-236),float3(3.6,1.1,.30)*m.far*(.7+.6*fbm(float2(p.x/30,tim*.5),3)),30,.5,1);}
+        [branch]if(bk<.99){[unroll]for(int e=0;e<2;++e){float2 L=e?LA.zw:LA.xy;L.x-=D26;[branch]if(L.x>-200&&L.x<734){pl(q,float3(L,34),I3(252,226,204,1.75),36,.25,.10);pl(q,float3(L.x,L.y,60),I3(252,226,204,.34)*(fl?3.2:1.25),150,.3,.3);}}}
+        c=a*q.d*(.35+.65*ao)+q.s*mt.x*(1-m.far)*(1-m.sp2)*(.4+1.2*n0)*(.35+1.95*v0);
+        c=lerp(c,I3(120,22,12,.30)*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),sat((m.far*.30+(wl+m.flags)*.009)*(.55+.45*sat((p.y-20)/120))));
+        // the edges towards the sun, and the rail before the fire
+        float2 sd=normalize((SU+float2(0,18)-p)*float2(1,AS));float2 e1=ow(p+sd*1.1,.4),e2=ow(p+sd*1.5,.6);e1.x*=1-roof(p+sd*1.1,.4);e2.x*=1-roof(p+sd*1.5,.6);float rm=(sat((e1.x+.12*e1.y)*1.15-.1)*sat(wl+m.flags)*.7+sat(e2.x*1.15-.1)*m.far*.4)*(1-open)*(1-m.sp2)*step(p.y,Y0)*(ends(pt+float2(2,0))||ends(pt-float2(2,0))?0:1);
+        c+=rm*float3(1.,.20,.055)*(.20+.62*exp(-length((p-SU)*float2(1,AS))/120))*(.4+1.2*n0);
+        [branch]if(m.sp2>.004){float2 gg=float2((p.x+D8)/15,p.y/19+tim*.10);gg+=float2(fbm(gg*.8+tim*.05,4),fbm(gg*.8+7,4))*1.5;float vv=sat(fbm(gg+20,5)*2.3-.75)*sat((p.y+40)/165);float pane=sm(.075,.15,l0)*sm(.55,.95,m.sp2/max(1-m.solid,.05));
+            c=lerp(c,c*.7+inv(r3(vv,c8(20,2,2),.6,c8(176,48,10),c8(255,168,62)))*(.55+.45*vn((p+float2(D8,0))/float2(22,24)+3))*pane,m.sp2);}
+        [unroll]for(int i=0;i<2;++i){float2 L=i?LA.zw:LA.xy;L.x-=D26;[branch]if(abs(p.x-L.x)<120&&bk<.99){float2 d=(pt-L)*float2(1,AS)/9.;float r=length(d);
+            float g1=aa((r-1)*9)*wl*(1-m.solid);c=lerp(c,lerp(I3(255,196,140,.75),I3(255,238,220,1.75),pow(sat(1-r*r),.7))*(.6+.9*v0),g1);c+=I3(252,226,204,.10)*exp(-r*9/26)*(1-g1)*(wl+m.flags);}}}
+    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 w=tread(p);float v=al(p,0),n0=fbm(w*float2(.02,.034)+3.7,5),wet=sm(.556,.636,n0-(v-.3)*.25);float2 rl=relief(p)*2.646;float3 rn=float3(rl.x*lerp(.9,.12,wet),-1,rl.y*lerp(.9,.12,wet));
+    float fr=lerp(.20*(.5+v),.55,wet)*lerp(1,.45,sat((p.y-Y0)/54));float3 k=c*(1-.55*wet)+reflect2(p,Y0,1.75,rn,lerp(1.05,.24,wet),1)*fr;float4 ft=feet(p,rn,lerp(1.1,.15,wet),1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*lerp(.20,.5,wet));
+    // the low sun rakes the asphalt towards the viewer; posts and pillar cut it into long shadows, softer as they lengthen
+    float xq=SU.x+(p.x-SU.x)*74/(p.y-112),sh=1-.9*prop(float2(xq,160),4.2+(p.y-Y0)*.03),gl=exp(-pow((p.x-SU.x)/(66+(p.y-206)*.8),2))*sm(203,216,p.y),n1=fbm(w*1.5,4),gt=sat(.35+.9*v+(n1-.5)*1.1)*(.72+.5*pow(h21(floor(w*3.1)),5)*(1-wet));
+    k+=(float3(1.,.17,.055)*.22*gl*gt+float3(1.,.24,.07)*.012*sm(203,216,p.y))*sh*(1-.3*wet);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){return c;}
+)HLSL";
+inline constexpr char kSoul[] = R"HLSL(// MK3's SOUL CHAMBER, the breath of the great mouth (the user's sheet of 22/12/2026): a void where souls rise and green lightning strikes in the arches, lava on its horizon, the green light of the souls leaving the face's mouth, passing between the spines and landing on the floor. Layers: the void (sky), pillars far in it and the lava's horizon (far, 8 of 32's way), what rises from the lava (trees, 12), arches and face (temple, 16) with the souls (sp1) and gums (sp2) of its mouth, horned pillars (moon, 24), spines (flags, 28), the floor.
+#define BLOOM .08
+#define EXPO 1.
+#define SATU 1.
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.020*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 212.
+#define WN (cam-uOff-uWall+67)               // how far the wide picture's window stands off the camera
+static float3 OF;                            // uMore.xyz
+#define D8 (floor(uWall*.25)+OF.x-67)     // the frame's first column in each plane, as the arcade moves it and the wide picture moves it by
+#define D12 (floor(uWall*.375)+OF.y-67)
+#define D16 (floor(uWall*.5)+OF.z-67)
+#define D24 (floor(uWall*.75)+floor((WN+OF.z)*.5+.5)-67)
+#define D28 (floor(uWall*.875)+floor(WN*.75+OF.z*.25+.5)-67)
+#define MC float2(398-D16,122)               // the mouth's middle, on the face
+static const float BX[6]={100,188,235,318,441,500};   // where lightning strikes, on the far plane: two or three of them stand in open arches wherever the camera is
+static const float BP[6]={0,.25,.5,.66,.75,.33};      // and when, so that one is always there
+// Today's recipe in screen colours, taken back through the film curve
+float3 inv(float3 g){float3 y=pow(sat(g)*.985,2.2),a=2.43*y-2.51,b=.59*y-.03;return (-b-sqrt(max(b*b-4*a*.14*y,0)))/(2*a);}
+float3 c8(float r,float g,float b){return float3(r,g,b)/255;}
+float3 grd(float3 a,float s,float g,float3 m){float l=dot(a,float3(.299,.587,.114));return (l+(a-l)*s)*m*g;}
+float3 r3(float t,float3 a,float t1,float3 b,float3 c){return t<t1?lerp(a,b,sat(t/t1)):lerp(b,c,sat((t-t1)/(1-t1)));}
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p,float fine){return clamp(-.812*(1.9*rise(p,.5+fine,.3+.4*fine)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's own grain, by the arcade's pace of its rows (.876 of the camera's way at the first, 1.06 at the fighters' feet)
+float2 tread(float2 p){float z=156/max(p.y-83,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*1.0597)*z+uHome,z*200);}
+void place(){OF=uMore.xyz;}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float spine(float2 p,float l){return SMP(tM1,UV(p),l).y;}
+// A strike's life: x how bright the bolt is, y its glow in the smoke (slower), z which one it is
+float3 life(int i){float u=tim/2.9+BP[i],k=floor(u);u-=k;return float3(sm(0,.02,u)*sm(.74,.48,u)*(.62+.6*vn(float2(tim*15,i*9.3))),sm(0,.10,u)*sm(1,.45,u),h11(k*3.7+i*17)*90);}
+float bol1(float2 p,float x,float y0,float y1,float sd,float sp){float y=p.y,at=x+(fbm(float2(y*.045+sd,sd),5)-.5)*sp+(fbm(float2(y*.22+sd*3,sd),3)-.5)*sp*.22,d=abs(p.x-at),on=sm(y0-2,y0+2,y)*sm(y1+3,y1-3,y);return on*(5*exp(-d*d/.35)+.55*exp(-d/2.2)+.12*exp(-d/14));}
+float bolt(float2 p,float x,float sd){float y0=6,y1=134,b=bol1(p,x,y0,y1,sd,40);[unroll]for(int i=1;i<4;++i){float yy=lerp(y0,y1,.18+.2*i),bx=x+(fbm(float2(yy*.045+sd,sd),5)-.5)*40,s=i%2?1:-1;b+=.4*bol1(float2(p.x-s*(p.y-yy)*.6,p.y),bx,yy,yy+(y1-y0)*(.34-.05*i),sd+i*5,16);}return b;}
+// A soul going up: a bright head, a tail fading below it
+float ghosts(float2 p,float2 g,float sp,float sd){float s=0;float2 q=float2(p.x,p.y+tim*sp),i0=floor(q/g);[unroll]for(int y=-1;y<=0;++y)[unroll]for(int x=-1;x<=1;++x){float2 i=i0+float2(x,y),r=h22(i+sd);[branch]if(r.x<.62){float2 f=q-(i+float2(.2+.6*r.y,.15+.3*h21(i+sd+4)))*g;float t=f.y/(g.y*(.45+.5*r.y));
+    f.x-=sin(f.y*.13+r.y*9+tim)*2.6*sat(t);float w=lerp(2.1,.5,sat(t))*(.7+.6*r.y),tl=t<0?exp(-f.y*f.y/5):pow(sat(1-t),1.6);s+=(exp(-f.x*f.x/(w*w))*.55+.16*exp(-abs(f.x)/5))*tl*(.4+.6*r.y)+1.1*exp(-dot(f/float2(1.5,1.9),f/float2(1.5,1.9)))*(.4+.6*r.y);}}return s;}
+// The green smoke the lightning lights, q on the far plane
+float3 veil(float2 q){float g=0;[unroll]for(int i=0;i<6;++i){float d=(q.x-BX[i]+(q.y-90)*.10)/20;[branch]if(abs(d)<3)g+=exp(-d*d)*(.22+.66*life(i).y);}[branch]if(g<.004)return 0;
+    float2 w=float2(q.x/19,q.y/34)+fbm(q/16+tim*.1,3);return I3(44,225,115,.52)*g*sm(.17,.78,fbm(w+float2(0,tim*.05),5))*sm(172,120,q.y)*sm(-6,24,q.y);}
+float3 voidc(float2 q){float n=fbm(float2(q.x/40,q.y/9),5)-.5,t=q.y/171+.13*n;float3 c=inv(t<.74?(t<.577?lerp(c8(4,8,8),c8(15,10,8),sat(t/.577)):t<.666?lerp(c8(15,10,8),c8(44,14,7),(t-.577)/.089):lerp(c8(44,14,7),c8(88,20,7),(t-.666)/.074)):r3((t-.74)/.26,c8(88,20,7),.54,c8(214,66,10),c8(255,178,60)));
+    float2 w=float2(q.x/60+tim*.02,q.y/18);c*=.55+.9*fbm(w,5);
+    float s=(ghosts(q,float2(34,58),7,3)+.7*ghosts(q+float2(17,20),float2(25,44),5,8))*sm(172,150,q.y);c+=I3(96,240,150,.42)*s+I3(200,255,220,.35)*s*s*s+veil(q);
+    [unroll]for(int i=0;i<6;++i){[branch]if(abs(q.x-BX[i])<52){float3 v=life(i);[branch]if(v.x>.01){float b=bolt(q,BX[i],v.z);c+=(I3(206,255,220,1.6)*(sat((b-2.4)*.5)+.22*sat(b*.8))+I3(60,235,120,.10)*sat(b))*v.x;}}}return c;}
+// The far pillars' foot, where the arcade draws them in the horizon's own colours
+float trunk(float2 q){float d=abs(frac((q.x-138.9)/133+.5)-.5)*133,w=14.7+3*sat((q.y-134)/20)+7*pow(sat((q.y-150)/18),2);return sm(w+1.3,w-1.3,d)*step(q.x,612);}   // (the last one stands at 538)
+struct Q{float3 N;float3 d,s;};
+// A broad light: k its gain over the layer's own, landing by the relief
+void broad(inout Q q,float3 dir,float3 k,float m){float3 u=(pow(1+max(k,0),2.2)-1)*m,d=normalize(dir);q.d+=u*sat(.06+1.25*dot(q.N,d));q.s+=u*.05*pow(sat(dot(q.N,normalize(d+float3(0,-.1,1)))),18);}
+float3 scene(float2 p,M m){float up=1;place();[branch]if(p.y<-17&&m.sky>.004){up=exp(min(p.y+19,0)/7);p.y=-20.5-p.y*.5;m=masks(p,0);}   // over the ceiling, as an uppercut's passage shows it: the same stone going up into the dark
+    float hall=sat(m.sky+m.far);float3 c=0,back=0;float2 mc=MC;
+    [branch]if(uMore.w>0&&hall>.01&&abs(p.x-mc.x)<66&&p.y>16&&p.y<176){float2 o=float2(2*mc.x-p.x,p.y);M n=masks(o,0);float h=sat(n.sky+n.far),e=hall;[unroll]for(int i=0;i<4;i++){M k=masks(p+float2(i<2?i*4-2:0,i<2?0:i*4-10),0);e=max(e,sat(k.sky+k.far));}[flatten]if(h<e-.02&&abs(UV(o).x-.5)<.495){p=o;m=n;hall=h;}}   // a piece of the face the arcade leaves out past its own sides in a passage: the other half's
+    float2 q8=float2(p.x+D8,p.y);
+    float breath=.86+.28*fbm(float2(tim*.55,3.7),3);
+    [branch]if(hall>.004){float4 b=SMP(tM0,UV(p),2.4);float far=sm(.12,.88,b.y/max(b.x+b.y,.02));far=lerp(far,trunk(q8),sm(126,134,p.y));back=voidc(q8);
+        [branch]if(far>.004){float3 a=inv(grd(SMP(tAlb,UV(p),.8).rgb,.45,.46,float3(1,.9,.9)));Q q;float2 rl=relief(p,0);q.N=normalize(float3(rl*.7,.62));q.d=float3(.86,1.02,.93)*.95;q.s=0;
+            float lo=pow(sat((p.y-66)/104),1.5);broad(q,float3(0,.8,.6),float3(2.1,.62,.24)*lo,.62+.76*fbm(float2(q8.x/34+tim*.12,tim*.25),4));
+            float edge=sat(1-b.y/max(b.x+b.y,.02))*sm(140,120,p.y);[unroll]for(int i=0;i<6;++i){float d=BX[i]-q8.x;[branch]if(abs(d)<110)q.d+=float3(.6,4.6,1.7)*life(i).y*exp(-d*d/2700)*edge*(.4+.6*sat(dot(q.N.xy,float2(sign(d),0))*3+.5));}
+            a=a*q.d+I3(60,20,12,.35)*.30*sat(.3+p.y/160)+veil(q8)*.42;back=lerp(back,a,far);}}
+    [branch]if(hall>.004){back=lerp(back,inv(c8(118,36,18)),sm(177,182,p.y));[branch]if(abs(p.x-mc.x)<47&&p.y>66&&p.y<178)back=I3(22,30,8,.5);}   // what shows of it in a seam of the ground, of the mouth
+    [branch]if(hall<.996){float f=m.flr,mid=m.trees,sp=m.flags,horn=m.moon,mo=sat(m.sp1+m.sp2),near_=sp+horn;bool top=f>.5;
+        float3 a0=SMP(tAlb,UV(p),0).rgb;[branch]if(m.sp2>.01){float3 s=SMP(tAlb,UV(p),1.6).rgb;a0=lerp(a0,s*.72,m.sp2*sm(.10,.35,s.g-s.r));}   // the gums' bright outline: soft, no neon
+        float l=dot(a0,float3(.299,.587,.114));
+        float3 a=inv(grd(a0,.45,.60,float3(1,.9,.9)))*sat(1-hall-mid-f-sp-mo)+inv(r3(l,c8(26,4,2),.353,c8(190,56,10),c8(255,216,120)))*mid+inv(grd(a0,.3,.92,1))*f+inv(grd(a0,.4,.60,1))*sp+inv(grd(a0,1.25,1,float3(.85,1.15,.85)))*2.1*mo;a/=max(1-hall,.02);
+        float2 w=top?tread(p):p+float2(sp>.5?D28:horn>.5?D24:mid>.5?D12:D16,0);float z=156/max(p.y-83,2),fd=top?sat(1.5-z*.5):1;
+        float gk=(top?.9:sp>.5?.6:.55)*fd*(1-mid)*(1-mo*.8);float2 g=w*(sp>.5?2.:1.5);float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*gk;a*=1+(n0-.5)*1.1*gk;
+        a*=1-.22*sm(.42,.68,fbm(w/float2(46,38)+7,4))*(1-mo);
+        float2 rl=relief(p,top?1.5:0);Q q;q.d=0;q.s=0;q.N=normalize(top?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl-gr*.7,.62));
+        a*=pow(clamp((l+.04)/(al(p,4)+.04),.4,1.9),.7);
+        float pr=spine(p,4.6)*.5+spine(p,5.8)*.7,ao=1-.75*sat(pr*1.1)*(1-sp)*(1-.5*f);ao*=1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*sp);ao=max(ao,.14);
+        q.d+=lerp(float3(1.05,.95,.9)*.85,float3(.86,.90,.95)*.82,.5-.5*q.N.y)*(top?.9:1)*ao;
+        [branch]if(!top){float lo=pow(sat((p.y-66)/104),1.5),lv=(.62+.76*fbm(float2((p.x+D16)/34+tim*.12,tim*.25),4))*(1-.62*mo);
+            broad(q,float3(0,.8,.6),float3(2.45,.72,.28)*lo*(sp>.5?sm(198,168,p.y)*.42:mid>.5?.15:1),lv);
+            float2 gd=mc+float2(0,10)-p;broad(q,float3(gd.x,gd.y*AS,46),float3(.42,1.75,.55)*exp(-pow(gd.x/118,2)-pow(gd.y/88,2))*(1-.8*mo)*(1-.7*mid)*(sp>.5?.5:1)*breath,1);
+            float4 o=SMP(tM0,UV(p),4.);float op=sat((o.x+o.y)*2.2)*(1-mo);[branch]if(op>.01)[unroll]for(int i=0;i<6;++i){float d=BX[i]-q8.x;[branch]if(abs(d)<130)broad(q,float3(d,(80-p.y)*AS,-6),float3(.3,1.5,.7)*exp(-pow(d/52,2)-pow((p.y-78)/62,2))*life(i).y*op*(1-mid),1);}}
+        else{float x=267+(p.x-267)*z,k=(1.211-z)/(2.12-z),gl=0;float xm=267+(mc.x-267)*2.12;   // the mouth's light: over the spines' foot, between them, onto the floor
+            [unroll]for(int i=-1;i<=1;++i){float xq=267+(lerp(x,xm+i*42,k)-267)/1.211;gl+=(1-.86*spine(float2(xq,190-(p.y-Y0)*.12),2.8+(p.y-Y0)*.03))/3;}
+            gl*=exp(-pow((p.x-mc.x)/(92+(p.y-Y0)*1.1),2))*exp(-(p.y-Y0)/46)*sm(208,219,p.y)*breath;
+            float2 v=float2(mc.x-p.x,0);q.d+=float3(.85,8.2,2.1)*gl*sat(.2+1.3*dot(q.N,normalize(float3(v.x*.6,-46,-60)))+.6*sat(dot(q.N,normalize(float3(v.x,-30,-120)))));
+            q.d+=float3(2.2,.42,.09)*.55*exp(-(p.y-Y0)/9)*(.7+.5*fbm(float2(w.x/40+tim*.1,tim*.2),3));}
+        c=a*q.d*(.35+.65*ao)+q.s*(top?.62:sp>.5?.9:.5)*(.4+1.2*n0)*(.35+1.95*lum(lin(a0)));
+        [branch]if(abs(p.x-mc.x)<70&&p.y<66){float3 e=SMP(tAlb,UV(p),3.2).rgb;c+=I3(70,255,104,1.3)*lerp(.12,1,sm(39,53,p.y))*sm(.10,.30,a0.g-a0.r)*sm(.02,.24,e.g-e.r)*sat(1-f-mo-sp-horn-mid)*a0.g*a0.g*breath;}   // the same light in the face's eyes and nostrils
+        // the souls' light runs up through the mouth
+        [branch]if(mo>.004){float hh=sm(.18,.75,a0.g-a0.r*.55),fx=fbm(float2(w.x/5,p.y/13+tim*1.1)+fbm(w/9,3)*.8,5);c=lerp(c,c*(.55+.5*hh+1.2*hh*fx),mo);}
+        [branch]if(sp>.01){float e=sat((1-spine(p+float2(0,-1),2.2))*1.7-.2);e*=e*sm(206,172,p.y);c+=(float3(3.4,.62,.13)*.13+float3(.06,.75,.14)*.5*exp(-pow((p.x-mc.x)/64,2)))*e*sp*(.2+1.6*n0);}
+        c=lerp(c,I3(60,20,12,.35),.16*mid);}
+    c=lerp(c,back,hall);
+    // the lit air before the mouth, the spines' soft shadows in it
+    [branch]if(abs(p.x-mc.x)<130&&p.y>150){float s=0;[unroll]for(int i=1;i<=4;++i){float2 x=lerp(p,mc+float2(0,34),i*.17);s+=1-spine(x,2.6+i*.3);}
+        c+=I3(70,235,96,.085)*s*.25*exp(-pow((p.x-mc.x)/(44+(p.y-150)*.55),2))*sm(150,184,p.y)*exp(-max(p.y-196,0)/26)*breath*(.6+.8*fbm(p/float2(30,14)+float2(0,tim*.12),4));}
+    c*=up;return c+I3(90,255,120,.045)*glo(p,mc+float2(0,6),52)*(.4+1.1*fbm(p/float2(24,16)+tim*.1,4))*breath;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 rl=relief(p,1.5)*2.646;float3 rn=float3(rl.x,-1,rl.y);float2 w=tread(p);
+    float n0=fbm(w*float2(.02,.034)+3.7,5),wet=sm(.50,.60,n0-(al(p,0)-.3)*.25);
+    float3 r=reflect2(p,Y0,1.75,rn*float3(lerp(.35,.12,wet),1,lerp(.35,.12,wet)),lerp(1.2,.22,wet),1);r=lerp(lum(r).xxx,r,.85);r*=min(1,1.1/max(lum(r),1e-3));float fr=lerp(.13*(.5+al(p,1)),.46,wet)*lerp(1,.75,sat((p.y-Y0)/54));
+    float3 k=c*(1-.35*wet)+r*fr;float4 ft=feet(p,rn,lerp(1.1,.2,wet),1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*lerp(.13,.45,wet));return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.85*d)/(1-.55*d);}
+)HLSL";
+inline constexpr char kTemple[] = R"HLSL(// MK3's TEMPLE, the moon through the stained glass (the user's sheet of 22/12/2026): dark stone, the windows' colours thrown on the stone round them, in the air and softly on the floor, four torches and the front row of candles warm. Layers: the dark dithered in the walls (sky, painted as stone), the back wall (far) and its glass (sp2) at ten thirty-seconds of the camera's way, pillars and ceiling (temple, 16), altar and torch stands (trees, 20), their fire (sp1, 20), balustrade and steps (moon, 22), candles (flags, 40) and their flames (cloud, 40), floor
+#define BLOOM .055
+#define EXPO 1.3
+#define SATU .93
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.022*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 202.
+// The frame's first column in each plane, as the arcade moves it and the wide picture moves it by; the last two by the same rule (WN: the frame's own step, KO: a still thing's)
+#define D10 (floor(uWall*.3125)+uMore.x-67)
+#define D16 (floor(uWall*.5)+uMore.y-67)
+#define D20 (floor(uWall*.625)+uMore.z-67)
+#define WN (cam-uWall+67)
+#define KO ((uMore.x-WN*.3125)*32/22)
+#define D22 plane(.6875,275.045,.62475)
+#define D40 plane(1.25,500.001,1.30025)
+// The wide picture's own even pace from the arena's middle (measured on every plane, to the column); where it does not hold (4:3, no fight), the rule
+float plane(float pace,float at,float even){bool e=uSize.x>500&&abs(floor(125.02+.17425*(cam-333))-67-D10)<1.5;return (e?floor(at+even*(cam-333)):floor(uWall*pace)+floor(WN*pace+KO*(1-pace)+.5))-67;}
+#define ENDL 71.      // the arcade's back wall, from the first window's stone to the last one's
+#define ENDR 577.5
+#define VAULT 705.    // and its ceiling's last column at the right; it goes on as the other side of the last pillar
+#define PILLAR 662.5
+static const float4 TX=float4(130.4,279.6,648.4,797.2);   // the torches; the candles stand 150 apart
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The floor's: where a candle or a dark dot meets it, the step in the art is no relief
+float calm(float2 p){return (1-sat(2.5*SMP(tM1,UV(p),3.).y))*(1-sat(5*SMP(tM0,UV(p),1.8).x));}
+// The floor's own grain, by the arcade's pace of its rows
+float2 tread(float2 p){float z=100/max(p.y-112,2);return float2((p.x-267+(uFloor.x+uFloor.y*p.y)*.898)*z+uHome+27,z*200);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+// The fires' own shapes, their edges softened: 0 the torches', 1 the candles'
+float soft(float2 p,float l,int w){float e=exp2(l)*.0625,s=0;[unroll]for(int i=0;i<4;++i){float2 u=UV(p+float2(i&1?e:-e,i&2?e:-e));s+=w?SMP(tM1,u,l).z:SMP(tM2,u,l).x;}return s*.25;}
+float lick(float x){return .9+.2*vn(float2(tim*4.3,floor((x+D40)/75)*7.7));}   // a candle's own, by its place in the row
+float flick(float i){return .86+.28*vn(float2(tim*3.1+i*17.3,i*5.7));}
+float3 pane(float2 q,float l){float4 c=SMP(tAlb,UV(q),l);return lin(c.rgb)*c.a*step(q.x+D10,ENDR);}
+// The light the glass lets in, blurred to level l by four taps of a small picture
+float3 glass(float2 p,float l){float e=exp2(l)*.0625;float3 s=0;[unroll]for(int i=0;i<4;++i)s+=pane(p+float2(i&1?e:-e,i&2?e:-e),l);return s*.25;}
+// Courses of rough stone where the arcade's wall is dithered away or ends: distance to the joint (below 0 inside), and the stone's own number
+float2 course(float2 q){q+=(float2(vn(q*.045),vn(q*.045+9.3))-.5)*float2(4,2.4)+(float2(vn(q*.33+3),vn(q*.33+7.3))-.5)*float2(1.3,1.1);float2 c=q/float2(23.5,12.4);float r=floor(c.y),u=c.x+h11(r+3.1)*3,i=floor(u);
+    float a=i+.5*(h21(float2(i,r))-.5),b=i+1+.5*(h21(float2(i+1,r))-.5);if(u<a){b=a;i-=1;a=i+.5*(h21(float2(i,r))-.5);}else if(u>b){a=b;i+=1;b=i+1+.5*(h21(float2(i+1,r))-.5);}
+    float2 h=float2((b-a)*11.75,6.2)-.5-.5*h21(float2(i+2.7,r));float d=box(float2((u-(a+b)*.5)*23.5,(c.y-r-.5)*12.4),h-2.6)-2.6;return float2(d,h21(float2(i+7.7,r*3.3)));}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// On the floor's rows: its dark dots are floor, and so are the specks of fire and wax the masks leave in them beside a candle
+void ground(float2 p,float cx,inout M m){float k=m.sky+m.cloud*step(196,p.y)+m.flags*step(11.5,abs(p.x-cx));m.flr=sat(m.flr+k);m.sky=0;m.cloud*=step(p.y,196);m.flags*=step(abs(p.x-cx),11.5);}
+float3 scene(float2 p,M m){float cx=108.8+150*round((p.x+D40-108.8)/150)-D40;   // the candle nearest to this column
+    [branch]if(m.sp1>.01){float k=m.sp1*sm(76.5,79,p.y);m.trees+=k;m.sp1-=k;}   // the fire's art holds the skull's brow too
+    float front=sat(m.trees+m.flags+m.cloud+m.moon+m.sp1+m.flr);float2 s=p;float side=1,X=p.x+D10,V=p.x+D16;bool end=false;
+    [branch]if(p.y>Y0)ground(p,cx,m);
+    [branch]if(p.y<Y0&&front<.99){
+        [branch]if(X>ENDR){m.far=sat(m.far+m.sky+m.sp2);m.sky=m.sp2=0;end=true;}
+        [branch]if(V>VAULT){float2 o=float2(p.x-2*(V-PILLAR),p.y);float k=masks(o,0).temple*(1-front);m.sky+=m.temple;m.temple=0;[branch]if(k>.5){s=o;side=-1;}m.far*=1-k;m.sky*=1-k;m.sp2*=1-k;m.temple=k;}}
+    float wall=sat(m.far+m.sky);
+    float3 a0=alb(s,0);float f=m.flr,av;bool fl=f>.5;float2 rl=relief(s)*float2(side,1);float hole=0;
+    [branch]if(m.temple>.5&&V>690&&V<=VAULT){float k=sm(690,VAULT,V);float2 o=float2(p.x-2*(V-PILLAR),p.y);a0=lerp(a0,alb(o,0),k);rl=lerp(rl,relief(o)*float2(-1,1),k);}   // no seam where its other side takes over
+    [branch]if(wall>.01){   // the back wall: the arcade's stone where it has it, courses of the same stone where it is dithered away or ends
+        float4 z=SMP(tM0,UV(p),4.);float k0=min(min(abs(X-94.5),abs(X-206.3)),min(abs(X-441.6),abs(X-554)));float fr=p.y>60?k0-22:(length(float2(k0/22,(60-p.y)/27))-1)*22;   // the side windows' own stone stays
+        float w=end?1:max(sm(.10,.42,z.x/max(z.x+z.y,.02)),step(X,ENDL)*step(.5,m.sky))*sm(-1.5,1.5,fr);hole=end?0:SMP(tM0,UV(p),1.8).x*(1-w);
+        [branch]if(w>.01){float2 q=float2(X,p.y);float2 k=course(q);float e=.6;float2 g=float2(course(q+float2(e,0)).x,course(q+float2(0,e)).x)-k.x;float in_=sm(.4,-1.5,k.x),r=fbm(q*float2(.21,.3)+k.y*40,4);
+            float3 b=I3(80,62,49,1)*(.45+.7*k.y)*(.5+r)*lerp(.2,1,in_);b=lerp(b,lum(b)*float3(1.05,1,.92),.5*frac(k.y*7));float2 e2=float2(.5,0);
+            g=g/e*.17*sm(-3.4,-.5,k.x)*sm(1.2,.2,k.x)+(h22(k.yy*91)-.5)*.14+float2(r-fbm((q+e2.xy)*float2(.21,.3)+k.y*40,4),r-fbm((q+e2.yx)*float2(.21,.3)+k.y*40,4))*-.9;
+            a0=lerp(a0,b,w*wall);rl=lerp(rl,g,w*wall);}
+        a0*=1-.45*hole*wall;}
+    av=lum(a0);float3 a=lerp(av.xxx,a0,lerp(.5,.7,sat(m.flags+m.trees)))*(fl?float3(.80,.85,.90):float3(1,.97,.92));
+    float z=100/max(p.y-112,2),fd=fl?sat(1.5-z*.5):1;float D=m.flags>.5?D40:m.moon>.5?D22:m.trees+m.sp1>.5?D20:m.temple>.5?D16:D10;float2 w=fl?tread(p):p+float2(D,0),g=w*1.4;
+    [branch]if(m.flags>.01){rl=lerp(rl,rl*.6+float2(clamp((p.x-cx)/11,-.8,.8),0),m.flags);}
+    [branch]if(fl)rl*=calm(p);
+    float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*(.95-.4*wall)*fd*(1-.8*m.flags);a*=1+(n0-.5)*1.1*fd*(1-.6*m.flags);a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*(1-m.flags);
+    [branch]if(p.y<Y0&&!fl&&m.flags<.5)a*=1-.5*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*sm(Y0,Y0-24,p.y);
+    Q q;q.gl=lerp(.33,.5,m.flags);q.d=0;q.s=0;q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,70*m.flags+6*m.moon-6*wall);
+    q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl-gr*.7,.62));
+    // What stands before a layer keeps the room's light from it
+    float4 t1=SMP(tM1,UV(p),4.6),t2=SMP(tM0,UV(p),4.6);float ao=1-.45*sat(t1.w*1.1)*sat(wall+m.temple+m.trees)-.40*t2.z*wall-.25*t2.w*wall;ao*=1-.5*exp(-abs(p.y-Y0)/7)*(1-.5*m.flags);ao=max(ao,.12);
+    q.d+=lerp(I3(50,46,42,.2),I3(92,108,142,.76),.5-.5*q.N.y)*(fl?.9:1)*ao;
+    float fire=0;[unroll]for(int i=0;i<4;++i){float x=TX[i]-D20;[branch]if(x>-190&&x<724)pl(q,float3(x,70,24),I3(255,160,84,5.4)*flick(i+1)*(1-.45*m.trees),44,.12);}
+    [branch]if(m.flags<.9)[unroll]for(int j=-1;j<2;++j)pl(q,float3(cx+150*j,fl?205:184,78),I3(255,176,92,fl?1.6:.95)*lick(cx+150*j),30,.12);
+    // The windows' colours on the stone round them and on the flagstones
+    [branch]if(fl){float k=90/(p.y-112),d=(1-k)*200;float2 o=float2(267+(p.x-267)*k-d*.20,202-(66+(d-7)*1.42));q.d+=glass(o,3.1+d*.03)*sm(3,14,d)*lerp(1,.62,sm(212,226,p.y))*exp(-d/90)*float3(8.5,6.4,4.2)*1.15;}
+    else [branch]if(m.sp2+m.sp1+m.flags<.9)q.d+=(glass(p+float2(0,-5),4.6)*.8*sat(wall+m.temple)+glass(p+float2(0,-9),5.6)*1.4)*(1-m.sp2)*float3(9,6.5,7)*.6;
+    float3 c=a*q.d*(1-.62*m.flags)*(.35+.65*ao)+q.s*(.16-.08*wall)*(1-m.flags*.6)*(.4+1.2*n0)*(.35+1.95*av);c*=1-.85*m.sp2-m.sp1*.9;
+    // The wax: lit through by its own flame from the top down
+    [branch]if(m.flags>.01){float h=max(p.y-186,0)*AS;c+=m.flags*(a0*float3(2.2,1.5,1.2)*.10*exp(-h/60)+(a0+.02)*I3(255,120,48,3.6)*exp(-h/8)*lick(cx)*(.6+.4*sat(1-abs(p.x-cx)/9)));}
+    [branch]if(m.sp2>.01)c+=a0*sm(.012,.05,av)*I3(255,226,206,1.05)*m.sp2;
+    [branch]if(m.sp1>.01){float k=soft(p,2.4,0);float3 h=a0;h.g+=h.r*.13;c+=h*I3(255,200,130,3.3)*m.sp1*lerp(.30,1,sm(.35,.95,k));}
+    [branch]if(m.cloud>.01){float k=soft(p,3.,1),b=sm(184,189,p.y);c+=lerp(lerp(I3(255,116,28,1.1),I3(255,214,130,3.4),sm(.35,.92,k)),I3(190,110,90,.7),b*.8)*m.cloud*lick(cx);}
+    float open=1-m.flags;
+    // Lit air: the windows' colours falling towards the floor, the glow of the fires
+    [branch]if(open>.02){float3 v=0;[unroll]for(int i=0;i<7;++i){float t=(i+.6)/7;v+=pane(p-float2(t*(7+(p.x-267)*.14),t*82),4.5+1.9*t)*(1-t)*step(1,p.y-t*82);}
+        c+=v*float3(1.15,.95,1.25)*.14*(1-.85*m.sp2)*(.45+1.1*fbm(float2(p.x+D10+tim*1.5,p.y+tim*.7)/float2(30,22),3))*open;}
+    [unroll]for(int i=0;i<4;++i){float2 T=float2(TX[i]-D20,0);[branch]if(abs(p.x-T.x)<150&&p.y<190){float F=flick(i+1);c+=(I3(255,150,70,.085)*glo(p,float2(T.x,66),34)+I3(255,140,60,.10)*glo(p,float2(T.x,68),13))*F*open*(1-.7*m.sp1);
+        // a few sparks, born in the fire, dead a little over it
+        [branch]if(abs(p.x-T.x)<15&&p.y>18&&p.y<72&&m.moon+m.flags<.5)[loop]for(int k=0;k<4;++k){float L=1.2+.5*h11(k+i*4.7),b=tim/L+h11(k*3.7+i*9.1),n=floor(b),f=b-n;float2 r=h22(float2(n,k+i*5.3));
+            float2 o=float2(T.x+(r.x-.5)*11*(1-.2*f)+sin(f*7+r.y*9)*2.2*f,64-(24+13*r.y)*pow(f,.85));float2 d=(p-o)*float2(1,AS);float z=.42*(1-.55*f);c+=I3(255,132,44,3.6)*exp(-(d.x*d.x+d.y*d.y*.45)/(z*z))*(1-f)*(1-f)*step(.35,frac(r.x*7+r.y*3));}}}
+    c+=(I3(255,170,86,.11)*glo(p,float2(cx,182),11)+I3(255,160,80,.020)*glo(p,float2(cx,184),40))*lick(cx);
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(p.y>Y0)ground(p,108.8+150*round((p.x+D40-108.8)/150)-D40,m);[branch]if(m.flr<.004)return c;float v=al(p,0);float2 rl=clamp(relief(p)*1.4,-.2,.2)*calm(p);float3 rn=float3(rl.x,-1,rl.y);   // small, or a joint would show the candles beside it
+    
+    float3 k=c+reflect2(p,Y0,1.75,rn,1.05,1)*(.18*(.5+v)*lerp(1,.45,sat((p.y-Y0)/54)));float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.18);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
+)HLSL";
+inline constexpr char kPit3[] = R"HLSL(// MK3's PIT 3, the glow from the shaft (the user's sheet of 22/12/2026, his orders of 26/12/2026: no fire below, so no sparks and no flames): a warm light climbs from the depths over the dark stone and dies above, the walk's metal edges catch it, the two green lamps light the stone beside them; the stage finishing move's fall and its blades are lit by the same glow. Layers: the dark above (sky), the back wall (far) and its foot (cloud), which stand still; the lamps (sp1); the great faces (trees) and their feet (moon; at the pit's bottom, the blades); the ledges at the ends (temple), the earth under them and the fall's rock (sp2); the pillars under the walk, down the whole fall (flags); the walk
+#define BLOOM .075
+#define EXPO 1.
+#define SATU 1.
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.018*(.35+.65*sat(1-hot))
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+#define Y0 198.
+// the first column of the frame in the faces' plane, as the arcade moves it and the wide picture moves it by
+#define D12 (floor(uWall*.375)+uMore.y-67)
+#define DEEP 2585.                           // the row of the pit's bottom, at the end of the fall
+#define LAMPS (uMore.z+float2(16.6,149.7))   // the two lamps' columns, from where the page shows the first (mk3art::Lamps), and the row of their glass
+#define LY 121.
+// The fall: the world goes up by the camera's whole way, the back wall and its lamps by a twentieth of it, from six rows lower (the arcade puts them there as the
+// finishing move begins: seen where the wall's two halves meet). A row of the frame at rest less this = the wall's own row
+float falls(){return max(-uMore.w,0);}
+bool fatal(){float a=0,b=0;[unroll]for(int i=0;i<3;++i){float2 u=(float2(236+i*31-uOff,172.5))/SZ;a+=SMP(tM0,u,0).y;b+=SMP(tM1,u,0).z;}return -uMore.w>40||a>b+.5;}
+float drop(bool ft){float d=-uMore.w;return d-d*.0468+(ft?6-3.6*sat(d/90):0);}
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.9*rise(p,.5,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
+float lu(float3 a){return dot(a,float3(.299,.587,.114));}
+float3 inv(float3 g){float3 y=pow(sat(g)*.985,2.2),a=2.43*y-2.51,b=.59*y-.03;return (-b-sqrt(max(b*b-4*a*.14*y,0)))/(2*a);}   // a colour of the screen back to light
+float3 grd(float3 a,float s,float g,float3 m){float l=lu(a);return inv((l+(a-l)*s)*m*g);}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+// The glow of the depths on a surface: k = its gain over the stone's own colour on the screen
+void glow(inout Q q,float3 dir,float3 k,float w){float3 u=pow(1+max(k,0),2.2)-1,d=normalize(dir);q.d+=u*w*sat(.18+1.13*dot(q.N,d));q.s+=u*w*.05*pow(sat(dot(q.N,normalize(d+float3(0,-.1,1)))),18);}
+// The chain a lamp hangs by, up into the dark: links seen from the front and from the side by turns
+void chain(float2 d,inout float3 c,float w){[branch]if(abs(d.x)>4||d.y>0)return;d.x-=.25*sin(d.y*.05);
+    float u=frac(d.y/9)*9-4.5,v=frac(d.y/9+.5)*9-4.5,a=length(float2(d.x,max(abs(u)-1.9,0)))-1.35,f=abs(a)-.42,s=length(float2(d.x,max(abs(v)-2.3,0)))-.5;
+    c*=1-.35*w*sat(1-abs(d.x-1.4)/2.6);float k=max(aa(f),aa(s));float n=f<s?sign(a)*d.x/1.4:d.x/.5;
+    float3 m=I3(120,112,100,.5)*(.10+.35*sat(-n)+.2*pow(sat(1-abs(n-.35)*2),3))*(.35+.65*exp(d.y/60))+I3(96,220,90,.42)*exp(d.y/13)*(.4+.6*sat(1-abs(n)));c=lerp(c,m,k*w);}
+float3 scene(float2 p,M m){bool ft=fatal();float F=drop(ft),fd=falls(),yf=p.y-F,deep=sat(fd/260),sy=p.y-fd;float2 at=p;
+    [branch]if(SZ.x>500&&ft&&p.x<(fd<1?-54-cam:7)&&p.y<2300){float x=fd<1?-108-2*cam-p.x:14-p.x;M o=masks(float2(x,p.y),0);[branch]if(fd<230||(m.sky+m.far+m.cloud>.02&&o.sp2+o.temple>.5)){p.x=x;m=o;}}    // the wide picture's ledge and rock begin there
+    [branch]if(SZ.x<500&&p.x+cam<6.6&&p.y<2300){p.x=13.2-2*cam-p.x;m=masks(p,0);}    // 4:3: the arcade's ledge begins eight columns inside its screen
+    [branch]if(p.y>243.4&&m.flr>.02&&abs(p.x+cam-600)<360){p.x+=p.x<267?26:-26;m=masks(p,0);}    // a strip the wide picture filled with the walk, under the walk
+    float3 dark=I3(5,4,4,.3);float own=0,bare=0;
+    // The wide picture's left end, as the pillar leaves: the tower goes on where its art stops
+    [branch]if(SZ.x>500&&fd<1&&p.x<12&&p.y<215&&abs(cam-128)<44&&m.sky+m.far+m.cloud+m.solid>.02){[loop]for(float i=0;i<11;i++){[branch]if(masks(float2(floor(p.x)+i+.5,p.y),0).trees>.98){float e=floor(p.x)+i;p.x=2*e-p.x;m=masks(p,0);if(m.trees<.98){p.x=e+.5;m=masks(p,0);}break;}}}
+    // What the wide picture misses at its sides while the camera goes down: the wall goes on
+    [branch]if((m.sky+m.far+m.cloud+m.sp1+m.solid>.5&&(p.x>470||(p.x<54&&fd<=30)))||(fd>30&&p.x+cam>(p.y<390?540:486))){bool foot=yf>=176;float R=477.5,L=53.5;bool gone=(m.sky+m.solid>.5||(ft&&foot&&m.cloud>.5))&&yf>30;
+        [branch]if(fd>30&&p.x>470)own=1;
+        else if(p.x>R&&gone){p.x=2*R-p.x;m=masks(p,0);[branch]if(m.flr>.02){p.y-=10;m=masks(p,0);}}
+        else if(p.x<L&&gone){M o=masks(float2(11-p.x,p.y),0);[branch]if(p.x<5.5&&o.sp2+o.temple>.5){p.x=11-p.x;m=o;}else{p.x=80-abs(80-2*L+p.x);m=masks(p,0);if(m.far+m.cloud+m.sky<.5)own=1;}}yf=p.y-F;}
+    // In the fall, on the left: the same wall, mirrored, behind the rock's end; bare rock from the row the blades reach, or they show in the mirror
+    float2 bp=p;[branch]if(fd>30){if(p.x<53.5)bp.x=80-abs(p.x-27);bare=sm(222,262,yf)*sm(96,54,at.x);}
+    // A piece of the rock comes a frame late: its last rows go on from those above
+    [branch]if(fd>30&&p.y-fd>243&&p.y<640&&m.far+m.cloud+m.sky>.02){M o=masks(p-float2(0,11),0);[branch]if(o.sp2>.5&&masks(p-float2(10,0),0).sp2<.5){p.y-=11;m=o;}}
+    // So does the dark hollow beside the statues, whose end is lower
+    [branch]if(fd>30&&p.y-fd>244.4&&p.y<470&&dot(alb(bp-float2(0,11),2.),1)<.6*dot(alb(bp,1.),1))bp.y-=11;
+    // The outer statues' feet end in a straight cut: in the fall they take the light of the wall that goes on under them, whose colours they have
+    float ff=m.moon*sm(240,262,p.y)*sat(fd/40)*step(p.y,2300);
+    // The blood the arcade lays on the walk leaves its neighbour's layer under it: between the ledges it is the walk
+    float xw=p.x+cam;[branch]if(m.temple>.01&&p.y>200&&p.y<243&&xw>160-max(p.y-208,0)*1.7&&xw<1052+clamp(p.y-209,0,13)*1.6){m.flr+=m.temple;m.temple=0;}
+    m.solid*=step(.5,m.solid);float back=sat(m.sky+m.far+m.cloud+m.solid+own+ff),lamp=m.sp1,face=m.trees,feet_=m.moon-ff,end_=sat(m.temple+m.sp2),f=m.flr,post=m.flags;float3 c=0;
+    [branch]if(own>.5){back=1;lamp=face=feet_=end_=f=post=0;}
+    float blade=feet_*step(2300,p.y);feet_-=blade;face+=feet_;float lit=sm(DEEP-330,DEEP,p.y);
+    float2 lx=LAMPS;
+    // 1. the back wall, its lamps' light on it
+    [branch]if(back+lamp>.003){float sk=0;float3 g=0;float2 rl=0;
+        float st=own>.5?1:max(bare,ft?sm(268,312,yf):0);                                // bare rock: where the arcade's wall dissolves into black dots, and under it
+        [branch]if(st<1){float a=SMP(tM0,UV(bp),2.6).x,b=SMP(tM0,UV(bp),2.6).y+SMP(tM1,UV(bp),2.6).z;sk=a/max(a+b,.02);g=lerp(alb(bp,.4),alb(bp,2.)/max(1-a,.3),sat(sk*5)*step(yf,96));rl=relief(bp)*(1-sat(sk*4));[branch]if(fd>30){float3 l=alb(bp,2.);g=clamp(g,l*.55,l*1.7);[branch]if(abs(p.y-487)<24)g=lerp(g,l,sm(.85,.6,dot(alb(bp-float2(0,13),2.),1)/max(dot(alb(bp+float2(0,13),2.),1),.001)));}}    // (under the walk the arcade's wall ends in dots)
+        [branch]if(st>0){float2 w=float2(at.x,yf);float v=fbm(w/float2(9,70),4),h=fbm(w/float2(60,7)+9,3);sk*=1-st;g=lerp(g,I3(66,46,28,1)*(.25+1.1*v*v+.35*h*h),st);rl=lerp(rl,float2(fbm((w+float2(1.5,0))/float2(9,70),3)-fbm((w-float2(1.5,0))/float2(9,70),3),0)*1.4,st);}
+        float2 w=float2(at.x,yf);float n0=fbm(w*.42,4),n1=fbm(w*.42,3);float2 gr=float2(fbm(w*.42+float2(.22,0),3)-n1,fbm(w*.42+float2(0,.22),3)-n1);
+        float3 a=grd(enc(g),.3,.57,float3(1.02,.96,.96));a*=1+(n0-.5)*.4;
+        Q q;q.gl=.16;q.d=0;q.s=0;q.P=float3(at.x,yf*AS,0);q.N=normalize(float3(rl*.5-gr*.10,.62));
+        float h=lerp(pow(sat((yf-30)/160),1.7),.06+.50*pow(sat((sy+20)/250),1.5),deep),v=.93+.14*fbm(float2(at.x/60,yf/90+tim*.05),3);
+        q.d+=lerp(float3(.84,.74,.68),float3(.77,.82,.92),.5-.5*q.N.y);glow(q,float3(0,.85,.5),float3(6.0,2.45,.62)*.74*h,v);
+        [unroll]for(int i=0;i<2;++i){float x=lx[i];[branch]if(abs(at.x-x)<85&&yf<205){float2 v=(float2(at.x-x,yf-LY))*float2(1,AS);pl(q,float3(x,LY,17),I3(84,232,92,5.2)*exp(-dot(v,v)/1150),21,.15);}}
+        float3 b=a*q.d+q.s*.10*(.4+1.2*n0);
+        b*=sm(14,86,yf+16*fbm(w/float2(26,12),3)-8)*.97+.03;b=lerp(b,dark,sk);
+        float s=sat(fbm(float2(at.x/40,yf/46+tim*.05)+fbm(w/34+3,3)*1.1,4)*2.1-.75)*sm(60,190,yf);b=lerp(b,I3(196,88,30,.42),s*.34);   // the lit air of the shaft
+        b*=1-.55*own*sm(478,534,at.x);
+        [unroll]for(int j=0;j<2;++j){float x=lx[j];[branch]if(abs(at.x-x)<4)chain(float2(at.x-x,yf-110),b,1);}
+        c+=b*(back+lamp);}
+    // 2. what stands before it
+    [branch]if(face+end_+f+post+blade>.003){float3 g=alb(p,0);g=clamp(g+(g-alb(p,2.2))*.75,g*.35,g*1.8);float3 e=enc(g);float av=lum(g);bool walk=f>.5,top=walk&&p.y>Y0&&p.y<221.5&&al(p,2)>.02;float cone=f*sm(215,219,p.y);
+        float2 w=float2(p.x+(face>.5?(ft?0:D12):cam),p.y);float tm=walk?1:0;
+        float2 gq=w*(walk?float2(1.1,2.0):blade>.5?1.6:face>.5?float2(1.05,.9):float2(1.5,1.5));float n0=fbm(gq,4),n1=fbm(gq,3);float2 gr=2*float2(fbm(gq+float2(.22,0),3)-n1,fbm(gq+float2(0,.22),3)-n1)*(walk?.55:blade>.5?.08:face>.5?.36:.75);
+        float3 a=grd(e,.25,.46,float3(.95,.95,1.05))*face+grd(e,.24,.45,float3(1.0,.93,.93))*end_+grd(e,.2,.78,float3(.97,.97,1.05))*f+grd(e,.45,.50,float3(1,.97,.95))*blade;
+        a+=grd(e,.34,.60,float3(1,.94,.92))*post;
+        a*=1+(n0-.5)*(blade>.5?.3:walk?.9:.8);[branch]if(walk){float2 cw=float2(w.x,w.y*(1.7-.7*sm(219,224,p.y)));float2 vc=voro(cw/float2(31,17)+.6*fbm(cw/11,3));a*=1-.42*sm(.035,.0,vc.y)*sm(.45,.6,fbm(cw/27+5,3));}      // hair cracks
+        a*=1-.22*sm(.42,.68,fbm(w/float2(46,38)+7,4))*(1-blade);
+        [branch]if(!walk&&blade<.5)a*=1-.30*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,3)*fbm(w/float2(30,60)+5,3));
+        float2 rl=relief(p);Q q;q.gl=walk?.46:blade>.5?.7:.24;q.d=0;q.s=0;q.P=float3(p.x,p.y*AS,face>.5?-40:0);
+        float3 nf=float3(rl-gr*.6,.62),nt=float3(rl.x*.6-gr.x*.8,-1,.24+rl.y*.6-gr.y);q.N=normalize(walk?lerp(nt,nf,sm(219,224,p.y)*(1-0)):nf);
+        float up=.5-.5*q.N.y;q.d+=lerp(float3(.84,.74,.68),float3(.77,.82,.92),up)*(walk?1.3:1);
+        float y=min(face>.5?p.y-fd*.4:p.y,214),h=lerp(pow(sat((y-40)/170),1.4),.10+.46*pow(sat((sy+10)/264),1.4),deep),v=.93+.14*fbm(float2(w.x/60,p.y/90+tim*.05),3);
+        [branch]if(!walk){float3 k=float3(4.0,1.75,.52)*(1.05-.17*end_)*h;
+            glow(q,float3(0,.85,.5),k,v);
+            [branch]if(end_>.5){float sd=xw<600?1:-1;glow(q,float3(sd*.9,.35,.45),float3(.70,.31,.11)*(1-.65*deep)*(.35+.65*sat((p.y+30)/200)),v);}   // the ends: the shaft beside them lights them too
+            [branch]if(post>.5)glow(q,float3(-.9,.3,.5),float3(.9,.40,.13)*(1-.65*deep),v);
+            [branch]if(face>.5)[unroll]for(int i=0;i<2;++i){float x=lx[i];[branch]if(abs(p.x-x)<125&&yf<230){float2 v=(float2(p.x-x,yf-LY))*float2(1,AS);pl(q,float3(x,LY+F,-22),I3(84,232,92,3.4)*exp(-dot(v,v)/2600),30,.2);}}
+            [branch]if(blade>.5)q.d+=float3(2.4,1.0,.30)*pow(sat((p.y-DEEP+80)/80),1.5)*sat(.35+.8*q.N.y);}
+        else{float back_=exp(-max(p.y-Y0,0)/6.5),lip=sm(.35,.8,sat((al(p-float2(0,1.6),1)-al(p+float2(0,1.6),1))*3+.35));
+            float edge=p.y<Y0+.5?1:0;                                        // the far row of spikes, against the glow
+            q.d+=float3(1.55,.58,.16)*(.75*back_+.30*exp(-max(p.y-Y0,0)/20)+.35*edge*sat(.4-q.N.y*.2+abs(q.N.x)));
+            q.d+=float3(.16,.17,.20)*cone;glow(q,float3(0,.9,.42),float3(.95,.38,.10)*(sm(228,243,p.y)*.75+.15*cone),v);q.d+=float3(1.4,.50,.13)*lip*sm(219,240,p.y)*.35;}
+        float ao=1;[branch]if(end_>.5)ao=1-.25*exp(-abs(p.y-Y0)/6)*m.temple;
+        float3 b=a*q.d*ao+q.s*(walk?.42:blade>.5?.5:.10)*(.4+1.2*n0)*(.35+1.95*av);
+        c+=b*(face+end_+f+post+blade);}
+    // 3. the lamps: dark metal round green glass, lit from inside
+    [branch]if(lamp>.003){float3 g=alb(p,0),e=enc(g);float gn=sat((e.g-max(e.r,e.b))*2.6),in_=1e9;[unroll]for(int i=0;i<2;++i){float x=p.x-lx[i];in_=min(in_,length(float2(x,(yf-LY)*AS)));}
+        float2 rl=relief(p);Q q;q.gl=.55;q.d=0;q.s=0;q.P=float3(p.x,yf*AS,0);q.N=normalize(float3(rl,.6));q.d+=lerp(float3(.8,.7,.6),float3(.8,.88,1),.5-.5*q.N.y);glow(q,float3(0,.85,.5),float3(2.2,.9,.24)*sm(110,170,yf),1);
+        float3 mt=grd(e,.3,.72,float3(1,.97,.94))*q.d+q.s*.6*lum(g)*2;float3 gl=I3(70,236,76,1)*(.10+3.2*g.g*g.g+1.5*g.g)*(.7+.6*exp(-in_/9));
+        c=lerp(c,lerp(mt+I3(80,230,86,.10)*exp(-in_/12)*lu(e)*3,gl,gn),lamp);}
+    c/=max(back+lamp+face+end_+f+post+blade,.05);
+    // the air round the lamps
+    [branch]if(f+post+end_<.99)[unroll]for(int i=0;i<2;++i){float x=lx[i];[branch]if(x>-70&&x<604)c+=(I3(84,232,92,.055)*glo(float2(p.x,yf),float2(x,LY),9)+I3(84,232,92,.022)*glo(float2(p.x,yf),float2(x,LY),26))*(1-f-post-end_)*(1-.6*face);}
+    // the bottom of the pit: the glow itself, a warm haze between the blades, and no flame
+    [branch]if(lit>.001){float z=sat((p.y-DEEP+150)/150),s=fbm(float2((at.x+cam)/46,p.y/30+tim*.05)+fbm(float2(at.x,p.y)/40+3,3),3);c+=I3(255,112,36,.36)*z*z*z*(.55+.9*s)*(blade>.5?.18:post>.5?.35:1);}
+    return c;}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004||p.y<Y0)return c;float2 rl=relief(p)*2.646;float n=fbm(float2(p.x+cam,p.y*3)*float2(.16,.3),4),t=1-sm(219,224,p.y);float3 rn=float3(rl.x*.7+(n-.5)*.5,-1,rl.y*.7);
+    float3 k=c+reflect2(p,Y0,1.75,rn,1.05,1)*(.30*(.35+al(p,0))*lerp(1,.45,sat((p.y-Y0)/24))*(.5+n)*t);float4 ft=feet(p,rn,1.1,1,240);k=lerp(k,ft.rgb*.3+k*.2,ft.a*.10);return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);return c*(1-.85*d)/(1-.55*d);}
 )HLSL";
 }  // namespace mk5stagegpu

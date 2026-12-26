@@ -268,6 +268,13 @@ inline void EnableFloorBlood(FloorBlood& blood, const Program& program, const st
             blood.shape[size_t(y) * FloorBlood::kWidth + size_t(x)] = uint8_t(pixel);
         }
     blood.layer.assign(dma.vram.size(), 0);
+    const auto last = [&](unsigned k) { return int(int16_t(word(k))); };
+    for (size_t n = 0; n < blood.landings.size(); ++n) {
+        const auto before = [&](unsigned k) { return int(int16_t(program.Word(FloorBlood::kLandings[n] + 16 * k))); };
+        blood.landings[n] = {before(2) - last(2), last(2) - before(2) - FloorBlood::kWidth + 1, before(3) - last(3)};   // from the draw's first column, the right one when mirrored
+    }
+    blood.source = uint32_t(word(4)) | uint32_t(word(5)) << 16;
+    blood.stamp = mk5gore::Stamp(blood.shape.data(), FloorBlood::kWidth, FloorBlood::kHeight);
 }
 
 } // namespace mk3

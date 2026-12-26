@@ -171,6 +171,15 @@ int main(int argc, char** argv) try {
         mk5stage::StagePass pass; pass.arena = 1; pass.head = 5; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1); check(c[14] == 5.f, "stage gpu: the Courtyard's head");
     }
     {   // the masks' grid goes with the scenery: a place of it is at the same point of a block whatever the camera and the view's height, at every rung
+        {   // a passage's second stage (StagePass::above): its own shader's place and planes on the first one's masks, over the rows down to its edge
+            mk5stage::StagePass pass; pass.arena = 21; pass.world = 300; pass.wall = 367; pass.fall = 60; pass.tick = 5; pass.light = .5f; pass.gore = true; pass.above = {22, -283, 27, 8, 13, 420, 487, 9};
+            float c[mk5stagegpu::kConstants]{}, up[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, true, .5f); mk5stagegpu::ConstantsAbove(up, c, pass, 534, .5f);
+            check(up[2] == 420.f && up[4] == 487.f && c[2] == 300.f && c[4] == 367.f && up[3] == c[3] && up[5] == .5f && up[7] == c[7] && up[22] == 1.f, "stage gpu: the arena above has its own camera and shares the time and the light");
+            check(up[12] == 8.f && up[13] == 13.f && up[14] == 9.f && up[15] == -283.f && c[15] == 60.f, "stage gpu: it has its own planes and its own fall");
+            check(std::memcmp(up + 10, c + 10, 4) == 0 && std::equal(c + 24, c + 28, up + 24), "stage gpu: on the first one's masks");
+            check(mk5stagegpu::Above(pass, 1440) == 27u * 1440 / mk5stagegpu::kHeight, "stage gpu: the rows of the arena above");
+            pass.above.edge = -5; const unsigned gone = mk5stagegpu::Above(pass, 1440); pass.above.edge = 900; const unsigned whole = mk5stagegpu::Above(pass, 1440); pass.above.arena = 0; check(!gone && whole == 1440 && !mk5stagegpu::Above(pass, 1440), "stage gpu: none, all of them, no passage");
+        }
         for (const float rung : mk5stagegpu::kRungs) for (int k = 0; k < 40; ++k) {
             mk5stage::StagePass pass; pass.arena = 6; pass.world = 30 + 7 * k; pass.fall = k % 18; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, rung);
             const float w = float(mk5stagegpu::Grid(534, rung)), h = float(mk5stagegpu::Grid(mk5stagegpu::kHeight, rung)), n = 4 * rung, block = mk5stagegpu::kGrid;

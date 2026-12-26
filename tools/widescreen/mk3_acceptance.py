@@ -72,8 +72,7 @@ def run(all_replays,table):
             for k in ('hud','rest'):   # F3, F4 censuses (WIDE_HUD_CENSUS, WIDE_REST_CENSUS)
                 if k in wide['summary']:print(f'MK3 {name}: {k}',wide['summary'][k])
             bad=[];fp,fw=plain['frames'],wide['frames']
-            # rm, the 4:3 picture, which nobody sees under the wide one: where the two lights part it takes the wide one's (dark_.joined, 831090a).
-            first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME if k!='rm' or not b['wide']['joined'])),None)
+            first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME)),None)
             if len(fp)!=len(fw) or first is not None:bad.append(f'1: widescreen changed the game (first frame {first}, {len(fp)}/{len(fw)} frames)')
             for k in ('cycles','frontier','last_frame','audio','dcs'):
                 if plain['summary'].get(k)!=wide['summary'].get(k):bad.append(f'1: the run ends differently ({k})')

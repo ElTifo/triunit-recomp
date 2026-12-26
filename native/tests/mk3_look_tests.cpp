@@ -1,8 +1,8 @@
-// MK3's Remastered stage looks (mk5_look23.hpp) in the scanout: a frame's arena from the palette slots, the looks on what
-// the window shows only (the arcade frame and the Original edition untouched), per frame row, the graveyard's lift and its
-// sky following its brightest pen, the fighters' underlay, the wide frame's margins (soft ones mixed after the look).
+// MK3 Remastered's painted stages (mk3_art.hpp) in the scanout: what it hands the window, by the palette slots; a stage the window does
+// not paint shows the arcade's own colours, in the 4:3 and in the wide frame.
 // Invented colours on the remaster tests' rig, no ROM byte.
 #include "../mk3/mk3_remaster_tests.hpp"
+#include "../mk3/mk3_save_state.hpp"
 #include "../mk3/mk3_widescreen.hpp"
 #include <cstdlib>
 #include <map>
@@ -11,7 +11,7 @@ namespace {
 using namespace mk3remaster_tests;
 using namespace mk5look23;
 
-// The slots' ROM palettes as the look reads them: a palette at `pointer` (count, then its colours) held by `slot`, with the
+// The slots' ROM palettes as the scanout reads them: a palette at `pointer` (count, then its colours) held by `slot`, with the
 // palette RAM at full light.
 struct Book {
     std::map<uint32_t, uint16_t> rom;
@@ -26,22 +26,19 @@ struct Book {
         s.look_rom = [this](uint32_t bit) { const auto it = rom.find(bit); return it == rom.end() ? uint16_t(0) : it->second; };
     }
 };
-std::vector<uint16_t> Clear(uint16_t sky) { std::vector<uint16_t> c(64, 0x0421); c[63] = sky; return c; }   // slot 0: index 63 is the flat sky
-constexpr unsigned kH = Scanout::kFrameHeight;
+constexpr uint32_t kDusk = mk3art::kDusk;   // the Bridge's sky
+constexpr uint8_t kDot = 20;   // one of its pens
+std::vector<uint16_t> Clear(uint16_t sky) { std::vector<uint16_t> c(64, 0x0421); c[63] = c[kDot] = sky; return c; }   // slot 0: index 63 is the flat sky
 
-// A scenery plane of pen 003f over the visible area, its ground (pen 0001, rows kGround..) unless blank, a fighter (slot 2)
+// A scenery plane of pen `dot` (of 003f, blank) over the visible area, its ground (pen 0001, rows kGround..) unless blank, a fighter (slot 2)
 // over part of it.
 constexpr int kGround = 180;
-void Sky(Rig& r, bool fighter, bool blank = false) {
-    std::fill(r.gfx.begin(), r.gfx.end(), uint8_t(63));
+void Sky(Rig& r, bool fighter, bool blank = false, uint8_t dot = kDot) {
+    std::fill(r.gfx.begin(), r.gfx.end(), blank ? uint8_t(63) : dot);
     if (!blank) std::fill(r.gfx.begin() + kGround * Scanout::kFrameWidth, r.gfx.begin() + Scanout::kFrameHeight * Scanout::kFrameWidth, uint8_t(1));
     r.Slot(0, kFighter);
     r.Queued(0x0105db70, kPlaneScroll); r.Draw(0, 0, Scanout::kFrameWidth, Scanout::kFrameHeight, 0x0000, 0);
     if (fighter) { r.Queued(kWorld, kWorldScroll, kFighter); r.Draw(100, 60, 40, 80, 0x0200, 0x40000); }
-}
-bool Row(const std::vector<uint32_t>& v, int y, uint32_t rgb) {
-    for (int x = 0; x < Scanout::kFrameWidth; ++x) if ((v[At(x, y)] & 0xffffff) != rgb) return false;
-    return true;
 }
 uint64_t Flagged(const Scanout& s) {   // flagged backdrop pixels whose colour is not the shown one (the preview's `mismatched`)
     uint64_t n = 0;
@@ -49,296 +46,247 @@ uint64_t Flagged(const Scanout& s) {   // flagged backdrop pixels whose colour i
     return n;
 }
 
-void Street() {
-    Rig r; Book k; Sky(r, true);
-    k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
-    Scanout plain, looked; plain.layers = &r.layers; looked.layers = &r.layers;
-    k.Attach(looked); r.Render(looked);
-    Rig r2; Sky(r2, true); r2.palette = r.palette; plain.layers = &r2.layers; r2.Render(plain);
-    Check(plain.frame == looked.frame && plain.pens == looked.pens, "street: the arcade frame and pens are the same with the look");
-    Check(plain.presentation == plain.frame, "street: no look without its hooks (the Original's colours)");
-    bool rows = true;   // rows clear of the fighter (60..139)
-    for (const int y : {0, 40, 150, kGround - 1}) rows &= Row(looked.presentation, y, mk5look::Gradient(kCrimson, unsigned(y), kH, 1));
-    Check(rows && looked.presentation[At(0, 0)] != looked.presentation[At(0, kGround - 1)] && Row(looked.presentation, 200, Scanout::Rgb(0x0421)),
-          "street: the black sky is the crimson gradient, row by row; the ground is the arcade's");
-    Check(looked.look_arena == uint8_t(Look::street) && Flagged(looked) == 0 && (looked.backdrop[At(5, 5)] & Scanout::kSceneryRgb),
-          "street: the flagged backdrop shows the look");
-    Check(looked.fighters.serial && looked.FighterMismatched() == 0 && (looked.fighters.underlay[At(110, 70)] & 0xffffff) == mk5look::Gradient(kCrimson, 70, kH, 1),
-          "street: the fighters' underlay takes the look; layers over it rebuild the shown frame");
-    auto bad = looked; for (size_t i = 0; i < bad.fighters.underlay.size(); ++i) bad.fighters.underlay[i] = bad.frame[i];
-    Negative(bad.FighterMismatched() != 0, "street: an underlay without the look");
-    // The key palette faded: the black sky follows it, down to black.
-    for (const uint16_t live : {uint16_t(0x3def), uint16_t(0)}) {
-        r.palette[0x100] = live; r.Render(looked);
-        const float f = float(mk5look::Sum(live)) / float(mk5look::Sum(0x7fff));
-        Check(Row(looked.presentation, 10, mk5look::Gradient(kCrimson, 10, kH, f)), live ? "street: the sky dims with the key" : "street: the sky goes black with the key");
-    }
-    // No key palette in any slot: no look.
-    Rig n; Book none; Sky(n, false); none.Palette(n, 0, kClear3, Clear(0)); Scanout s; s.layers = &n.layers; none.Attach(s); n.Render(s);
-    Check(s.presentation == s.frame && s.look_arena == 0, "no key palette: the arcade's colours");
+// An arena the window does not paint: the arcade's colours, whatever palette its slots hold.
+void Unpainted() {
+    Rig r; Book k; Sky(r, true); k.Palette(r, 0, kDusk, Clear(0x7fff)); Scanout s; s.layers = &r.layers; s.stages = 2047; s.look_camera = [] { return std::array<int, 2>{400, 0}; }; k.Attach(s); r.Render(s);
+    Check(s.presentation == s.frame && !s.fighters.dressing.stage && Flagged(s) == 0 && (s.backdrop[At(5, 5)] & Scanout::kSceneryRgb), "unpainted: the arcade's colours, the flagged backdrop's too");
+    Check(s.fighters.serial && s.FighterMismatched() == 0 && (s.fighters.underlay[At(110, 70)] & 0xffffff) == Scanout::Rgb(0x7fff), "unpainted: the fighters' layers over the underlay rebuild the shown frame");
+    auto bad = s; for (uint32_t& v : bad.fighters.underlay) v ^= 0x101010;
+    Negative(bad.FighterMismatched() != 0, "unpainted: an underlay of other colours");
 }
 
-void Graveyard() {
-    Rig r; Book k; Sky(r, false);
-    std::vector<uint16_t> moon(64, 0x0004); moon[1] = 0x5294; moon[57] = 0x0008;
-    k.Palette(r, 0, kClear3, Clear(0x0004)); k.Palette(r, 1, 0xffcc9710, moon);
-    r.dma.vram[size_t(20) * 512 + 10] = 0x0101; r.dma.vram[size_t(20) * 512 + 11] = 0x0139;
-    Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
-    const float blue = 33;   // the flat sky's full blue
-    Check(s.presentation[At(10, 20)] == mk5look::Apply(kBloodMoon, Scanout::Rgb(0x5294), 1), "graveyard: the moon tinted");
-    Check(s.presentation[At(11, 20)] == Lift(kGraveWine, Scanout::Rgb(0x0008), 1, blue, 20, kH), "graveyard: the halo lifted over the wine sky");
-    Check(Row(s.presentation, 100, mk5look::Gradient(kGraveWine, 100, kH, 1)), "graveyard: the flat sky is the wine gradient");
-    // The sky dimmed: it follows its brightest pen since the arena came (state); a scanout that never saw it lit does not.
-    r.palette[0x003f] = 0x0002; r.Render(s);
-    const uint32_t dim = Lift(kGraveWine, Scanout::Rgb(0x0002), .5f, blue, 100, kH);
-    Check(s.look_sky == 0x0004 && Row(s.presentation, 100, dim), "graveyard: the dimmed sky follows its brightest pen");
-    Scanout fresh; fresh.layers = &r.layers; k.Attach(fresh); r.Render(fresh);
-    Negative(!Row(fresh.presentation, 100, dim), "graveyard: the dimmed sky without the brightest pen kept");
+// The Graveyard's moon glows in HDR by the arcade's own shape; painted, it does not.
+void Moonglow() {
+    Rig r; Book k; Sky(r, false, false, 21); k.Palette(r, 0, 0xffcc9710, Clear(0x7fff)); Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
+    const auto lit = [&] { return std::count_if(s.emissive.begin(), s.emissive.end(), [](uint8_t e) { return e & 1; }); };
+    const auto arcade = lit(); s.art_.stage = mk3art::Stage::graveyard; r.Render(s); Check(arcade > 0 && lit() == 0, "graveyard: no arcade glow over the painted moon");
 }
 
-// A round's opening: the whole screen pen 003f in the sky's full colour, the key palette lit. It shows the arcade's
-// colours (the street's would be crimson) but keeps the sky's full colour for the fade-in that follows.
-void Opening() {
-    Rig r; Book k; Sky(r, false, true);
-    k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
-    Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
-    Check(s.presentation == s.frame && s.look_arena == uint8_t(Look::street), "opening: the street's blank screen in the arcade's black");
-    Rig g; Book gk; Sky(g, false, true);
-    gk.Palette(g, 0, kClear3, Clear(0x0004)); gk.Palette(g, 1, 0xffcc9710, std::vector<uint16_t>(64, 0x0004));
-    Scanout t; t.layers = &g.layers; gk.Attach(t); g.Render(t);
-    Check(t.presentation == t.frame && t.look_sky == 0x0004, "opening: the graveyard's blank screen as the arcade's, its full sky kept");
-    Rig f; Sky(f, false); f.palette = g.palette; f.palette[0x003f] = 0x0002; t.layers = &f.layers; f.Render(t);
-    Check(Row(t.presentation, 100, Lift(kGraveWine, Scanout::Rgb(0x0002), .5f, 33, 100, kH)), "opening: the fade-in follows the sky the blank screen kept");
-    Rig b; Book bk; Sky(b, false, true);   // a quarter of the screen not 003f: the look is on
-    std::fill(b.gfx.begin() + 190 * Scanout::kFrameWidth, b.gfx.begin() + Scanout::kFrameHeight * Scanout::kFrameWidth, uint8_t(1));
-    bk.Palette(b, 0, kClear3, Clear(0)); bk.Palette(b, 1, 0xffc3a030, {0x7fff});
-    Scanout u; u.layers = &b.layers; bk.Attach(u); b.Render(u);
-    Negative(u.presentation == u.frame, "opening: a screen with 25% scenery is not blank");
-}
-
-// The wide frame: an arcade column shows the presentation's pixel; a margin only the layer shows takes the look; soft
-// margins mix the looked colours (the street's raw sky is black).
+// The wide frame of the same: an arcade column shows the presentation's pixel; a margin only the layer shows, hard or soft, its pen's colour.
 void Wide() {
-    constexpr int W = Scanout::kWideWidth, M = mk5wide::kWideMargin;
-    const uint32_t want = mk5look::Gradient(kCrimson, 100, kH, 1);
-    // The street with a hard right margin and a soft left one of pen 003f; the soft pixel at the arcade's edge, row 100.
-    const auto run = [&](bool look, bool& centre, bool& margin) {
-        Rig r; Book k; Sky(r, false);
-        k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
-        mk5wide::Layer<uint16_t> layer;
-        Scanout s; s.layers = &r.layers; if (look) k.Attach(s);
-        s.EnableWide(&layer, true); r.Render(s);
-        for (int y = 0; y < Scanout::kFrameHeight; ++y) for (int x = 0; x < M; ++x) {
-            const size_t left = size_t(y) * W + size_t(x), right = size_t(y) * W + size_t(M + Scanout::kFrameWidth + x);
-            s.wide_pens[left] = 0x003f | Scanout::kWideSoftFlag; s.wide_pens[right] = 0x003f; s.wide_source[left] = s.wide_source[right] = Scanout::kRaw;
+    constexpr int W = Scanout::kWideWidth, M = mk5wide::kWideMargin; const uint32_t want = Scanout::Rgb(0x7e10);
+    Rig r; Book k; Sky(r, false); k.Palette(r, 0, kDusk, Clear(0x7e10)); mk5wide::Layer<uint16_t> layer; Scanout s; s.layers = &r.layers; k.Attach(s); s.EnableWide(&layer, true); r.Render(s);
+    for (int y = 0; y < Scanout::kFrameHeight; ++y) for (int x = 0; x < M; ++x) {
+        const size_t left = size_t(y) * W + size_t(x), right = left + size_t(M + Scanout::kFrameWidth);
+        s.wide_pens[left] = uint32_t(kDot) | Scanout::kWideSoftFlag; s.wide_pens[right] = kDot; s.wide_source[left] = s.wide_source[right] = Scanout::kRaw;
+    }
+    s.Present(r.palette); const auto at = [&](int x) { return s.wide_presentation[size_t(100) * W + size_t(x)] & 0xffffff; };
+    Check(at(M + 5) == want && s.presentation[At(5, 100)] == want && at(M + Scanout::kFrameWidth + 5) == want, "wide: the arcade's columns and a hard margin");
+    bool soft = true; for (const int sh : {16, 8, 0}) soft &= std::abs(int(at(M - 1) >> sh & 255) - int(want >> sh & 255)) <= 3;
+    Check(soft, "wide: a soft margin of the same colour");
+}
+
+// The Bridge: its sky and the roofs before it share a palette, and are two layers; another stage's slot of it is not parted.
+void Dusk() {
+    const auto kind = [](uint8_t dot) {
+        Rig r; Book k; Sky(r, false, false, dot); k.Palette(r, 0, kDusk, Clear(0x7fff)); k.Palette(r, 1, 0xffc3d1f0, Clear(0x7fff)); Scanout s; s.layers = &r.layers; s.stages = 1u << 5; s.look_camera = [] { return std::array<int, 2>{400, 0}; }; k.Attach(s);
+        mk5stage::gpu_stages = 1u << (mk5stage::kStages3 + unsigned(mk3art::Stage::bridge) - 1); r.Render(s); r.Render(s); mk5stage::gpu_stages = 0;
+        const auto& d = s.fighters.dressing.stage; return d.arena == mk5stage::kStages3 + unsigned(mk3art::Stage::bridge) ? int(d.kinds[At(5, 50)]) : -1; };
+    Check(kind(kDot) == mk3art::kCloudL && kind(42) == mk3art::kLitL && kind(62) == mk3art::kLitL && kind(45) == mk3art::kCloudL, "bridge: the sky and the roofs before it");
+    mk3art::Frame f; f.layer[3] = mk3art::kWallL; const auto was = f.Of(0x032a); f.dusk = 3; Check(was == mk3art::kWallL && f.Of(0x032a) == mk3art::kLitL && f.Of(0x0314) == mk3art::kWallL, "bridge: only the slot that holds the dusk is parted");
+}
+// The painted stages (mk3_art.hpp): the Subway's wall (slot 0's plane here) handed to the window once it has the stage ready.
+void Painted() {
+    constexpr unsigned kArena = mk5stage::kStages3 + unsigned(mk3art::Stage::subway); const uint32_t grey = Scanout::Rgb(0x5294);
+    Rig r; Book k; Sky(r, true); k.Palette(r, 0, 0xffc32a30, std::vector<uint16_t>(64, 0x5294)); k.Palette(r, 1, 0xff9214a0, std::vector<uint16_t>(64, 0x5294));
+    mk5wide::Layer<uint16_t> layer;
+    const auto shown = [&](Scanout& s, uint32_t mask, uint32_t ready, bool wide) {
+        mk5stage::gpu_stages = ready; s.layers = &r.layers; k.Attach(s); s.stages = mask; s.look_camera = [] { return std::array<int, 2>{400, -20}; };
+        if (wide) s.EnableWide(&layer, true);
+        r.Render(s); r.Render(s); mk5stage::gpu_stages = 0; };
+    const uint32_t bit = 1u << (kArena - 1);
+    Scanout off, late, on, wide; shown(off, 0, bit, false); shown(late, 1, 0, false); shown(on, 1, bit, false); shown(wide, 1, bit, true);
+    Check(!off.fighters.dressing.stage && !late.fighters.dressing.stage, "painted: nothing for the window with the arena's bit off or the stage not ready");
+    const auto& s = on.fighters.dressing.stage; Check(s.arena == kArena && s.world == 400 - mk5wide::kWideMargin && s.fall == 20 && s.light == 1, "painted: the Subway, where its camera stands");
+    mk3art::Frame up; up.stage = mk3art::Stage::subway; up.risen = true; Check(up.Fall(-60) == 60 && up.Fall(253) == 90, "painted: down the page through the passage to the Street, across the camera's change of origin");
+    Scanout doors; bool stage = false; int stands = 500; mk5stage::gpu_stages = bit; doors.layers = &r.layers; k.Attach(doors); doors.stages = 1; doors.look_stage = [&] { return stage; }; doors.look_camera = [&] { return std::array<int, 2>{stands, 0}; };
+    r.Render(doors); r.Render(doors); const bool none = !doors.fighters.dressing.stage; stage = true; r.Render(doors); r.Render(doors); stage = false; stands = 0; r.Render(doors); r.Render(doors); r.Render(doors); mk5stage::gpu_stages = 0;
+    Check(none && doors.fighters.dressing.stage.arena == kArena && doors.fighters.dressing.stage.wall == 500, "painted: the stage stays where it stood while the continue screen's doors close over it, and is none before a fight");
+    Scanout walk; int at = 400; mk5stage::gpu_stages = bit; walk.layers = &r.layers; k.Attach(walk); walk.stages = 1; walk.look_camera = [&] { return std::array<int, 2>{at += 3, 0}; };
+    r.Render(walk); r.Render(walk); r.Render(walk); mk5stage::gpu_stages = 0;
+    Check(walk.fighters.dressing.stage.wall == at - 3 && walk.fighters.dressing.stage.world == at - 3 - mk5wide::kWideMargin, "painted: walking, the camera of the page shown, not the one after it");
+    size_t wall = 0, front = 0; bool colours = true;
+    for (size_t i = 0; i < s.kinds.size(); ++i) if (s.kinds[i] == mk3art::kWallL) { ++wall; colours &= s.colours[i] == (grey & 0xffffff); } else front += (s.kinds[i] & mk5stage::kStageFront) != 0;
+    Check(wall > s.kinds.size() / 2 && colours, "painted: the wall's layer in the arcade's own colours");
+    Check(!front, "painted: the scenery alone, nothing over it");
+    mk3art::Frame f; f.stage = mk3art::Stage::subway; f.layer[0] = mk3art::kWallL; mk5stage::StagePass p; const std::vector<uint32_t> pens(0x8000, grey);   // wall, a palette of no layer, not known, a letter over the wall
+    mk3art::Hand(f, 4, 1, 0, 0, 0, [](int part, int) { return part - 7; }, 0, 0, pens.data(), [](size_t i) { return std::array<mk3art::Dot, 4>{{{0, false}, {0x100, false}, {-1, false}, {0, true}}}[i]; }, p);
+    Check(p.strike == 1 && p.bolt == 13 && p.head == -7, "painted: where the wide picture sets the far planes");
+    mk5stage::StagePass lain; mk3art::Hand(f, 2, 1, 0, 0, 0, [](int, int) { return 0; }, 0, 0, pens.data(), [](size_t i) { return mk3art::Dot{0, true, i == 1}; }, lain);
+    Check(lain.kinds == std::vector<uint8_t>{4 | mk5stage::kStageFront, 4 | mk5stage::kStageShadow}, "painted: a fighter's shadow is the stage's to make");
+    f.risen = true; f.above = mk3art::Stage::street; mk5stage::StagePass flung; mk3art::Hand(f, 2, 1, 0, 0, 0, [](int, int) { return 0; }, 0, 0, pens.data(), [](size_t) { return mk3art::Dot{0, false, true}; }, flung); f.risen = false; f.above = mk3art::Stage::none;
+    Check(flung.kinds == std::vector<uint8_t>{4, 4}, "painted: in a passage no shadow on a wall");
+    f.stage = mk3art::Stage::pit; const auto open = [&](int fall) { mk5stage::StagePass q; mk3art::Hand(f, 2, 1, 0, 0, 0, [](int, int) { return 0; }, fall, 0, pens.data(), [](size_t i) { return i ? mk3art::Dot{-1, false, false, 0, true} : mk3art::Dot{0}; }, q); return q; };
+    const auto falling = open(-40), standing = open(0); f.stage = mk3art::Stage::subway;
+    Check(falling.kinds == std::vector<uint8_t>{4, mk3art::kSkyL} && !falling.colours[1] && standing.kinds == std::vector<uint8_t>{4, 4}, "painted: in the Pit's fall, where the game drew nothing the stage is open, not its neighbour's");
+    Check(p.kinds == std::vector<uint8_t>{4, 4 | mk5stage::kStageFront, 4, 4 | mk5stage::kStageFront}, "painted: what is of no layer and what lies over the scenery stay the arcade's");
+    const auto& w = wide.wide_fighters.dressing.stage; bool same = w.arena == kArena && w.world == 400 - (mk5wide::kWideMargin - wide.wide_shift) && w.kinds.size() == size_t(Scanout::kWideWidth) * Scanout::kFrameHeight;
+    for (size_t i = 0; same && i < w.kinds.size(); ++i) if (const int a = wide.wide_source[i]; a >= 0) { const size_t n = i / Scanout::kWideWidth * Scanout::kFrameWidth + size_t(a); same = !(s.kinds[n] == mk3art::kWallL) || w.kinds[i] == s.kinds[n]; }
+    Check(same, "painted: the wide frame hands the same layers at its own columns");
+    const size_t under = size_t(100) * Scanout::kWideWidth + 9; for (size_t i = under - 1; i <= under; ++i) { wide.wide_source[i] = Scanout::kRaw; wide.wide_pens[i] = 0; }
+    wide.wide_pens[under] = 0x7f00 | Scanout::kWideShade; mk5stage::gpu_stages = bit; wide.Present(r.palette); mk5stage::gpu_stages = 0;
+    Check(w.kinds[under - 1] == mk3art::kWallL && w.kinds[under] == (mk3art::kWallL | mk5stage::kStageShadow), "painted: a shadow past the arcade's edge is the stage's to make too");
+    layer.booked_pointer[5] = 0xffc317d0; wide.wide_pens[under] = Scanout::kWideColour | 5u << 24 | 0x5294; wide.wide_pens[under - 1] = Scanout::kWideColour | 6u << 24 | 0x5294; mk5stage::gpu_stages = bit; wide.Present(r.palette); mk5stage::gpu_stages = 0;
+    Check(w.kinds[under] == mk3art::kMidL && w.colours[under] == (grey & 0xffffff) && w.kinds[under - 1] == mk3art::kOut, "painted: art the game has not loaded yet has its layer by its ROM palette, and none of another palette's");
+    {   // four walls, the last loaded after the stage was darkened
+        std::array<uint32_t, 4> held{0xffc32a30, 0xffc30bb0, 0xffc32e40, 0xffc317d0}; std::vector<uint16_t> now(0x8000, uint16_t(10 << 10 | 10 << 5 | 10)); std::fill_n(now.begin() + 0x300, 256, uint16_t(20 << 10 | 20 << 5 | 20));
+        const auto read = [&] { mk3art::Frame q; mk5stage::gpu_stages = bit; q.Read(1, [&](unsigned slot) { return slot < 4 ? held[slot] : 0u; }, [&](uint32_t at) { return std::find(held.begin(), held.end(), at) != held.end() ? 64 : 20 << 10 | 20 << 5 | 20; }, now); mk5stage::gpu_stages = 0; return q; };
+        const mk3art::Frame q = read(); mk5stage::StagePass seam; std::vector<uint32_t> c(0x8000, 0x505050); std::fill_n(c.begin() + 0x300, 256, 0xa0a0a0u);
+        mk3art::Hand(q, 2, 1, 0, 0, 0, [](int, int) { return 0; }, 0, 0, c.data(), [](size_t i) { return mk3art::Dot{i ? 0x300 : 0}; }, seam);
+        Check(seam.colours == std::vector<uint32_t>{0x505050, 0x505050}, "painted: art loaded after a finishing move darkened the stage is as dark as the rest");
+        std::fill(now.begin(), now.end(), uint16_t(20 << 10 | 20 << 5 | 20)); std::fill_n(now.begin() + 0x100, 256, uint16_t(18 << 10 | 18 << 5 | 18));
+        Check(read().level == std::array<uint16_t, 128>{}, "painted: with the stage lit nothing is levelled");
+    }
+    for (unsigned i = 0; i < 128; ++i) r.palette[i] = uint16_t(10 << 10 | 10 << 5 | 10);
+    Scanout half; shown(half, 1, bit, false); Check(std::abs(half.fighters.dressing.stage.light - .5f) < .02f, "painted: the stage follows the game's fade");
+}
+// The Subway's passage to the Street: the window paints both, each on its side of the broken road, or the one it has ready;
+// and the Street's open sky, which no scenery draws, is a layer of it with the game's letters over it.
+void Passage() {
+    using mk3art::Stage; constexpr uint32_t kSubway = 0xffc32a30, kHouses = 0xffc39440, kUnder = 1, kOver = 2; Rig r; Book k; const std::vector<uint16_t> grey(64, 0x5294);
+    const auto bit = [](Stage s) { return 1u << (mk5stage::kStages3 + unsigned(s) - 1); }; const uint32_t both = bit(Stage::subway) | bit(Stage::street);
+    k.Palette(r, 0, kClear3, grey); k.Palette(r, 1, kHouses, grey); k.Palette(r, 2, kSubway, grey);
+    const auto read = [&](uint32_t mask, uint32_t ready) { mk3art::Frame f; mk5stage::gpu_stages = ready; f.Read(mask, [&](unsigned s) { return k.slots[s]; }, [&](uint32_t at) { const auto it = k.rom.find(at); return it == k.rom.end() ? uint16_t(0) : it->second; }, r.palette); mk5stage::gpu_stages = 0; return f; };
+    const std::vector<uint32_t> pens(0x8000, 0x808080); const auto hand = [&](const mk3art::Frame& f) { mk5stage::StagePass p; mk3art::Hand(f, 3, 40, 400, 173, 67, [](int part, int camera) { return part + (camera == 173 ? 100 : 0); }, f.Fall(-60), 0, pens.data(), [](size_t i) { return mk3art::Dot{int(i % 3) << 8}; }, p); return p; };   // a slot a column; the broken ground ends at row 27
+    const auto two = hand(read(kUnder | kOver, both)), lower = hand(read(kUnder, both)), upper = hand(read(kOver, both));
+    Check(two.arena == mk5stage::kStages3 + unsigned(Stage::subway) && two.above.arena == mk5stage::kStages3 + unsigned(Stage::street) && two.fall == 60 && two.above.fall == 60 - mk3art::kPassage && two.above.edge == 60 - mk3art::kEdge, "passage: the two arenas, the Street a passage up the page");
+    Check(two.above.strike == 16 && two.above.bolt == 26 && two.above.head == 0 && two.above.world == 333 && two.above.wall == 400 && two.world == 106 && two.wall == 173 && two.bolt == 100 + mk3art::kPlanes[1][1] && upper.world == 333 && two.kinds[0] == mk3art::kWallL && two.kinds[90] == mk3art::kSkyL && two.kinds[91] == mk3art::kWallL && two.kinds[92] == mk3art::kWallL, "passage: the Street's own planes, and the layers of both, the broken ground out to the edge; each where its own camera left it");
+    Check(lower.arena == two.arena && !lower.above.arena && lower.fall == 60 && (lower.kinds[91] & mk5stage::kStageFront) && lower.kinds[92] == mk3art::kWallL, "passage: the Street's bit off, its pixels are the arcade's");
+    Check(upper.arena == two.above.arena && !upper.above.arena && upper.fall == two.above.fall && (upper.kinds[2] & mk5stage::kStageFront) && upper.kinds[1] == mk3art::kWallL, "passage: the Street alone, where the two have it");
+    Check(!read(kUnder | kOver, 0) && hand(read(kUnder | kOver, bit(Stage::street))).arena == upper.arena, "passage: one not ready is the arcade's");
+    k.slots[2] = 0; const auto fight = read(kUnder | kOver, both); Check(fight.stage == Stage::street && !fight.low && fight.Fall(0) == 0, "passage: a fight on the Street is no passage");
+    k.slots[1] = 0xffc2de30; k.slots[2] = 0xffc36920; const auto bank = hand(read(4, bit(Stage::bank)));   // to the Rooftop, not ready: the sky's palette is of both
+    Check(bank.arena == mk5stage::kStages3 + unsigned(Stage::bank) && (bank.kinds[30] & mk5stage::kStageFront) && (bank.kinds[32] & mk5stage::kStageFront) && bank.kinds[90] == mk3art::kSkyL && bank.kinds[92] == mk3art::kWallL, "passage: over the Bank, what the Rooftop shares with it is the arcade's");
+    const auto roof = hand(read(12, bit(Stage::bank) | bit(Stage::rooftop))); Check(roof.arena == bank.arena && roof.above.arena == mk5stage::kStages3 + unsigned(Stage::rooftop) && roof.above.head == mk3art::kPlanes[4][2] && !(roof.kinds[31] & mk5stage::kStageFront), "passage: the Bank and the Rooftop, both painted");
+    k.slots[1] = 0xffc4f230; k.slots[2] = 0xffc35390; const auto balcony = hand(read(80, bit(Stage::balcony)));   // up from the Soul Chamber, not ready
+    Check(balcony.arena == mk5stage::kStages3 + unsigned(Stage::balcony) && !balcony.above.arena && balcony.fall == 60 - mk3art::kPassage && balcony.kinds[1] == mk3art::kWallL && (balcony.kinds[30 * 3 + 1] & mk5stage::kStageFront), "passage: the Balcony over the arcade's own Soul Chamber");
+    const auto soul = hand(read(80, bit(Stage::soul) | bit(Stage::balcony))); Check(soul.arena == mk5stage::kStages3 + unsigned(Stage::soul) && soul.above.arena == balcony.arena && soul.above.head == mk3art::kPlanes[5][2] && soul.bolt == 100 + mk3art::kPlanes[9][1] && !((soul.kinds[31] | soul.kinds[92]) & mk5stage::kStageFront), "passage: the Soul Chamber and the Balcony, both painted");
+    k.slots[1] = kHouses; k.slots[2] = 0;
+
+    // The arena above as the page shows it: 64 columns, its broken ground from the 6th on, its city from the 11th to the 51st, 7 rows behind the camera.
+    { mk3art::Frame f; f.stage = Stage::bank; f.above = Stage::rooftop; f.risen = true; constexpr int kFoot = 90, kEnd = 83; mk5stage::StagePass p;
+      const auto page = [&](int slope) { p.above = {24, kFoot + mk3art::kEdge - mk3art::kPassage, kFoot}; p.colours.assign(64 * 120, 0); p.kinds.assign(64 * 120, mk3art::kSkyL);
+          for (int y = 0; y < kEnd; ++y) for (int x = 0; x < 64; ++x) { const size_t i = size_t(y * 64 + x); if (y >= kEnd - mk3art::kGround ? x >= 5 : x >= 10 + slope * y && x <= 50) p.kinds[i] = y >= kEnd - mk3art::kGround ? mk3art::kWallL : mk3art::kFarL; p.colours[i] = uint32_t(x); }
+          mk3art::Rise(f, 64, 120, kEnd, p); };
+      page(0); const auto seen = p.kinds; const std::vector<uint32_t> pens(0x8000); for (unsigned n = 0; n < 16; ++n) f.layer[n] = mk3art::Layer(n);
+      const auto put = [&](int foot) { mk5stage::StagePass q; mk3art::Hand(f, 64, 120, 400, 400, 67, [](int, int) { return 0; }, foot + mk3art::kEdge - (f.low ? mk3art::kPassage : 0), 0, pens.data(), [&](size_t i) { return mk3art::Dot{seen[i] << 8}; }, q); return q; };
+      const auto both = put(kFoot); Check(both.above.edge == kEnd && both.above.fall == kEnd + mk3art::kEdge - mk3art::kPassage, "passage: the arena above stands where its broken ground does");
+      f.above = Stage::none; f.stage = Stage::rooftop; f.low = true; bool own = true;
+      for (const int foot : {kFoot, kEnd - 7}) { const auto q = put(foot); own &= q.fall == kEnd + mk3art::kEdge - mk3art::kPassage && q.kinds[(kEnd - 1) * 64 + 9] == mk3art::kWallL && (q.kinds[kEnd * 64 + 9] & mk5stage::kStageFront); }
+      Check(own, "passage: over an arena of the arcade's its last row is painted, the next one is not, the page late or not");
+      f = {}; f.stage = Stage::bank; f.above = Stage::rooftop; f.risen = true;
+      Check(p.kinds[40 * 64] == mk3art::kWallL && p.colours[40 * 64] == 9 && p.kinds[(kEnd + 1) * 64] == mk3art::kSkyL, "passage: the broken ground goes on to the frame's edge, mirrored");
+      Check(p.kinds[5 * 64] == mk3art::kFarL && p.colours[5 * 64 + 9] == 10 && p.kinds[5 * 64 + 63] == mk3art::kFarL, "passage: so does a city cut at one column");
+      page(1); Check(p.kinds[5 * 64] == mk3art::kSkyL && p.kinds[5 * 64 + 63] == mk3art::kFarL, "passage: a skyline of its own is no cut"); }
+    // The sides of a passage (six columns, the arcade's two in the middle): what stood past the arcade's screen goes down with the stage when the game lets it go.
+    { mk3art::Sides sides; mk3art::Frame f; f.stage = Stage::bank; mk5stage::StagePass p; const auto step = [&](int fall, bool risen, uint8_t kind, int world = 9) { f.risen = risen; p.arena = 23; p.world = world; p.fall = fall; p.kinds.assign(6 * 40, kind); p.colours.assign(6 * 40, kind); sides.Keep(f, 6, 40, 2, 2, p); };
+      step(4, false, mk3art::kWallL); step(10, false, mk3art::kSkyL); Check(p.kinds[20 * 6] == mk3art::kSkyL, "sides: a fight keeps its own");
+      step(12, true, uint8_t(mk3art::kSkyL | mk5stage::kStageFront)); Check(p.kinds[12 * 6] == (mk3art::kWallL | mk5stage::kStageFront) && p.colours[39 * 6 + 5] == mk3art::kWallL && !((p.kinds[20 * 6 + 2] ^ p.kinds[11 * 6]) & 15), "sides: the wall goes down in a passage, neither in the arcade's columns nor over the stage");
+      step(12, true, mk3art::kSkyL, 8); Check(p.kinds[20 * 6] == mk3art::kSkyL, "sides: not from another place");
+      const auto rows = [&](int fall, int at, bool risen) { f.risen = risen; p.fall = fall; for (size_t i = 0; i < p.kinds.size(); ++i) { const int y = int(i / 6) - at; p.kinds[i] = y < 0 ? mk3art::kSkyL : mk3art::kWallL; p.colours[i] = y < 0 ? 0 : uint32_t(y + 1); } sides.Keep(f, 6, 40, 2, 2, p); };
+      rows(4, 4, false); rows(16, 10, true); Check(p.fall == 10, "sides: the lights go down with the stage, not with the camera's shake"); rows(12, 12, true); Check(p.fall == 12, "sides: and with the camera when it holds"); rows(2, 2, true); Check(p.fall == 2, "sides: the first rows of a passage, fewer than the shake looked for"); }
+    std::fill(r.gfx.begin(), r.gfx.end(), uint8_t(33)); r.Direct(0xff8052b0); r.Draw(0, 0, Scanout::kFrameWidth, Scanout::kFrameHeight, 0, 0, true);   // pen 0021
+    r.Queued(0x0105db70, kPlaneScroll); r.Draw(0, 100, Scanout::kFrameWidth, 60, 0x0100, 0); r.Direct(0xffa99ad0); r.Draw(50, 90, 20, 20, 0x0500, 0);   // houses, and letters over both
+    Scanout s; s.layers = &r.layers; k.Attach(s); s.stages = kOver; s.look_camera = [] { return std::array<int, 2>{400, 0}; }; mk5stage::gpu_stages = both; r.Render(s); r.Render(s); mk5stage::gpu_stages = 0;
+    const auto& d = s.fighters.dressing.stage.kinds; Check(d.size() == s.frame.size() && d[At(10, 50)] == mk3art::kSkyL && d[At(10, 120)] == mk3art::kWallL, "passage: the open sky is the stage's");
+    Check(d.size() == s.frame.size() && d[At(55, 95)] == (mk3art::kSkyL | mk5stage::kStageFront) && d[At(55, 105)] == (mk3art::kWallL | mk5stage::kStageFront), "passage: letters show over the sky as over the houses");
+    k.slots[2] = kSubway; std::array<int, 2> stood{173, -60}; Scanout rise; rise.layers = &r.layers; k.Attach(rise); rise.stages = kUnder | kOver; rise.look_camera = [&] { return stood; };
+    mk5stage::gpu_stages = both; for (int i = 0; i < 3; ++i) r.Render(rise); stood = {400, 253}; for (int i = 0; i < 3; ++i) r.Render(rise); mk5stage::gpu_stages = 0; k.slots[2] = 0;
+    k.slots[2] = kSubway; std::array<uint32_t, 2> side{}; bool own = false; mk5wide::Layer<uint16_t> layer;   // the wide page of a passage has soft sides
+    bool stones = false;
+    for (const uint32_t ready : {both, bit(Stage::subway), bit(Stage::street)}) {
+        Scanout w; w.layers = &r.layers; k.Attach(w); w.stages = kUnder | kOver; w.look_camera = [&] { return stood; }; w.EnableWide(&layer, true); r.Render(w);
+        const size_t i = size_t(120) * Scanout::kWideWidth + 40, high = i - 100 * Scanout::kWideWidth; for (const size_t at : {i, high}) { w.wide_pens[at] = 0x0705; w.wide_source[at] = Scanout::kRaw; } w.wide_soft_work = true;
+        mk5stage::gpu_stages = ready; w.Present(r.palette); mk5stage::gpu_stages = 0;
+        if (ready == bit(Stage::street)) { stones = (w.wide_frame[high] & 0xffffff) == Scanout::Rgb(r.palette[0x0705]) && (w.wide_frame[i] & 0xffffff) == side[1]; continue; }
+        side[ready != both] = w.wide_frame[i] & 0xffffff; if (ready == both) own = side[0] == Scanout::Rgb(r.palette[0x0705]);
+    }
+    k.slots[2] = 0; Check(own && side[0] != side[1], "passage: two painted stages keep the margins' own pixels (falling stones), one keeps the soft sides");
+    Check(stones, "passage: the upper one alone keeps them down to its broken ground");
+    {   // past the wide camera's stop: what the counters cover is the wide page's own
+        Scanout w; w.layers = &r.layers; k.Attach(w); w.stages = kOver; w.look_camera = [] { return std::array<int, 2>{400, 0}; }; w.EnableWide(&layer, true); r.Render(w);
+        const size_t i = size_t(50) * Scanout::kWideWidth + mk5wide::kWideMargin + 10; w.wide_source[i] = 10; w.wide_shift_work = -20; w.wide_under.assign(w.wide_pens.size(), 0xffff); w.wide_under[i] = 0x0120;
+        mk5stage::gpu_stages = both; w.Present(r.palette); mk5stage::gpu_stages = 0; const auto& kinds = w.wide_fighters.dressing.stage.kinds;
+        Check(kinds.size() > i && kinds[i] == (mk3art::kWallL | mk5stage::kStageFront), "painted: past the wide camera's stop the counters cover what the wide page has there");
+    }
+    const auto& u = rise.fighters.dressing.stage; Check(u.above.arena && u.wall == 173 && u.above.wall == 400, "passage: the game moves the camera to the Street's middle, the Subway's lights stay where it stood");
+}
+// The Pit's lamps are found where the page shows them; cut by the frame's edge (the fall) they stay where they were last whole.
+void Hanging() {
+    mk3art::Lamps lamps; mk5stage::StagePass s; s.arena = mk5stage::kStages3 + unsigned(mk3art::Stage::pit); constexpr unsigned kW = 400;
+    const auto hang = [&](int first, int rows, int body) {
+        s.kinds.assign(size_t(kW) * 60, mk3art::kFarL);
+        for (int y = 0; y < rows; ++y) for (const int x : {first, first + 133}) for (int c = 0; c < (y < 14 ? 35 : 3); ++c) if (x + c < int(kW)) s.kinds[size_t(y) * kW + size_t(x + c)] = mk3art::kLitL;
+        for (int y = 0; y < 12 && body >= 0; ++y) for (int c = 0; c < 34; ++c) s.kinds[size_t(30 + y) * kW + size_t(body + c)] = mk3art::kLitL | mk5stage::kStageFront;   // of a falling body
+        lamps.Find(s, kW, 67); return s.head; };
+    Check(hang(150, 15, -1) == 217 && hang(82, 15, 76) == 149, "lamps: the whole one tells, not the one a body spreads");
+    Check(hang(240, 15, -1) == 307 && hang(240, 5, 100) == 307, "lamps: one past the frame's edge, and cut: where they hung");
+    s.arena = 1; s.head = 5; lamps.Find(s, kW, 67); Check(s.head == 5 && !lamps.held, "lamps: the Pit's alone");
+}
+// The columns a far plane stands off the arcade's place, asked for the page shown (PlaneOff), are those its scroll was moved by (PlaneScroll).
+void PlanesApart() {
+    mk5wide::Layer<uint16_t> l; l.even = l.fight = true; l.limits = {0, 801, 1}; l.ratio[1] = {2, 8}; l.ratio[3] = {5, 8}; l.ratio[4] = {13, 16}; bool same = true; int most = 0;
+    for (int camera = 400; camera >= 0; --camera) for (const auto& [slot, part, first] : {std::array<int, 3>{1, 4, 111}, {3, 10, 461}, {4, 13, 600}}) {
+        l.shift = mk5wide::WindowShift(camera, 0, 801); const int32_t scroll = first * 65536 + camera * part * 4096;
+        const int moved = (l.PlaneScroll(unsigned(slot), scroll, camera, int64_t(l.shift) * 65536) >> 16) - (scroll >> 16);
+        same &= l.PlaneOff(part * 2, camera, l.shift) == moved; most = std::max(most, moved);
+    }
+    Check(same && most > 40, "painted: the light stands with the planes the wide picture moves");
+    l = {}; l.even = l.fight = true; l.limits = {4, 797, 1}; l.ratio[7] = {13, 16}; std::array<int, 2> stands{1 << 20, -(1 << 20)};   // the Bridge's camera starts at 4
+    for (int camera = 797; camera >= 4; --camera) {
+        l.shift = mk5wide::WindowShift(camera, 4, 797); const int32_t scroll = -8 * 65536 + camera * 13 * 4096;
+        const int apart = (l.PlaneScroll(7, scroll, camera, int64_t(l.shift) * 65536) >> 16) - ((camera * 26 >> 5) + l.PlaneOff(26, camera, l.shift));
+        stands = {std::min(stands[0], apart), std::max(stands[1], apart)};
+    }
+    Check(stands[0] == stands[1], "painted: the art never shakes on its plane, the camera's limit not 0 either");
+    l.limits = {0, 801, 1}; l.fight = false; Check(l.PlaneOff(20, 400, 0) == 0, "painted: out of a fight they keep the arcade's place");
+}
+// A painted stage's floor blood: the splashes the arcade's walker leaves out past its edges join the page once, and the flat picture of one at rest is off the frame.
+void Liquid() {
+    using Blood = mk3::FloorBlood; Rig r; Book k; Sky(r, true); auto& b = r.layers.blood; b.shape.assign(size_t(Blood::kWidth) * Blood::kHeight, 1); b.stamp = mk5gore::Stamp(b.shape.data(), Blood::kWidth, Blood::kHeight);
+    std::vector<uint16_t> ram(0x80000); const auto put = [&](uint32_t bit, uint32_t v) { ram[(bit - 0x01000000) / 16] = uint16_t(v); ram[(bit - 0x01000000) / 16 + 1] = uint16_t(v >> 16); };
+    const auto word = [&](uint32_t bit) { return ram[(bit - 0x01000000) / 16]; };
+    constexpr uint32_t kObject = 0x01010000, kPage = 56, kCamera = 300; put(Blood::kPage, kPage); put(Blood::kArenaShown, 1); put(kObject + 0x1a0, Blood::kFrame); put(kObject + 0x140, 0x0300);
+    std::array<uint32_t, 16> drawer{}, walk{}; drawer[0] = kObject; drawer[4] = walk[4] = kCamera; drawer[5] = kPage; drawer[10] = 200u << 16 | (kPage + 420); walk[0] = Blood::kWorldList;
+    b.Beyond(drawer.data(), word); b.Step(Blood::kWalk, walk.data(), ram, &r.palette);
+    Check(b.pools[0].size() == 1 && b.pools[0][0].stain.x == int(kPage) + 420 && b.pools[0][0].stain.y == 200 && b.pools[0][0].slot == 0x0300 && b.beyond.empty(), "liquid: a splash past the arcade's edge lies on the page");
+    b.Step(Blood::kEnqueue, drawer.data(), ram, &r.palette); Check(b.pools[0].size() == 1, "liquid: one splash seen by both walks lies there once");
+    b.landings = {{{-7, -27, 4}, {-2, -32, 3}}};   // the same splash while it falls: its pool grows where it will lie
+    for (const size_t n : {0u, 1u}) for (const bool flip : {false, true}) {
+        put(kObject + 0x1a0, Blood::kLandings[n]); put(kObject + 0xf0, flip ? 0x10 : 0); b.Step(Blood::kEnqueue, drawer.data(), ram, &r.palette); const auto& s = b.pools[0][0].stain; const auto& at = b.landings[n];
+        Check(b.pools[0].size() == 1 && s.part == Blood::kGrown[n] && s.flip == flip && s.x == int(kPage) + 420 + (flip ? at.flipped : at.x) && s.y == 200 + at.y && b.pools[0][0].slot == 0xffff, "liquid: a falling splash's pool, part of it, under the arcade's picture");
+    }
+    put(kObject + 0xf0, 0);
+    put(kObject + 0x1a0, 0xffc80000); b.Beyond(drawer.data(), word); Check(b.beyond.empty(), "liquid: another object is no splash");
+    b.Step(Blood::kWalk, walk.data(), ram, &r.palette); Check(b.pools[0].empty(), "liquid: gone with its object");
+    k.Palette(r, 0, 0xffc32a30, std::vector<uint16_t>(64, 0x5294)); Scanout s; s.layers = &r.layers; k.Attach(s); s.stages = 1; s.look_camera = [] { return std::array<int, 2>{400, 0}; };
+    mk5stage::gpu_stages = 1u << (mk5stage::kStages3 + unsigned(mk3art::Stage::subway) - 1); r.Render(s); r.Render(s); mk5stage::gpu_stages = 0;
+    auto& f = s.fighters; auto& d = f.dressing.stage; const size_t n = size_t(Scanout::kFrameWidth) * Scanout::kFrameHeight; std::vector<uint32_t> pens(n, 0x0305); pens[At(205, 200)] = 0x0205;   // a foot over the splash
+    d.kinds.assign(n, uint8_t(mk3art::kFloorL | mk5stage::kStageFront)); f.opaque_order.assign(n, 7); s.gore_ = {{{200, 198}, 0x0300, kObject}};
+    s.Bleed(f, pens, Scanout::kFrameWidth, 0); const size_t in = At(204, 200), foot = At(205, 200), out = At(204, 215);
+    Check(d.gore && d.kinds[in] == mk3art::kFloorL && !f.opaque_order[in] && d.colours[in] >> 24, "liquid: the arcade's flat splash makes room for the liquid one");
+    Check((d.kinds[foot] & mk5stage::kStageFront) && f.opaque_order[foot] == 7 && (d.kinds[out] & mk5stage::kStageFront) && !(d.colours[out] >> 24), "liquid: a foot over it and the floor beside it stay");
+}
+// Run-ahead (F6): a frame run from a snapshot and undone leaves the painted stage and the blood on its floor as they were.
+void Undone() {
+    std::vector<int> walked[2]; std::vector<mk3::FloorBlood::Splash> left[2];
+    for (const int ahead : {0, 1}) {
+        Rig r; Book k; Sky(r, true); k.Palette(r, 0, 0xffc32a30, std::vector<uint16_t>(64, 0x5294)); Scanout s; s.layers = &r.layers; k.Attach(s); s.stages = 1;
+        s.look_camera = [&] { return std::array<int, 2>{400 + 3 * int(s.frames), 0}; }; mk5stage::gpu_stages = 1u << (mk5stage::kStages3 + unsigned(mk3art::Stage::subway) - 1);
+        mk2::state::Snapshot undo; const auto fields = [&](auto& a) { a(s, r.layers); };
+        using Blood = mk3::FloorBlood; auto& b = r.layers.blood; b.shape.assign(size_t(Blood::kWidth) * Blood::kHeight, 1); b.stamp = mk5gore::Stamp(b.shape.data(), Blood::kWidth, Blood::kHeight);
+        for (int n = 0; n < 5; ++n) {
+            b.pools[0].push_back({{int16_t(n), 200}, 0x0300, 0});
+            if (ahead) { undo.Save(fields); r.Render(s); b.pools[0].clear(); b.beyond.push_back({}); b.liquid = false; undo.Load(fields); Check(b.beyond.empty() && b.liquid == (n > 0), "undone: the blood past the edges, and liquid"); }
+            r.Render(s); const auto& g = s.fighters.dressing.stage; walked[ahead].insert(walked[ahead].end(), {int(g.arena), g.world, g.wall, int(g.tick), int(s.gore_.size())});
         }
-        s.Present(r.palette);
-        const auto at = [&](int x, int y) { return s.wide_presentation[size_t(y) * W + size_t(x)] & 0xffffff; };
-        centre = at(M + 5, 100) == s.presentation[At(5, 100)] && at(M + 5, 100) == want;
-        margin = at(M + Scanout::kFrameWidth + 5, 100) == want;
-        return at(M - 1, 100);
-    };
-    const auto near = [&](uint32_t c) { bool n = c != 0; for (const int sh : {16, 8, 0}) n &= std::abs(int(c >> sh & 255) - int(want >> sh & 255)) <= 3; return n; };
-    bool centre = false, margin = false;
-    const uint32_t soft = run(true, centre, margin);
-    Check(centre, "wide: an arcade column keeps the presentation's look");
-    Check(margin, "wide: a margin only the layer shows takes the look");
-    Check(near(soft), "wide: the soft margin mixes the looked sky");
-    Negative(!near(run(false, centre, margin)), "wide: a soft margin of the raw black sky");
-}
-
-// The darker stages (mk3_dark.hpp): the Bank's marble (slot 0's plane here) under its sconces, by its arena's bit; the floor
-// palette it shares with the Rooftop only beside its key; the camera of the frame before; the wide frame's own columns.
-void Dark() {
-    constexpr uint32_t kMarble = 0xffc36920, kShared = 0xff9214a0; constexpr int W = Scanout::kWideWidth;
-    const uint32_t raw = Scanout::Rgb(0x5294), wall = mk3::dark::Graded(mk3::dark::kGraphite, raw);
-    Rig r; Book k; Sky(r, true); std::vector<uint16_t> grey(64, 0x5294);
-    k.Palette(r, 0, kMarble, grey); k.Palette(r, 1, kShared, grey);
-    std::array<int, 2> camera{400, 0};
-    const auto shown = [&](Scanout& s, uint32_t mask) { s.layers = &r.layers; k.Attach(s); s.dark_.mask = mask; s.look_camera = [&] { return camera; }; r.Render(s); r.Render(s); };
-    Scanout off, other, on; shown(off, 0); shown(other, ~(1u << mk3::dark::kBank)); shown(on, 1u << mk3::dark::kBank);
-    Check(off.presentation == off.frame && other.presentation == other.frame, "dark: the Bank as the arcade's with its bit off");
-    Check(on.frame == off.frame && on.pens == off.pens, "dark: the arcade frame and pens are the same");
-    const int lamp = 954 - 274 - int(std::lround(.6987 * 333)) - 67;   // the second sconce's column in the arcade's frame
-    Check(on.presentation[At(lamp - 150, 97)] == wall && mk5look::Luma(on.presentation[At(lamp, 97)]) > 2 * mk5look::Luma(wall), "dark: the marble graded, lit at the sconce");
-    Check(on.fighters.serial && on.FighterMismatched() == 0 && Flagged(on) == 0, "dark: the fighters' underlay and the backdrop take the light");
-    const auto still = on.presentation; camera = {410, 0}; r.Render(on); const auto before = on.presentation; r.Render(on);
-    Check(before == still && before != on.presentation && mk5look::Luma(on.presentation[At(lamp - 7, 97)]) >= mk5look::Luma(on.presentation[At(lamp + 7, 97)]), "dark: the light follows the camera, one frame later as the page does");
-    k.slots[0] = 0xffc2de30; shown(on, 1u << mk3::dark::kBank);   // the Rooftop's key instead of the Bank's
-    Check(on.presentation == on.frame, "dark: the shared floor keeps its colours in the other arena");
-    k.slots[0] = kMarble; k.slots[2] = 0xffc2de30;   // an uppercut's passage: the sconces stay on their wall, and leave with it
-    const auto lit = [&](int y, int x, int row) { camera = {400, y}; shown(on, 1u << mk3::dark::kBank); return mk5look::Luma(on.presentation[At(x, row)]) > 2 * mk5look::Luma(wall); };
-    Check(lit(-40, lamp, 137) && lit(293, lamp, 147) && !lit(293, lamp, 40), "dark: the light goes down with its arena across the camera's change of origin");
-    Check(!lit(0, lamp, 97) && !lit(-18, lamp, 97), "dark: the arena below gives the one above no light");
-    k.slots[2] = 0;
-    k.slots[0] = kMarble; camera = {0, 0};   // the arena's end: the wide camera stops at 67
-    mk5wide::Layer<uint16_t> layer; Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = 1u << mk3::dark::kBank; s.look_camera = [&] { return camera; };
-    s.EnableWide(&layer, true); r.Render(s); r.Render(s);
-    Scanout plain; plain.layers = &r.layers; k.Attach(plain); plain.dark_.mask = s.dark_.mask; plain.look_camera = s.look_camera; r.Render(plain); r.Render(plain);
-    bool own = s.dark_.joined && plain.dark_.apart; uint64_t moved = 0;
-    for (int y : {60, 97, 140}) for (int x = 0; x < Scanout::kFrameWidth; ++x) {
-        const size_t i = size_t(y) * W + size_t(x + mk5wide::kWideMargin); const uint16_t pen = uint16_t(s.pens[size_t(y + Scanout::kTop) * Scanout::kWidth + size_t(x + Scanout::kLeft)]);
-        if (s.wide_source[i] < 0 || !s.dark_.Of(pen)) continue;
-        own &= (s.wide_presentation[i] & 0xffffff) == s.dark_.At(pen, s.dark_.wide, unsigned(x + mk5wide::kWideMargin), unsigned(y)); moved += (s.wide_presentation[i] & 0xffffff) != plain.presentation[At(x, y)]; own &= (s.wide_presentation[i] & 0xffffff) == s.presentation[At(x, y)];
+        mk5stage::gpu_stages = 0; left[ahead] = r.layers.blood.pools[0];
     }
-    Check(own, "dark: past the wide camera's stop each wide pixel takes the light of its own column");
-    Negative(moved != 0, "dark: the arcade column's light in the wide frame");
-}
-// The Rooftop's own colours (a ramp, the haze a pen turns to) follow the slot's fade; its mist stays on the world.
-void DarkFades() {
-    using mk3::dark::Stage; constexpr uint32_t kMist = 0xffc2fde0; constexpr int kRow = 168;
-    Rig r; Book k; Sky(r, false); const std::vector<uint16_t> grey(64, 0x5294); k.Palette(r, 0, kMist, grey); k.Palette(r, 1, 0xffc2de30, grey);
-    const auto shown = [&](unsigned level, int camera) {
-        for (unsigned i = 0; i < 64; ++i) r.palette[i] = uint16_t(level << 10 | level << 5 | level);
-        Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = 1u << mk3::dark::kRooftop; s.look_camera = [&] { return std::array<int, 2>{camera, 0}; }; r.Render(s); r.Render(s); return s.presentation; };
-    const auto full = shown(20, 400), half = shown(10, 400), black = shown(0, 400), walked = shown(20, 410);
-    bool halved = true, hazed = false, with_world = true;
-    for (int x = 0; x < 380; ++x) {
-        const uint32_t a = full[At(x, kRow)], b = half[At(x, kRow)]; hazed |= a != full[At(x, 40)];
-        for (unsigned c : {0u, 8u, 16u}) halved &= std::abs(int(a >> c & 255) - 2 * int(b >> c & 255)) <= 3;
-        with_world &= walked[At(x, kRow)] == full[At(x + 10, kRow)];
-    }
-    Check(hazed && halved, "dark: a ramp and a haze at half the slot's light are half as bright");
-    Check(Row(black, kRow, 0) && Row(black, 40, 0), "dark: they fade to black");
-    Check(with_world, "dark: the mist stands on the world");
-    Check(Stage::Lit({0x204060, 0x687a8c, 0, true}, 128) == 0x445d76 && Stage::Lit({0x20f060, 0x404080, 0, false}, 128) == 0x40ffa0, "dark: a haze replaces half the colour at half light, a light adds half of it, held at 255");
-}
-// The Belltower: its sky drawn on the pen no scenery covers, on the moon's plane, with the slot's fade; the beams of its three planes.
-void DarkSky() {
-    constexpr uint32_t kStone = 0xffc3fe70, kBell = 1u << mk3::dark::kBelltower; const std::vector<uint16_t> grey(64, 0x5294);
-    const auto shown = [&](uint32_t mask, int camera, unsigned level, uint32_t first, bool blank = false) {   // first: what slot 0's plane holds
-        Rig r; Book k; Sky(r, false, blank); k.Palette(r, 1, kStone, grey); k.Palette(r, 0, first, grey); for (unsigned i = 0; i < 64; ++i) r.palette[i] = uint16_t(level << 10 | level << 5 | level);
-        Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = mask; s.look_camera = [&] { return std::array<int, 2>{camera, 0}; }; r.Render(s); r.Render(s); return s.presentation; };
-    const uint32_t flat = Scanout::Rgb(0x5294); using mk3::dark::kClear;
-    const auto off = shown(~kBell, 400, 20, kClear), sky = shown(kBell, 400, 20, kClear), half = shown(kBell, 400, 10, kClear), walked = shown(kBell, 501, 20, kClear);
-    bool halved = true, with_moon = true;
-    for (int x = 0; x < 380; ++x) {
-        for (unsigned c : {0u, 8u, 16u}) halved &= std::abs(int(sky[At(x, 60)] >> c & 255) - 2 * int(half[At(x, 60)] >> c & 255)) <= 2;
-        with_moon &= walked[At(x, 60)] == sky[At(x + 10, 60)];   // 101 columns of the camera, 10 of the moon's plane
-    }
-    Check(Row(off, 60, flat) && !Row(sky, 60, flat) && Row(sky, int(kH) - 4, flat), "dark: a sky where nothing covers it, above the sill only, by its arena's bit");
-    Check(halved && Row(shown(kBell, 400, 0, kClear), 60, 0), "dark: the sky follows the slot's fade, to black");
-    Check(with_moon, "dark: the sky stands on the moon's plane");
-    Check(Row(shown(kBell, 400, 20, kClear, true), 60, flat), "dark: an empty screen takes no sky");
-    using mk3::wide::OnStage;
-    Check(OnStage(2, 0, 800) && OnStage(2, -80, 4095) && OnStage(17, 0, 800) && OnStage(1, 0, 800) && !OnStage(3, -80, 4095) && !OnStage(5, -1280, 1280) && !OnStage(0, 0, 800), "dark: an arena is on the screen in a fight, its end and its passage, not on the continue screen");
-    const auto beams = shown(kBell, 400, 20, kStone); const auto light = [&](int x, int y) { return mk5look::Luma(beams[At(x, y)]); };
-    const int pillar = 434 - 61 - int(std::lround(.6987 * 333)) - 67, window = 400 - 114 - int(std::lround(.099 * 333)) - 67;
-    Check(light(window, 110) > 1.5f * light(pillar, 110), "dark: the moonlight comes through an opening and not through a pillar");
-    Check(light(window + 27, 170) > 1.5f * light(pillar + 30, 170), "dark: it leans on its way down");
-}
-// The Temple: the glass seen so far lights the floor in the palette's colours, and goes on when a fighter stands before it.
-void DarkGlass() {
-    using namespace mk3::dark; constexpr uint32_t kFloor = 0xff922ba0; constexpr int kRow = 227;
-    std::vector<uint16_t> palette(0x8000, 0x5294), page(400 * 254, 0x0101); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x5294));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kFloor : s == 1 ? 0xffc42c60 : s == 2 ? kGlass : 0; };
-    const auto rom = [&](uint32_t at) -> uint16_t { return at == kGlass || at == kFloor || at == 0xffc42c60 ? 64 : at > kGlass && at < kGlass + 0x1000 ? 0x7c00 : 0x5294; };
-    Stage s; s.mask = 1u << kTemple; const auto frame = [&](int camera) { s.Read(slot, rom, palette, colours.data(), 1, camera, 0); s.Glass(page.data(), 400, 254, 400, rom); };
-    const auto red = [&](int plane) { const uint32_t c = s.At(uint16_t(0), s.narrow, unsigned(plane - s.narrow.column[kStained]), kRow); return int(c >> 16 & 255) - int(c >> 8 & 255); };
-    const int spot = int(206.5f + 14 + 26 * .5f), dark = spot + 60;   // where the second window's light falls at that row, and beside it
-    frame(400); const int before = red(spot);
-    for (int y = 60; y < 139; ++y) for (int x = 194; x < 219; ++x) page[size_t(y * 400 + x - s.narrow.column[kStained])] = 0x0203;
-    for (int n = 0; n < 8; ++n) frame(400);
-    const int lit = red(spot); Check(lit > before + 80 && red(dark) < before + 20, "dark: the glass colours the floor under it");
-    std::fill(page.begin(), page.end(), uint16_t(0x0101)); for (int n = 0; n < 16; ++n) frame(430);
-    Check(std::abs(red(spot) - lit) <= 8, "dark: it stays when the window is hidden, on the window's plane");
-    Check(red(int(441.5f + 14 + 13)) > before + 80, "dark: the four small windows are one figure");
-    const Stage::Pen plain(0x204060, 0x404080, 0, false); Stage::Pen washed = plain; washed.Wash(kShaft, .5f);
-    Check(Stage::Washed(washed, 128, 0) == Stage::Lit(plain, 128) && Stage::Washed(washed, 128, 0x102030) == mk5look23::Add(Stage::Lit(plain, 128), 0x081018) && Stage::Washed(washed, 255, 0xffffffff) == 0xdfffff, "dark: a light of its own colour over the lamp's, held at 255");
-}
-// The Pit 3: its fire light, smoke and sparks move with the presentation's frame alone, loop without a seam and leave with the arena.
-void DarkMoves() {
-    using namespace mk3::dark; constexpr uint32_t kWall = 0xffc49280;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kWall : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kWall ? 64 : 0x294a; };
-    const auto shown = [&](uint32_t tick, uint16_t pen, bool blank = false) {
-        Stage s; s.mask = 1u << kPit; s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, 0, blank); std::vector<uint32_t> out;
-        for (unsigned y = 0; y < 254; ++y) { const auto row = s.At(s.narrow, y); for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, row, x)); } return out; };
-    const auto wall = shown(100, 0x0101); Check(wall == shown(100, 0x0101) && wall != shown(140, 0x0101), "dark: the fire's light moves by the presentation's frame alone");
-    const auto mean = [&](int y) { float sum = 0; for (int x = 0; x < 400; ++x) sum += mk5look::Luma(wall[size_t(y * 400 + x)]); return sum / 400; };
-    Check(mean(190) > 2 * mean(40), "dark: the light comes from below");
-    const uint32_t clear = colours[0]; const auto sparks = [&](const std::vector<uint32_t>& f) { return std::count_if(f.begin(), f.end(), [&](uint32_t c) { return c != clear; }); };
-    Check(sparks(shown(100, 63)) > 100 && sparks(shown(100, 63)) < 1500 && !sparks(shown(100, 63, true)), "dark: sparks on what no scenery covers, none without an arena");
-    const Noise noise(5); bool seam = true; for (int x = 0; x < 200; ++x) seam &= std::abs(noise(float(x) / 40, 5.999f, 3, 6) - noise(float(x) / 40, 0.f, 3, 6)) < .02f;
-    Check(seam, "dark: a picture that scrolls repeats without a seam");
-}
-// The Graveyard: its sky stands still while the wide camera stops short of the arcade's, and a tomb's edge is lit against it.
-void DarkStorm() {
-    using namespace mk3::dark; constexpr uint32_t kMoon = 0xffcc9710, kTomb = 0xffc46fa0;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kMoon : s == 2 ? kTomb : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return (at & 0xffff) % 16 == 0 && (at == kClear || at == kMoon || at == kTomb) ? 64 : 0x294a; };
-    Stage s; s.mask = 1u << kGraveyard; s.tick = 100; s.Read(slot, rom, palette, colours.data(), 1, 400, 0);
-    const auto sky = [&](unsigned x, unsigned y) { return s.At(uint16_t(63), s.wide, x, y); };
-    Check(!s.apart && mk5look::Luma(sky(176, 61)) > 2 * mk5look::Luma(sky(500, 61)), "dark: the moon lights the clouds about it");
-    const uint32_t there = sky(300, 40); s.Read(slot, rom, palette, colours.data(), 1, 760, 0);
-    Check(s.apart && sky(300, 40) == there && s.At(uint16_t(63), s.narrow, 300 - 67, 40) == there, "dark: past the wide camera's stop its sky is drawn at its own columns");
-    s.Edges(false, 400, [](int x, int y) { return x > 200 && y > 60 ? 0x0201 : 63; });
-    Check(mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 201, 100)) > mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 230, 100)), "dark: a tomb's edge is lit against the sky");
-    Check(s.Replaces(mk5look23::Look::graveyard) && !s.Replaces(mk5look23::Look::street), "dark: it takes the place of its own older look alone");
-}
-// The Subway: the smoke moves by the presentation's frame, the blood stays on its wall's plane, the rails' heat is the floor's.
-void DarkRails() {
-    using namespace mk3::dark; constexpr uint32_t kWall = 0xffc32a30, kGround = 0xff921090;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kWall : s == 1 ? kGround : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kWall || at == kGround ? 64 : 0x294a; };
-    Stage s; s.mask = 1u << kSubway; const auto at = [&](uint32_t tick, int camera, uint16_t pen, int x, int y) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, camera, 0); return s.At(pen, s.narrow, unsigned(x), unsigned(y)); };
-    const Field& blood = Lamps()[kBleed].get(); int run = 0, from = 0, gone = 0;
-    for (int x = 300; x < 600; ++x) if (blood.light[size_t(45 + Field::kAbove) * size_t(blood.width) + size_t(x)] > 120) { ++run; from = x; }
-    at(0, 400, 0, 0, 45); const int x = from - s.narrow.column[kBleed]; const auto red = [](uint32_t c) { return int(c >> 16 & 255) - 4 * int(c >> 8 & 255); };
-    const uint32_t stain = at(0, 400, 0, x, 45); at(0, 500, 0, 0, 45); const uint32_t there = at(0, 500, 0, from - s.narrow.column[kBleed], 45);
-    Check(run > 5 && run < 150 && red(stain) > 30 && red(there) > 30, "dark: the blood stays on its wall");
-    for (int k = 0; k < 400; k += 7) gone += at(0, 400, 0, k, 168) != at(900, 400, 0, k, 168);
-    Check(gone > 10 && at(900, 400, 0, 50, 168) == at(900, 400, 0, 50, 168), "dark: the smoke moves by the presentation's frame alone");
-    Check((at(0, 400, 0x0100, 200, 180) >> 16 & 255) > (at(0, 400, 0x0100, 200, 240) >> 16 & 255) + 60, "dark: the rails' heat fades down the floor");
-    Stage::Pen pen(0x204060, 0x404080, 0, false); pen.Wash(kSmoke, 1, true);
-    Check(Stage::Veiled(pen, 0, 0) == 0x204060 && Stage::Veiled(pen, 0, 0x102030) == 0x306090 && Stage::Veiled(pen, 0, 0x80102030) == 0x204060, "dark: a picture over the pen, as much as its top byte");
-}// The Street: lightning now and then, the vortex turning, fire in a window's glass alone.
-void DarkSiege() {
-    using namespace mk3::dark; constexpr uint32_t kHouse = 0xffc39440;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kHouse : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kHouse ? 64 : 0x294a; };
-    Stage s; s.mask = 1u << kStreet; const auto row = [&](uint32_t tick, uint16_t pen, int y) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, 0); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
-    const auto white = [](const std::vector<uint32_t>& r) { return std::count_if(r.begin(), r.end(), [](uint32_t c) { return (c & 255) > 200; }); };
-    for (const uint32_t bolt : {0u, 290u, 580u}) { const auto n = white(row(bolt, 63, 40)); Check(n > 0 && n < 12 && !white(row(bolt + 100, 63, 40)), "dark: a bolt of lightning, and the sky dark again"); }
-    Check(row(100, 63, 40) != row(160, 63, 40), "dark: the vortex turns");
-    const auto glass = row(100, 0x0100 | 62, 80), wall = row(100, 0x0101, 80); const Field& pane = Lamps()[kPanes].get(); int alight = 0, astray = 0;
-    for (size_t x = 0; x < 400; ++x) { const bool in = pane.light[size_t(80 + Field::kAbove) * size_t(pane.width) + size_t(s.narrow.column[kPanes]) + x]; alight += in && glass[x] != wall[x]; astray += !in && glass[x] != wall[x]; }
-    Check(alight > 20 && alight < 120 && !astray, "dark: fire in the windows' glass, and nowhere on their stone");
-    Check(s.Replaces(mk5look23::Look::street), "dark: the Street's older look gives way");
-}
-// The Soul Chamber: lightning now and then and its haze after it, souls rising, the mouth's green on the stone near it, nothing above it in a passage.
-void DarkSouls() {
-    using namespace mk3::dark; constexpr uint32_t kPillar = 0xffc35390, kWall = 0xffc35040;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kPillar : s == 2 ? kWall : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kPillar || at == kWall ? 64 : 0x294a; };
-    Stage s; s.mask = 1u << kSoul; const auto row = [&](uint32_t tick, uint16_t pen, int y, int down = 0) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, down); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
-    for (const uint32_t bolt : {0u, 170u, 340u}) {
-        const auto lit = row(bolt, 63, 60), after = row(bolt + 80, 63, 60), dark = row(bolt + 169, 63, 60); const Field& fork = Lamps()[kFork].get();
-        const uint8_t* const on = &fork.light[size_t(60 + Field::kAbove) * size_t(fork.width) + size_t(s.narrow.column[kFork]) - 2 * kArches + kArches * (bolt / 170)]; int core = 0, held = 0;
-        for (size_t x = 0; x < 400; ++x) if (on[x] > 200) { const auto green = [&](const auto& r) { return int(r[x] >> 8 & 255); }; ++core; held += green(lit) > green(after) + 60 && green(after) > green(dark) + 20; }
-        Check(core > 0 && core < 24 && held * 2 > core, "dark: lightning over the void, then its haze, then the dark");   // (a soul may cross a column)
-    }
-    Check(row(168, 63, 90) != row(160, 63, 90) && row(168, 63, 90) == row(168, 63, 90), "dark: the souls rise by the presentation's frame alone");
-    const auto stone = row(100, 0x0101, 122); Check(int(stone[197] >> 8 & 255) > int(stone[0] >> 8 & 255) + 20, "dark: the mouth lights the stone near it");
-    Check(row(0, 0x0201, 60) != row(0, 0x0201, 60, -120) && row(0, 63, 10, -120) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)) && row(0, 63, 190) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)), "dark: no void over the arena above it, nor under its horizon");
-}
-// The Bridge: the flames and the panes' light move, the sun does not; the roofs stay dark before it, the clouds' same pens are sky.
-void DarkSun() {
-    using namespace mk3::dark; constexpr uint32_t kSky = 0xffc3bda0, kKey = 0xffc3d1f0, kPane = 0xffc3c1b0;
-    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
-    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kSky : s == 1 ? kKey : s == 2 ? kPane : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return slot(at == kSky ? 0 : at == kKey ? 1 : at == kPane ? 2 : 3) ? 64 : 0x294a; };
-    Stage s; s.mask = 1u << kBridge; const auto row = [&](uint32_t tick, uint16_t pen, int y, int camera = 400) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, camera, 0); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
-    const auto apart = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) { int n = 0; for (size_t x = 0; x < a.size(); ++x) n += a[x] != b[x]; return n; };
-    const auto light = [](const std::vector<uint32_t>& r) { int64_t n = 0; for (const uint32_t c : r) n += int(c >> 16 & 255); return n; };
-    Check(apart(row(0, 1, 140), row(60, 1, 140)) > 150 && apart(row(0, 1, 82), row(60, 1, 82)) < 40 && apart(row(0, 1, 82), row(0, 1, 82, 300)) < 40, "dark: the flames move before a still sun");   // (sparks cross it)
-    Check((row(0, 1, 60)[259] >> 16 & 255) > 180 && light(row(0, 1, 120)) > 4 * light(row(0, 50, 120)) && apart(row(0, 1, 60), row(0, 50, 60)) < 3, "dark: a roof stays dark before the sky, a cloud's same pen is sky");
-    Check(apart(row(0, 0x0201, 100), row(60, 0x0201, 100)) > 150 && apart(row(0, 0x0200 | 50, 100), row(60, 0x0200 | 50, 100)) < 40, "dark: the flames' light in the panes, not on their leads");
-    Check(s.Replaces(mk5look23::Look::sunset) && !s.Replaces(mk5look23::Look::street), "dark: the Bridge's older look gives way");
+    Check(walked[0].back() > 0 && walked[0][20] > 0 && walked[0] == walked[1] && left[0].size() == 5 && left[1].size() == 5, "undone: the stage, its camera and the blood go on as without the frame ahead");
 }
 }
-
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege(); DarkSouls(); DarkSun();
+    Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Unpainted(); Moonglow(); Wide(); Dusk();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

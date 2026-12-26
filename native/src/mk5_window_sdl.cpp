@@ -510,13 +510,15 @@ struct Mk5Window::Impl {
     void paint_stage(SDL_GPUCommandBuffer* cmd,bool large){
         auto& g=*stage_gpu;const auto& s=g.pass;const unsigned w=mk5stage::gpu_width,h=mk5stagegpu::kHeight;
         float constants[mk5stagegpu::kConstants]{};mk5stagegpu::Constants(constants,s,w,true,large,g.rung);
-        const auto draw_into=[&](SDL_GPUGraphicsPipeline* state,std::initializer_list<SDL_GPUTexture*> to,unsigned tw,unsigned th,std::initializer_list<SDL_GPUTexture*> in){
+        const auto draw_into=[&](SDL_GPUGraphicsPipeline* state,std::initializer_list<SDL_GPUTexture*> to,unsigned tw,unsigned th,std::initializer_list<SDL_GPUTexture*> in,SDL_GPUGraphicsPipeline* over=nullptr,unsigned edge=0){   // over: draws the rows before `edge`
             constants[0]=float(tw);constants[1]=float(th);SDL_PushGPUFragmentUniformData(cmd,0,constants,sizeof constants);
             std::array<SDL_GPUColorTargetInfo,4> color{};Uint32 n=0;for(auto* t:to){color[n].texture=t;color[n].load_op=SDL_GPU_LOADOP_DONT_CARE;color[n++].store_op=SDL_GPU_STOREOP_STORE;}
             std::array<SDL_GPUTextureSamplerBinding,11> bound;bound.fill({standins[0],g.clamp});size_t k=0;for(auto* t:in){if(t){bound[k].texture=t;}++k;}
             bound[1].sampler=g.wrap;bound[9].texture=g.kinds;   // s1 repeats; t9 the kinds; t10 the stage's picture, for its own passes
             SDL_GPURenderPass* pass=SDL_BeginGPURenderPass(cmd,color.data(),n,nullptr);SDL_BindGPUGraphicsPipeline(pass,state);
-            SDL_BindGPUFragmentSamplers(pass,0,bound.data(),k>10?11u:10u);SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);};
+            SDL_BindGPUFragmentSamplers(pass,0,bound.data(),k>10?11u:10u);if(edge){SDL_Rect r{0,int(edge),int(tw),int(th-edge)};if(edge<th){SDL_SetGPUScissor(pass,&r);SDL_DrawGPUPrimitives(pass,3,1,0,0);}
+                r={0,0,int(tw),int(edge)};float c[mk5stagegpu::kConstants]{};mk5stagegpu::ConstantsAbove(c,constants,s,w,g.rung);c[0]=constants[0];c[1]=constants[1];SDL_PushGPUFragmentUniformData(cmd,0,c,sizeof c);SDL_SetGPUScissor(pass,&r);SDL_BindGPUGraphicsPipeline(pass,over);}
+            SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);};
         const auto mips=[&](SDL_GPUTexture* t){SDL_GenerateMipmapsForGPUTexture(cmd,t);};   // linear blits, a level from the one before: the Pipeline's Down
         if(!g.noise_ready){draw_into(g.lattice,{g.noise},1024,1024,{});g.noise_ready=true;}
         if(mk5select::Is(s.arena)){   // DrawSelect
@@ -532,14 +534,14 @@ struct Mk5Window::Impl {
             if(!g.lettered||cursors!=g.cursors){draw(2,g.text,g.ow,g.oh,nullptr,nullptr);g.lettered=true;g.cursors=cursors;}
             draw(1,g.rock,g.rw,g.rh,g.text,nullptr);mips(g.rock);draw(3,g.out,g.ow,g.oh,g.text,g.rock);g.due=false;++g.frames;return;
         }
-        const auto& of=g.stage[s.arena];
+        const auto &of=g.stage[s.arena],&up=g.stage[s.above.arena];
         draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Grid(w,g.rung),mk5stagegpu::Grid(h,g.rung),{g.colours});for(auto* t:g.prep)mips(t);
         draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
-        const auto scene=[&](SDL_GPUGraphicsPipeline* state,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){
+        const auto scene=[&](unsigned k,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){auto* const state=of[k];
             if(auto* art=g.art[s.arena])draw_into(state,{to},tw,th,{g.prep[0],g.colours,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise,nullptr,art});
-            else draw_into(state,{to},tw,th,{g.prep[0],g.colours,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise});};
-        scene(of[0],g.scene,g.pw,g.ph,nullptr,nullptr);mips(g.scene);scene(of[1],g.floor,g.pw,g.ph,g.scene,nullptr);mips(g.floor);
-        scene(of[2],g.out,g.ow,g.oh,g.scene,g.floor);g.due=false;++g.frames;
+            else draw_into(state,{to},tw,th,{g.prep[0],g.colours,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise},up[k],mk5stagegpu::Above(s,th));};
+        scene(0,g.scene,g.pw,g.ph,nullptr,nullptr);mips(g.scene);scene(1,g.floor,g.pw,g.ph,g.scene,nullptr);mips(g.floor);
+        scene(2,g.out,g.ow,g.oh,g.scene,g.floor);g.due=false;++g.frames;
     }
     // The TV frame at the output size: the user's own picture (MK1_BEZEL_IMAGE, mk5_window.cpp's load_user_bezel), else
     // the one drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
@@ -640,6 +642,7 @@ struct Mk5Window::Impl {
     // leave the 4x picture), the HUD's and a chosen screen's text placed by the scanout's mask, the stage at 4x, then the
     // 8x fighters' tiles. Returns the frame's own picture (the fighters' underlay
     // where the frame has their layers: the chain and the 1x pass read it, as there).
+    std::vector<uint32_t> bare;   // a painted stage's picture without fighters, less the scenery beside what lies over it
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
@@ -663,6 +666,8 @@ struct Mk5Window::Impl {
         if(painted){
             draws.Resolve();mk5stagegpu::TakeShadows(stage,fighters.opaque_order,draws);
             if(select){if(stage.arena==mk5select::kArena)mk5select::Lift(fighters,w);select_maker.Make(stage.select,mask,w,h,[&](const mk5presentation::FighterLayer& l){return large_store&&!large_stopped?large_store->Find(l):nullptr;});}
+            if(!actors)bare=pixels;
+            mk5presentation::HideBeside(stage,actors?fighters.underlay:bare,w);
             mk5presentation::SceneBase4x(stage,colours,w,h,scaled);
             if(actors)mk5presentation::ComposeFighters4x(scaled,w,h,fighters.layers,fighters.opaque_order,chosen,true);
         }
@@ -681,7 +686,7 @@ struct Mk5Window::Impl {
             std::memcpy(to,s.colours.data(),area*4);std::memcpy(to+area*4,s.kinds.data(),area);SDL_UnmapGPUTransferBuffer(device,stage_gpu->upload);
         }
         if(frames>=60)prepare_timing.duration(clock_ns()-before,frequency);
-        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty(),painted};
+        Shown shown{painted&&!actors?&bare:&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty(),painted};
         if(shown.stage&&scaled.size()!=area*mk5stage::scale*mk5stage::scale)shown.stage=false;   // no stage: the 1x pass alone
         return shown;
     }

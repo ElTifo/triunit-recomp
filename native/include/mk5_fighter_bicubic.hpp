@@ -129,6 +129,15 @@ inline void SceneBase4x(const mk5stage::StagePass& stage,const std::vector<uint3
     mk5stage::ForRows(height*scale,[&](unsigned y){for(unsigned x=0;x<width;++x){const size_t i=size_t(y/scale)*width+x;
         std::fill_n(result.data()+size_t(y)*width*scale+x*scale,scale,stage.kinds[i]&mk5stage::kStageFront?0x01000000u|(colours[i]&0xffffff):0u);}});
 }
+// The arcade's scenery beside what lies over a painted stage takes that one's colour: the filters read across a pixel's edge, and
+// the hidden scenery showed there as a line of light.
+inline void HideBeside(const mk5stage::StagePass& stage,std::vector<uint32_t>& colours,unsigned width){
+    const size_t n=std::min(stage.kinds.size(),colours.size());const auto front=[&](size_t i){return (stage.kinds[i]&mk5stage::kStageFront)!=0;};
+    // A read that rounds goes right or down: the pixel on the left is the one meant, then the one above.
+    for(size_t i=0;i<n;++i)if(!front(i)){const unsigned x=unsigned(i%width);
+        if(x&&front(i-1))colours[i]=colours[i-1];else if(i>=width&&front(i-width))colours[i]=colours[i-width];
+        else if(x+1<width&&i+1<n&&front(i+1))colours[i]=colours[i+1];else if(i+width<n&&front(i+width))colours[i]=colours[i+width];}
+}
 // Into result (every pixel written; mk5stage::Bicubic4x keeps a same-sized result's memory).
 inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height,std::vector<uint32_t>& result,
                                   const std::vector<uint8_t>& large={}){

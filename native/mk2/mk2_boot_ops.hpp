@@ -415,7 +415,7 @@ public:
                 out.video.wide_mirror_world=s.next_pc!=mk2::wide::kDrain || own!=walk.end();
                 if(own!=walk.end())walk.erase(own);
                 WideSlots();
-                const auto pixels = out.video.StartDma(value, s.board, program.graphics,draw.scenery,draw.fighter,&out.main_ram);
+                const auto pixels = out.video.StartDma(value, s.board, program.graphics,draw.scenery,draw.fighter);
                 out.video.wide_mirror=false;
                 machine.ScheduleDma(pixels, dma_start_offset);
                 dma_line_event_ = true;

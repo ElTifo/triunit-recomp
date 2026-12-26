@@ -38,7 +38,7 @@ struct Wide : DmaObserver, CpuVramObserver {
     Board* board = nullptr;
     DmaObserver* next_dma = nullptr;        // the Remastered layers
     CpuVramObserver* next_cpu = nullptr;
-    const FloorBlood* blood = nullptr;      // the kept stains (null: none)
+    FloorBlood* blood = nullptr;      // the kept stains (null: none)
 
     // State (Fields): the scenery updater has run since the pool reset / is running; this frame's walk entries are in the
     // layer (their real DMAs are not mirrored); the real walk's entries (queue cursors); the shadow's entries after the
@@ -80,7 +80,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         layer.Reset(); Start();
         streamer = streaming = walk_drawn = shadow_post = hand = false; walk_entries.clear(); pending.clear(); fill_count = cpu_run = 0; updater_idle = 0;
     }
-    void Attach(Board& b, DmaLayers* dma, CpuVramObserver* cpu, const FloorBlood* stains) {
+    void Attach(Board& b, DmaLayers* dma, CpuVramObserver* cpu, FloorBlood* stains) {
         board = &b; next_dma = dma; classes_ = dma; next_cpu = cpu; blood = stains;
         b.o.blitter.observer = this; b.o.vram_observer = this;
         Start();
@@ -223,6 +223,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         if (walked && walk_drawn) return;
         mirror_ = true; mirror_fixed_ = pump && !walked; mirror_actor_ = Layer::ActorDraw(d.command) ? Layer::kActor : 0;
         mirror_shift_ = mirror_fixed_ ? 0 : layer.shift;
+        if (layer.under.size() != layer.pens.size()) layer.under.assign(layer.pens.size(), 0xffff);
         mirror_fill_ = (d.command & 15) == 12 && !mirror_shift_;   // one colour whatever the source: a clear or a wipe
         const auto [lo, hi] = mk5wide::Span(uint16_t(d.x), uint16_t(d.width), d.xstep, (d.command & 0x10) != 0);
         layer.Draw(mk5wide::Kind::real, lo + mk5wide::kExtra - mirror_shift_, hi + mk5wide::kExtra - mirror_shift_);
@@ -243,6 +244,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         const int column = int(index & 511) + mk5wide::kExtra - mirror_shift_;
         if (column < 0 || column >= mk5wide::kLayerWidth) return;
         const size_t at = (index >> 9) * mk5wide::kLayerWidth + size_t(column);
+        if (mirror_fixed_ && !(layer.fixed[at] & Layer::kFixed)) layer.under[at] = layer.pens[at];
         layer.Write(at, value, mirror_fixed_);
         layer.fixed[at] |= mirror_actor_;
         // A fill that reaches the VRAM line's end column goes on over the layer's columns past it, as a line copy does
@@ -466,6 +468,7 @@ private:
                 case w::kDrawerStage: {   // A12 r0/r1, A11 r2/r3, A10 r4/r5, A9 r6/r7, A8 r8/r9, A6 r10/r11; A0: the object
                     const unsigned regs[6] = {12, 11, 10, 9, 8, 6};
                     const uint32_t object = s.a[0];
+                    if (blood && object >= 0x01000000u && object < 0x01400000u) blood->Beyond(s.a.data(), [&](uint32_t bit) { return Word(bit); });
                     const bool still = object >= 0x01000000u && object < 0x01400000u && !(object & 15) &&
                                        !Long(object + w::kObjectXVelocity) && !Long(object + w::kObjectYVelocity);
                     Stage(Entry(regs), hud_ || (s.a[7] & w::kFixedObject), std::binary_search(free_.begin(), free_.end(), s.a[0]),
@@ -798,8 +801,11 @@ private:
         const size_t size = layer.pens.size();
         const uint16_t booked = layer.booked[(r[Dma::PALETTE] >> 8) & 0x7f] ? Layer::kBooked : 0;
         const uint8_t mark = uint8_t((d.fixed ? Layer::kFixed : 0) | (Layer::ActorDraw(r[Dma::COMMAND]) ? Layer::kActor : 0) | (d.fresh ? kFresh : 0));
+        if (layer.under.size() != size) layer.under.assign(size, 0xffff);
+        uint16_t* const under = d.fixed ? layer.under.data() : nullptr;
         Render(r, mk5wide::kLayerWidth, d.layer < 0, [&](size_t i, uint16_t pen) {
             if (i >= size) return;
+            if (under && !(marks[i] & Layer::kFixed)) under[i] = pens[i];
             pens[i] = uint16_t(pen | booked); marks[i] = mark;
             if (stains) stains[i] = 0;
             layer.Stamp(i);

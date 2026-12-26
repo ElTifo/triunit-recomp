@@ -9,6 +9,7 @@ Remastered with the widescreen layer, --wide):
 --state-test drives the same request queue that F5/F7 of the window feed. No window, GPU or audio device.
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import shutil,sys,unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.mk3 import preview
@@ -23,7 +24,7 @@ class SaveStateTests(unittest.TestCase):
     def test_load_replays_every_frame_PCM_and_state_in_and_across_sessions(self):
         with preview.Preview() as p:
             slots={}
-            for edition,wide in (('original',()),('remastered',()),('remastered',('--wide',))):
+            def replay_edition(edition,wide):
                 name=edition+('-wide' if wide else '');cwd=p.temp/name;cwd.mkdir()
                 run=lambda plan,frames=E+1,where=cwd,wide=wide:p.run('--hashes','--tape',TAPE,'--edition',edition,'--frames',frames,
                                                                    '--state-test',plan,*wide,cwd=where,timeout=1800)
@@ -44,6 +45,7 @@ class SaveStateTests(unittest.TestCase):
                 self.assertEqual([(s['save_state'],s.get('from')) for s in b['states']],[('loaded','file')],b['states'])
                 self.assertEqual(b['frames'][LOAD_AT:LOAD_AT+E-S],first,'a new session replayed other frames')
                 print(name,'state bytes',a['states'][0]['bytes'],'frames compared',2*(E-S))
+            with ThreadPoolExecutor(3) as pool:list(pool.map(replay_edition,('original','remastered','remastered'),((),(),('--wide',))))
             # The Original slot offered to a Remastered session, then a damaged Remastered slot.
             cross=p.temp/'cross';target=cross/slots['remastered'].relative_to(p.temp/'remastered')
             target.parent.mkdir(parents=True);shutil.copyfile(slots['original'],target)
@@ -62,19 +64,23 @@ class SaveStateTests(unittest.TestCase):
 
 class RunAheadTests(unittest.TestCase):
     """Run-ahead (F6), headless with the legal round start tape: every real frame line (raster, palette, machine time,
-    host PCM, Remastered composite) is the same with and without --run-ahead, and each frame run ahead of a real one is
-    the next real frame, in both editions."""
+    host PCM, Remastered composite, the machine's state) is the same with and without --run-ahead, and each frame run
+    ahead of a real one is the next real frame, in both editions. Without a window two frames ahead in three are kept as
+    the real ones, the third is undone, and after each 16th frame, as when late, one runs with none ahead."""
     @unittest.skipUnless((ROOT/'roms/mk3').is_dir(),'requires authenticated ROMs')
     def test_real_frames_unchanged_and_each_frame_ahead_is_the_next(self):
-        with preview.Preview() as p:
-            for edition,wide in (('original',()),('remastered',()),('remastered',('--wide',))):
+        editions=(('original',()),('remastered',()),('remastered',('--wide',)))
+        with preview.Preview() as p,ThreadPoolExecutor(4) as pool:
+            ran={(edition,wide,ahead):pool.submit(p.run,'--hashes','--state-hash','--tape',TAPE,'--edition',edition,'--frames',E,
+                                                 '--state-test',f'hash@{E}',*wide,*ahead,timeout=1800)
+                 for edition,wide in editions for ahead in ((),('--run-ahead',))}
+            for edition,wide in editions:
                 # --state-test adds the host PCM to every frame line in both runs; its one digest at E is the last line.
-                run=lambda *extra:p.run('--hashes','--tape',TAPE,'--edition',edition,'--frames',E,'--state-test',f'hash@{E}',*wide,*extra,timeout=1800)
-                off,on=run(),run('--run-ahead')
+                off,on=(ran[edition,wide,ahead].result() for ahead in ((),('--run-ahead',)))
                 self.assertEqual(on['frames'],off['frames'],'run-ahead changed a real frame line')
-                self.assertTrue(all('pcm' in f for f in on['frames']) and len({f['pcm'] for f in on['frames']})>1)
+                self.assertTrue(all('pcm' in f and 'state' in f for f in on['frames']) and len({f['pcm'] for f in on['frames']})>1)
                 real={f['frame']:f['rgb'] for f in off['frames']}
-                self.assertEqual([a['ahead'] for a in on['ahead']],list(range(2,E+1)))
+                self.assertEqual([a['ahead'] for a in on['ahead']],[f for f in range(2,E+1) if (f-1)%16])
                 self.assertEqual([a['rgb'] for a in on['ahead']],[real[a['ahead']] for a in on['ahead']],'a frame ahead differs from the real one')
                 print(edition,'frames compared',len(on['frames']),'frames ahead',len(on['ahead']))
 

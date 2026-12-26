@@ -337,8 +337,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
             scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
             scanout.look_fight = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
-            // The darker stages (mk3_dark.hpp; MK3_DARK_STAGES, one bit an arena, from the launcher; absent: none).
-            if (const char* stages = std::getenv("MK3_DARK_STAGES")) scanout.dark_.mask = uint32_t(std::strtoul(stages, nullptr, 10));
+            // The painted stages (mk3_art.hpp; MK3_DARK_STAGES, one bit an arena, from the launcher; absent: none).
+            if (const char* stages = std::getenv("MK3_DARK_STAGES")) scanout.stages = uint32_t(std::strtoul(stages, nullptr, 10));
             scanout.look_camera = [&b] { const auto word = [&](uint32_t bit) { return int(int16_t(b.o.ram[(bit - 0x01000000) / 16])); };
                 return std::array<int, 2>{word(mk3::wide::kCameraX), word(mk3::wide::kCameraY)}; };
             scanout.look_stage = [&b] { const auto word = [&](uint32_t bit) { return int(int16_t(b.o.ram[(bit - 0x01000000) / 16])); };
@@ -367,6 +367,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         std::vector<mk5training::Box> frame_boxes;
 
         std::unique_ptr<Mk5Window> window;
+        mk5stage::gpu_width = window_on && remastered ? widescreen ? 534 : 400 : 0; mk5stage::gpu_wanted = ((1u << (unsigned(mk3art::Stage::count) - 1)) - 1) << mk5stage::kStages3;
         if (window_on) {
             window = widescreen ? std::make_unique<Mk5Window>(false, mk5wide::kAcross, mk5wide::kDown) : std::make_unique<Mk5Window>();
             mk3host::SetTitle(GameTitle() + (remastered ? L"Remasterizada" : L"Original"));
@@ -446,13 +447,15 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                               : apply(audio, host_gain, consumed, blocks_seen, sample_ns, dcs_high, previous_pens, tape_next);
         };
         mk3::DmaLayers* state_layers = layer2 ? layers.get() : nullptr;
-        // Run-ahead (F6): each real frame is held; the frame after it, run from a snapshot at the next instruction
-        // boundary with the same inputs, is shown (never heard), then undone. 1: snapshot due, 2: speculating, 3: undo due.
+        // Run-ahead (F6): the frame after each real one, run from a snapshot at the next instruction boundary with the same
+        // inputs, is shown. While the controls stay those, it is the next real one: kept, heard then, and nothing runs twice;
+        // else it is undone and the real one runs, held. 1: snapshot due, 2: speculating, 3: undo due, 4: the next frame is
+        // real and shown (late: the time is made up without the snapshot).
         if (window && window->RunAhead()) run_ahead = true;
         if (window && window->Training()) mk5hitbox::enabled = true;
         if (census_on) run_ahead = false;
         int ahead = 0;
-        mk2::state::Snapshot ahead_state;
+        mk2::state::Snapshot ahead_state; ahead_state.copy = mk5stage::CopyBlock;
         const auto ahead_fields = [&](auto& a) { host_state([&](auto&... host) { mk3::state::Session(a, b, scanout, state_layers, state_wide, host...); return 0; }); };
         const auto state_request = [&](StateRequest request) {
             if (census_on) { std::printf("{\"save_state\":\"refused\",\"error\":\"not with --dma-census\"}\n"); return; }
@@ -499,12 +502,21 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             b.o.ports[0] = p.in0; b.o.ports[1] = p.in1; b.o.ports[3] = p.in2;
             window->Mark(Mk5Window::kInput);
         };
+        // The frame ahead just shown is the next real one: the controls are the ones it ran with. Late, it is kept with those,
+        // as without run-ahead: undoing it costs one more. No window (the test): two in three are kept, one in 16 is late.
+        const auto late = [&] { return window ? window->Behind() : scanout.frames % 16 == 0; };
+        const auto keep = [&] {
+            if (!window) return scanout.frames % 3 != 0;
+            if (!tape.empty() || late()) return true;
+            const auto p = input.Poll();
+            return p.in0 == b.o.ports[0] && p.in1 == b.o.ports[1] && p.in2 == b.o.ports[3];
+        };
         const auto show = [&](const mk3::Scanout& s, bool scenery) {
             shown = layer2 ? s.presentation : s.frame;   // Remastered: with the floor blood
             for (auto& v : shown) v |= 0xff000000u;
             if (scenery) backdrop_shown = s.backdrop; else backdrop_shown.clear();
             fighters_shown.layers.clear();
-            if (s.fighters.serial) fighters_shown = s.fighters;
+            if (s.fighters.serial) fighters_shown = s.fighters; else fighters_shown.dressing = s.fighters.dressing;
             if (widescreen && s.wide_presentation.size() == size_t(mk3::Scanout::kWideWidth) * mk3::Scanout::kFrameHeight) {
                 auto boxes = frame_boxes;   // the world's boxes move with the window
                 for (auto& box : boxes) box.x += mk5wide::kWideMargin - s.wide_shift;
@@ -528,8 +540,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             for (const auto n : layers->cpu_words) seen[2] += n;
             if (work_from != decltype(work_from){} && ms(now - work_from) > 20 && slow_lines < 400) {
                 ++slow_lines;
-                std::fprintf(stderr, "{\"hitch_frame\":%llu,\"ms\":%.2f,\"present\":%.2f,\"stages\":%u,\"joined\":%d,\"camera\":%d,\"layers\":%zu,\"stains\":%zu,\"draws\":%llu,\"pixels\":%llu,\"cpu_words\":%llu}\n",
-                             (unsigned long long)s.frames, ms(now - work_from), ms(now - s.present_from), s.dark_.made_arenas, int(s.dark_.joined), s.camera_[0], s.fighters.layers.size(),
+                std::fprintf(stderr, "{\"hitch_frame\":%llu,\"ms\":%.2f,\"present\":%.2f,\"stage\":%d,\"camera\":%d,\"layers\":%zu,\"stains\":%zu,\"draws\":%llu,\"pixels\":%llu,\"cpu_words\":%llu}\n",
+                             (unsigned long long)s.frames, ms(now - work_from), ms(now - s.present_from), int(s.art_.stage), s.camera_[0], s.fighters.layers.size(),
                              layers->blood.stains.size(), (unsigned long long)(seen[0] - work_seen[0]), (unsigned long long)(seen[1] - work_seen[1]), (unsigned long long)(seen[2] - work_seen[2]));
             }
             work_seen = seen;
@@ -537,15 +549,18 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         scanout.presented = [&](const mk3::Scanout& s) {
             if (window && layer2) slow_frame(s);
             mk5hitbox::Capture(mk5hitbox::kMk3, b.o.ram); frame_boxes = mk5hitbox::Take();   // training mode (F8), read-only
-            if (ahead == 2) {
-                ahead = 3;
+            const bool kept = ahead == 2;
+            if (kept) {
                 if (hashes) std::printf("{\"ahead\":%llu,\"rgb\":\"%016llx\"}\n", (unsigned long long)s.frames, (unsigned long long)HashRgb(s.frame));
-                if (!window) return;
-                window->Mark(Mk5Window::kGame);
-                if (!window->Pump()) { stop = closed = true; return; }
-                show(s, layer2 && std::any_of(s.backdrop.begin(), s.backdrop.end(), [](uint32_t v) { return (v & mk3::Scanout::kSceneryRgb) != 0; }));
-                return;
+                if (window) {
+                    window->Mark(Mk5Window::kGame);
+                    if (!window->Pump()) { stop = closed = true; return; }
+                    show(s, layer2 && std::any_of(s.backdrop.begin(), s.backdrop.end(), [](uint32_t v) { return (v & mk3::Scanout::kSceneryRgb) != 0; }));
+                }
+                if (!keep()) { ahead = 3; return; }
             }
+            const bool held = run_ahead && !kept && ahead != 4;   // shown by the frame ahead of the next one
+            ahead = 0;
             if (run_ahead && window && !window->RunAhead()) run_ahead = false;   // the window stops it when the frame does not fit
             // Audio: every DAC sample delivered so far, through the shared DCS 31250 Hz -> 48 kHz resampler.
             size_t next_block = blocks_seen;
@@ -636,9 +651,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                         static mk5wide::Flash wide_flash;
                         std::printf(",\"checks\":[%llu,%llu,%llu,%llu]", (unsigned long long)wide_checks.parallax_checked, (unsigned long long)wide_checks.parallax_differ,
                                     (unsigned long long)wide_checks.still_checked, (unsigned long long)wide_checks.still_moved);
-                        std::printf(",\"wide\":{\"centre\":%llu,\"filled\":%llu,\"shift\":%d,\"whole\":%d,\"soft\":%d,\"joined\":%d,\"audit\":[%llu,%llu,%llu,%llu,%llu,%llu,%llu],"
+                        std::printf(",\"wide\":{\"centre\":%llu,\"filled\":%llu,\"shift\":%d,\"whole\":%d,\"soft\":%d,\"audit\":[%llu,%llu,%llu,%llu,%llu,%llu,%llu],"
                                     "\"faults\":%llu,\"fault_pc\":%u,\"skips\":%llu,\"passes\":%llu,\"fight\":%d,\"arena\":%d,\"open\":%d,\"hand\":%d,\"rgb\":\"%016llx\",\"flash\":%u,\"bands\":[",
-                                    (unsigned long long)s.wide_centre, (unsigned long long)s.wide_filled, s.wide_shift, int(s.wide_whole), int(s.wide_soft), int(s.dark_.joined),
+                                    (unsigned long long)s.wide_centre, (unsigned long long)s.wide_filled, s.wide_shift, int(s.wide_whole), int(s.wide_soft),
                                     (unsigned long long)au.shown, (unsigned long long)au.sentinel, (unsigned long long)au.masked, (unsigned long long)au.outside,
                                     (unsigned long long)au.outside_real, (unsigned long long)au.generated, (unsigned long long)au.stale,
                                     (unsigned long long)wide->faults, unsigned(wide->fault_pc), (unsigned long long)wide->streamer_skips,
@@ -773,14 +788,14 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (window) {
                 window->Mark(Mk5Window::kOther);
                 if (!window->Pump()) { stop = closed = true; return; }
-                if (!run_ahead) show(s, flagged != 0);
+                if (!held && !kept) show(s, flagged != 0);
                 for (const auto r : window->TakeStateRequests())
                     state_requests.push_back(r == Mk5Window::StateRequest::Save ? StateRequest::Save : StateRequest::Load);
-                if (!run_ahead) poll();   // run-ahead polls after the undo, before the real frame that reads it
+                if (!held) poll();   // held: read after the undo, before the real frame that reads it
                 work_from = std::chrono::steady_clock::now();
             }
             if (max_frames && frame >= max_frames) stop = true;
-            if (run_ahead && !stop) ahead = 1;
+            if (run_ahead && !stop) ahead = late() ? 4 : 1;
         };
         b.stop = [&](const mk3::Board& board) {
             if ((!state_requests.empty() || ahead == 1 || ahead == 3) && !stop) return true;   // before the observers' Step: Run resumes at this instruction
@@ -806,7 +821,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 else if (ahead == 3) { ahead_state.Load(ahead_fields); ahead = 0; if (window) { window->Mark(Mk5Window::kOther); poll(); } }
                 if (window) window->Mark(Mk5Window::kOther);
             }
-            if (ahead >= 2) { ahead_state.Load(ahead_fields); ahead = 0; }   // closed during the speculative frame
+            if (ahead == 2 || ahead == 3) { ahead_state.Load(ahead_fields); ahead = 0; }   // closed during the speculative frame
         } catch (const std::runtime_error& e) { frontier = e.what(); }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         if (sink) sink->Drain();

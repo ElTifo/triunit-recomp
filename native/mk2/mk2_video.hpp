@@ -3,7 +3,6 @@
 #include "mk2_board.hpp"
 #include "mk2_program.hpp"
 #include "mk2_widescreen.hpp"
-#include "mk2_vents.hpp"
 #include "../include/mk5_look23.hpp"
 #include "../include/mk5_fighter_video.hpp"
 #include "../include/mk5_blood_shade.hpp"
@@ -426,7 +425,7 @@ struct BootVideo {
     }
 
     unsigned StartDma(uint16_t command, BoardBootControls& board, const std::vector<uint8_t>& graphics,
-                      bool scenery=false,uint64_t fighter=0,const std::vector<uint16_t>* ram=nullptr) {   // ram: the palette slots' table (main RAM)
+                      bool scenery=false,uint64_t fighter=0) {
         auto draw=fighters.Draw(fighter);
         const auto prepare_fighter_surface=[&]{
             if(!fighter || !fighters_enabled || fighters.enabled())return;
@@ -448,14 +447,7 @@ struct BootVideo {
         const int mirror_extra=mk5wide::kExtra-(wide_mirror_world?wide.shift:0);
         if(wide_mirror){const auto [lo,hi]=mk5wide::Span(dma_registers[4],dma_registers[6],dma_registers[10],(command&0x10)!=0);
             wide.Draw(mk5wide::Kind::real,lo+mirror_extra,hi+mirror_extra);}
-        if(BackdropEnabled())if(const int art=VentArt(dma_registers,command);art>=0){   // a grate (mk2_vents.hpp): its box in VRAM, and in the layer when mirrored
-            const unsigned slot=(dma_palette>>8)&0x7f;const size_t at=(mk2::wide::kPaletteTable+slot*mk2::wide::kPaletteEntry-0x01000000)/16;
-            const uint32_t palette=ram&&slot<mk2::wide::kPaletteSlots&&at+1<ram->size()?(*ram)[at]|uint32_t((*ram)[at+1])<<16:0;
-            Vent(vents,art,dma_registers,command,0,slot,palette);
-            if(wide_mirror)Vent(wide_vents,art,dma_registers,command,mirror_extra,slot,palette);
-        }
-        if(BackdropEnabled())if(const int art=MoonArt(dma_registers,command);art>=0){Moon(moons,art,dma_registers,command,0);if(wide_mirror)Moon(wide_moons,art,dma_registers,command,mirror_extra);}
-        if(BackdropEnabled()&&(command&15)!=12){mk2art::Note(shapes,dma_registers,command,0);if(wide_mirror)mk2art::Note(wide_shapes,dma_registers,command,mirror_extra);}
+        if(BackdropEnabled()&&(command&15)!=12){mk2art::Note(stands,dma_registers,command,0);if(wide_mirror)mk2art::Note(wide_stands,dma_registers,command,mirror_extra);}
         // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
         uint32_t vram_author=mk5draw::kUnknown;
         if(wide.book.On()){
@@ -535,48 +527,16 @@ struct BootVideo {
     // The wide layer (mk5_wide.hpp): pens, floor stains, marks and writers over both pages.
     mk5wide::Layer<uint16_t> wide;
     bool wide_hud=false,wide_mirror_world=false;   // a list with a screen-fixed camera (the HUD); a mirrored real DMA of scenery
-    void MarkCleared(size_t index){wide.MarkCleared(index);vent_pen[(index>>17)&1]=vram[index];}
-    // The vents (mk2_vents.hpp), for the Remastered scanout: the grates' boxes drawn on each page of VRAM and of the wide
-    // layer since the page's build began (StartVents, at the frame's queue reset: after its page clear, before its draws),
-    // and the pen of each VRAM page's last clear (the layer keeps its own, line by line). Recorded with the backdrop (the
-    // Remastered presentation).
-    mk2::vents::Pages vents,wide_vents;std::array<uint16_t,2> vent_pen{};
-    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();moons[page].clear();wide_moons[page].clear();shapes[page].clear();wide_shapes[page].clear();}
-    // The moons' anchors (mk5_look23.hpp, Remastered): their boxes on each page of VRAM and of the layer, kept as the vents'.
-    mk5look23::MoonPages moons,wide_moons;
-    mk2art::ShapePages shapes,wide_shapes;   // the nearer planes of the looks of 20/12 (mk2_art.hpp), kept as the moons'; not state: a load shows one build without them
-    static int MoonArt(const std::array<uint16_t,18>& r,uint16_t command){
-        if((command&15)==12)return -1;
-        uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
-        return mk5look23::FindMoon(source,r[6]&0x3ff,r[7]&0x3ff,(command&0x10)!=0);
-    }
-    static void Moon(mk5look23::MoonPages& to,int art,const std::array<uint16_t,18>& r,uint16_t command,int dx){
-        const auto& a=mk5look23::kMoonArts[art];
-        const auto corner=mk5draw::ArtCorner(command,r[4],r[5],mk5draw::Art{a.source,0,a.width,a.height,0},r[0]);
-        const mk5look23::MoonBox box{int16_t(corner.first+dx),uint16_t(corner.second),uint8_t(art),(command&0x10)!=0,(command&0x20)!=0};
-        auto& page=to[(r[12]>>8)&1];
-        if(page.size()<mk2::vents::kMost&&std::find(page.begin(),page.end(),box)==page.end())page.push_back(box);
-    }
-    // The main RAM, for the Remastered scanout's stage looks (the palette slots' table, mk2::wide::kPaletteTable); set with
+    void MarkCleared(size_t index){wide.MarkCleared(index);}
+    // The Living Forest's planes (mk2art::Moor), for the Remastered scanout: the draws that tell where each stands on each page
+    // of VRAM and of the wide layer since the page's build began (StartPage, at the frame's queue reset: after its page
+    // clear, before its draws). Not state: a load shows one build without them.
+    mk2art::Stands stands,wide_stands;
+    void StartPage(unsigned page_row){const unsigned page=(page_row>>8)&1;stands[page].clear();wide_stands[page].clear();}
+    // The main RAM, for the Remastered scanout's painted stages (the palette slots' table, mk2::wide::kPaletteTable); set with
     // wide_rom by BootOps; not state.
     const std::vector<uint16_t>* slot_ram=nullptr;
-    const std::vector<uint8_t>* look_graphics=nullptr;   // the graphics ROM, for the looks' moons (set with slot_ram)
-    static int VentArt(const std::array<uint16_t,18>& r,uint16_t command){
-        if((command&15)==12)return -1;   // a fill reads no art
-        uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
-        return mk2::vents::Find(source,r[6]&0x3ff,r[7]&0x3ff);
-    }
-    // A grate's draw at registers r into `to` (dx: the target's column offset); its page is its clip's; palette: the ROM
-    // palette its slot holds (0: none).
-    static void Vent(mk2::vents::Pages& to,int art,const std::array<uint16_t,18>& r,uint16_t command,int dx,unsigned slot,uint32_t palette){
-        const auto& a=mk2::vents::kArts[art];
-        const auto corner=mk5draw::ArtCorner(command,r[4],r[5],mk5draw::Art{a.source,0,a.width,a.height,0},r[0]);
-        const mk2::vents::Box box{int16_t(corner.first+dx),uint16_t(corner.second),uint8_t(art),uint8_t(slot),(command&0x20)!=0,palette};
-        auto& page=to[(r[12]>>8)&1];
-        if(page.size()<mk2::vents::kMost&&std::find(page.begin(),page.end(),box)==page.end())page.push_back(box);
-    }
-    // A vent's light, of 256: the game's fade of its grate's palette, from the palette RAM as it is now.
-    unsigned VentFade(const mk2::vents::Box& box)const{const auto fade=PaletteFade(box.palette,box.slot);return fade==mk5draw::kNoFade?256u:fade;}
+    const std::vector<uint8_t>* look_graphics=nullptr;   // the graphics ROM, for the select screen (set with slot_ram)
     // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.
     void EndWideFrame(){wide.EndFrame();}
     std::vector<uint32_t> wide_walk_entries;   // queue cursors of the walk's entries this frame (real staging)
@@ -832,10 +792,7 @@ struct BootVideo {
     // Layer registers drawn into the layer; fixed: screen-fixed pixels. The draw record: the draw at these registers (its
     // layer x and clip), its class from `draw`.
     bool RenderLayer(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& graphics,bool fixed=false,const WideDraw* draw=nullptr){
-        if(BackdropEnabled())if(const int art=VentArt(r,r[1]);art>=0){const unsigned slot=(r[8]>>8)&0x7f;   // a grate (mk2_vents.hpp): its box in the layer
-            Vent(wide_vents,art,r,r[1],0,slot,slot<wide_palettes.size()&&!wide.booked[slot]?wide_palettes[slot]:0);}
-        if(BackdropEnabled())if(const int art=MoonArt(r,r[1]);art>=0)Moon(wide_moons,art,r,r[1],0);
-        if(BackdropEnabled()&&(r[1]&15)!=12)mk2art::Note(wide_shapes,r,r[1],0);
+        if(BackdropEnabled()&&(r[1]&15)!=12)mk2art::Note(wide_stands,r,r[1],0);
         if(wide.book.On()){
             const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
             const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
@@ -924,12 +881,21 @@ private:
     std::vector<uint32_t> blood_tag,wide_blood_tag;
     std::unordered_map<uint64_t,uint32_t> stain_kinds;std::vector<mk5draw::Stain> stain_pictures;uint64_t blood_order=0;
     std::map<std::pair<std::array<uint16_t,12>,bool>,uint32_t> stain_memo;   // StainTag's by (colours, flip), as blood_pixels since EnableBlood
+    // What the looks that left on 25/12/2026 kept in a save state: written empty, read and dropped, so the older states still load.
+    struct OldLooks {
+        struct Vent{int16_t left=0;uint16_t top=0;uint8_t art=0,slot=0;bool flipped=false;uint32_t palette=0;
+            template<class A> friend void Fields(A& a,Vent& b){a(b.left,b.top,b.art,b.slot,b.flipped,b.palette);}};
+        struct Moon{int16_t left=0;uint16_t top=0;uint8_t art=0;bool flip_x=false,flip_y=false;
+            template<class A> friend void Fields(A& a,Moon& b){a(b.left,b.top,b.art,b.flip_x,b.flip_y);}};
+        std::array<std::vector<Vent>,2> vents,wide_vents;std::array<uint16_t,2> vent_pen{};std::array<std::vector<Moon>,2> moons,wide_moons;
+    };
     // Save-state value fields (mk2_save_state.hpp). Which layers exist is the edition, checked by the file header;
     // blood_pixels is decoded from the program ROM by EnableBlood and stays with the live session.
     template<class A> friend void Fields(A& a,BootVideo& v){
+        OldLooks old;
         a(v.palette_ram,v.vram,v.shift_register,v.dma_palette,v.dma_registers,v.backdrop_list,v.world_object_list,
           v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
-          v.vents,v.wide_vents,v.vent_pen,v.moons,v.wide_moons);
+          old.vents,old.wide_vents,old.vent_pen,old.moons,old.wide_moons);
         v.WideFields(a);
         if(a.snapshot){   // a frame undone (F6) gives the painted stages' blood back
             auto live=std::tie(v.spills,v.pools,v.star,v.wide_star);

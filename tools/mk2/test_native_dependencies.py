@@ -16,12 +16,12 @@ class NativeDependencyTests(unittest.TestCase):
         sealed=observed['sources']
         from tools.setup import mk2   # generated page units carry their source-tree name in the identity
         units=[mk2.source(name) for name in sealed if name.endswith('.cpp')]
-        # One command per source of the tree, side by side: quality.command adds the generated units to the one that
-        # includes their driver.
-        sources=[unit.as_posix() for unit in units if not unit.is_relative_to(quality.ROOT/'generated')]
+        # One command per unit, side by side: -E (which -MM implies) keeps quality.command from adding the 16 generated
+        # units to their driver's command, one long run that passed its 30 s on a machine busy with a cold build.
+        sources=[unit.as_posix() for unit in units]
         def closure(source):
-            return quality.command([quality.DEFAULT_CC,'-std=c++17','-Inative/include',
-                '-MM','-MT','native-dependencies',source],quality.ROOT,
+            return quality.command([quality.DEFAULT_CC,'-std=c++17','-Inative/include','-Inative/mk2',
+                '-E','-MM','-MT','native-dependencies',source],quality.ROOT,
                 cwd=quality.ROOT,env=native.environment(),timeout=30)
         import shlex   # make-escaped spaces in the absolute generated/ include paths
         tokens=[]

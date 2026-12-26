@@ -147,7 +147,7 @@ inline bool ArcadeColumn(int L){return L>=kWideMargin&&L<kWideMargin+kVisible;}
 // than the screen, the power-on advisory's bars).
 // frame: kLayerWidth columns by height lines, 0xAARRGGBB; touched(index) for each pixel written.
 constexpr int kSoftColumns=4,kSoftRows=10,kSoftSkip=12;
-template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool join,Touched&& touched,int short_most=kSoftSkip){
+template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool join,Touched&& touched,int short_most=kSoftSkip,int first=0){
     for(int side=0;side<2;++side){
         std::vector<std::array<unsigned,3>> edge(height);std::vector<int> gap(height);   // each line's end colour; its picture's columns short of the edge
         for(unsigned y=0;y<height;++y){
@@ -162,8 +162,9 @@ template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool jo
             edge[y]={sum[0]/unsigned(kSoftColumns),sum[1]/unsigned(kSoftColumns),sum[2]/unsigned(kSoftColumns)};
         }
         for(unsigned y=0;y<height;++y){
+            if(int(y)<first)continue;
             std::array<unsigned,3> sum{};unsigned n=0;
-            for(int dy=-kSoftRows;dy<=kSoftRows;++dy)if(const int at=int(y)+dy;at>=0&&at<int(height)){for(int c=0;c<3;++c)sum[size_t(c)]+=edge[size_t(at)][size_t(c)];++n;}
+            for(int dy=-kSoftRows;dy<=kSoftRows;++dy)if(const int at=int(y)+dy;at>=std::max(0,first)&&at<int(height)){for(int c=0;c<3;++c)sum[size_t(c)]+=edge[size_t(at)][size_t(c)];++n;}
             for(int k=-gap[y];k<kWideMargin;++k){   // k: columns from the arcade's edge (below 0: inside it, the picture's black end)
                 const unsigned light=150-90u*unsigned(std::max(k,0))/unsigned(kWideMargin);   // of 256: 59% beside the picture, 23% at the screen's edge
                 const uint32_t rgb=(sum[0]/n*light>>8)<<16|(sum[1]/n*light>>8)<<8|(sum[2]/n*light>>8);
@@ -317,6 +318,7 @@ template<class Render,class Seen> Band MeasureBand(uint16_t layer,const std::vec
 template<class Blood>
 struct Layer {
     std::vector<uint16_t> pens;std::vector<Blood> blood;std::vector<uint8_t> fixed;
+    std::vector<uint16_t> under;       // (MK3, not state) per pixel of a screen-fixed draw, the pen it covered
     std::vector<uint32_t> blood_tag;   // F4 (not state): per pixel under a floor stain, its picture's tag | its offset in it
     // kClear: the page's background, what its clear left there with no draw since.
     static constexpr uint8_t kFixed=1,kActor=2,kFighter=4,kMask=8,kClear=16;   // fixed: bits
@@ -640,6 +642,25 @@ struct Layer {
         else if(!velocity){if(alone[slot]<kAlone)alone[slot]=0;}
         else if(alone[slot]<kAlone)++alone[slot];
     }
+    std::array<int,2> WideLimits()const{return {limits[0]+WindowShift(limits[0],limits[0],limits[1]),limits[1]+WindowShift(limits[1],limits[0],limits[1])};}
+    // The even pace's place with the wide camera at `wide`; false: the arena or the plane is too narrow for one.
+    bool EvenPlace(unsigned slot,int wide,int32_t& place)const{
+        const auto& s=span[slot];const auto& at=anchor[slot];const auto [low,high]=WideLimits();
+        const int64_t lo=int64_t(s[0]+kWideMargin)*65536,hi=int64_t(s[1]-kWideMargin)*65536;
+        if(lo>hi||low>=high)return false;
+        const int64_t pa=std::clamp(int64_t(at[1])*65536,lo,hi);const int wa=std::clamp(at[0],low,high);
+        place=int32_t(wide<wa?lo+(pa-lo)*(wide-low)/(wa-low):wide>wa?hi-(hi-pa)*(high-wide)/(high-wa):pa);return true;
+    }
+    // How many columns the plane that goes `part` sixteenths of the camera's way stands off the arcade's own place, on a page drawn
+    // with this camera and this window offset (the painted stages': PlaneScroll's place, asked again).
+    int PlaneOff(int part,int camera,int window)const{
+        for(unsigned slot=0;even&&limits[2]&&fight&&slot<ratio.size();++slot){
+            const auto& r=ratio[slot];const auto& s=span[slot];const auto [low,high]=WideLimits();int32_t place;
+            if(!r.world||r.plane*32!=r.world*part||s[0]>s[1]||!EvenPlace(slot,std::clamp(camera+window,low,high),place))continue;
+            return alone[slot]>=kAlone?0:(place>>16)-s[0]-(camera*part>>5)+(limits[0]*part>>5);   // rounded as the painter does (camera*part>>5), or the art shakes a column where the limit is not 0
+        }
+        return window*part>>5;
+    }
     int32_t PlaneScroll(unsigned slot,int32_t scroll,int camera,int64_t offset){
         slot=std::min(slot,unsigned(ratio.size()-1));const Ratio& r=ratio[slot];
         const auto part=[&](int64_t by){return r.world?by*r.plane/r.world:by;};   // an unknown ratio counts as the world's
@@ -647,17 +668,12 @@ struct Layer {
         if(even&&alone[slot]>=kAlone)return scroll;
         if(even&&limits[2]&&r.world&&fight){
             auto& s=span[slot];auto& at=anchor[slot];
-            const int low=limits[0]+WindowShift(limits[0],limits[0],limits[1]),high=limits[1]+WindowShift(limits[1],limits[0],limits[1]);
-            const int wide=std::clamp(camera+shift,low,high);
+            const auto [low,high]=WideLimits();const int wide=std::clamp(camera+shift,low,high);
             if(s[0]>s[1]){   // the plane's arcade cameras at the limits; no place taken before the world moved: this one
                 s={int((scroll-move(camera-limits[0])+65535)>>16),int((scroll+move(limits[1]-camera))>>16)};
                 if(at[0]==kNoLow)at={wide,int((int64_t(scroll)+part(offset))>>16)};
             }
-            const int64_t lo=int64_t(s[0]+kWideMargin)*65536,hi=int64_t(s[1]-kWideMargin)*65536;
-            if(lo<=hi&&low<high){
-                const int64_t pa=std::clamp(int64_t(at[1])*65536,lo,hi);const int wa=std::clamp(at[0],low,high);
-                return int32_t(wide<wa?lo+(pa-lo)*(wide-low)/(wa-low):wide>wa?hi-(hi-pa)*(high-wide)/(high-wa):pa);
-            }
+            if(int32_t place;EvenPlace(slot,wide,place))return place;
         }
         // A sixteenth of a column: the sum's last bits depend on the arcade's fraction and must not tip a whole column.
         const auto settle=[&](int64_t v){return v==scroll?scroll:int32_t((v+2048)&~int64_t(4095));};

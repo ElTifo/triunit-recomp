@@ -1,13 +1,11 @@
-// MK2's Remastered stage looks (mk5_look23.hpp) in the scanout: a frame's arena from the palette slots' table, the looks on
-// the presentation only (the arcade raster and the Original edition untouched), the moons over their anchors' boxes, a
-// black sky following the key palette's fade, the look of a pixel only the wide layer shows. Invented colours, no ROM byte.
+// MK2 Remastered's painted stages (mk2_art.hpp) in the scanout: the arcade's own picture wherever the window does not paint one,
+// what the window is handed where it does, the pages held between two screens. Invented colours, no ROM byte.
 #include "../mk2/mk2_scanout.hpp"
 #include "../mk2/mk2_state_io.hpp"
 #include <iostream>
 #include <stdexcept>
 
 namespace {
-using namespace mk5look23;
 int failures = 0;
 void check(bool ok, const char* what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } }
 
@@ -35,273 +33,44 @@ struct Board {
         board.vcount = 21; s.Line(board, video);
     }
 };
-uint32_t Opaque(uint32_t c) { return c | 0xff000000u; }
 
-// The moons: the picture from the user's ROM (here invented: every graphics byte 0xff, a palette of 64 whites) over the
-// look of the pens the moon may cover, by the anchor's box; the anchor's art is told by its source, size and flip.
 const std::vector<uint8_t> kGraphics(0xc00000, 0xff);
-void Whites(Board& b, uint32_t pointer) {
-    const size_t at = (pointer - 0xff800000u) / 8; b.rom[at] = 64;
-    for (size_t k = 0; k < 64; ++k) { b.rom[at + 2 + 2 * k] = 0xff; b.rom[at + 3 + 2 * k] = 0x7f; }
-}
-std::array<uint16_t, 18> Anchor(int art, int column, int line) {   // a draw of the anchor art with its corner near (column, line)
-    const auto& m = kMoonArts[art]; std::array<uint16_t, 18> r{};
-    r[2] = uint16_t(m.source); r[3] = uint16_t(m.source >> 16); r[6] = m.width; r[7] = m.height;
-    r[4] = uint16_t(column); r[5] = uint16_t(line & 0x1ff); return r;
-}
-// The colour the scanout must show: the base under the picture at the pixel's place in the anchor (the sky first where Pit
-// II's old moon was).
-uint32_t Expected(Board& b, int art, const MoonBox& box, int column, unsigned line, uint16_t pen, uint32_t base, float fade) {
-    const auto& m = kMoonArts[art];
-    const auto word = [&](uint32_t bit) { const size_t at = (bit - 0xff800000u) / 8; return uint16_t(b.rom[at] | b.rom[at + 1] << 8); };
-    const Reduced picture = Reduce(m.picture, kGraphics, word);
-    const auto [x, y] = box.At(column, line);
-    const float d2 = Distance2(m, x, y);
-    const bool clear = pen != kPit2Sky && d2 <= m.clear_r * m.clear_r, sky = clear || pen == kPit2Sky;
-    if (clear) base = mk2::ExpandRgb555(b.video.palette_ram[kPit2Sky]) & 0xffffff;
-    return Opaque(OverMoon(m, picture, x, y, base, fade, sky ? Glow(size_t(art), d2) * fade : 0));
-}
+// The window's word on the stages it paints, put back at the end.
+struct Window {
+    const uint32_t ready = mk5stage::gpu_stages.load(); const bool slow = mk5stage::gpu_slow.load();
+    void Set(uint32_t arenas, bool late = false) { mk5stage::gpu_stages = arenas << mk5stage::kStages2; mk5stage::gpu_slow = late; }   // arenas: MK2_DARK_STAGES' bits
+    ~Window() { mk5stage::gpu_stages = ready; mk5stage::gpu_slow = slow; }
+};
+constexpr uint32_t Bit(mk2art::Stage s) { return 1u << (unsigned(s) - 1); }
 
-// Pit II P1: the old moon's pens and the sky inside the anchor's box take the portal's moon; outside it the arcade's colours.
-void pit2_moon() {
-    Board b; b.video.look_graphics = &kGraphics;
-    b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); Whites(b, kMoonArts[0].picture.palette);
-    b.Palette(0, kClear2, {0}); b.video.palette_ram[0x003f] = 0x0206;
-    b.video.CopyBackdrop(512, 512, true);
-    const auto r = Anchor(0, 470, 1 - 20);
-    check(mk2::BootVideo::MoonArt(r, 0x8002) == 0 && mk2::BootVideo::MoonArt(r, 0x800c) < 0 && mk2::BootVideo::MoonArt(r, 0x8012) < 0,
-          "the moon's art is known by its source, size and flip; a fill reads none");
-    mk2::BootVideo::Moon(b.video.moons, 0, r, 0x8002, 0); mk2::BootVideo::Moon(b.video.moons, 0, r, 0x8002, 0);
-    check(b.video.moons[0].size() == 1 && b.video.moons[1].empty(), "a moon staged twice is one box on its clip's page");
-    const uint16_t pens[4] = {0x2102, 0x2101, 0x003f, 0x2102};
-    for (unsigned x = 0; x < 4; ++x) b.video.vram[512 + ((510 + x) & 511)] = pens[x];
-    b.video.CopyBackdrop(512, 512, true);
-    mk2::Scanout original, remastered(true);
-    b.Frame(original); b.Frame(remastered);
-    check(remastered.pixels() == original.pixels() && original.presentation() == original.pixels(), "the look leaves the arcade raster and the Original edition alone");
-    const auto& p = remastered.presentation(); const MoonBox box = b.video.moons[0][0];
-    bool all = true, changed = false;
-    for (unsigned x = 0; x < 4; ++x) {
-        const uint32_t want = Expected(b, 0, box, int((510 + x) & 511), 1, pens[x], original.pixels()[x] & 0xffffff, 1);
-        all &= p[x] == want; changed |= p[x] != original.pixels()[x];
+// Two looks a stage and no third: with the stage off, not ready in the window or the machine behind, the picture is the
+// arcade's, the wide one's margins too; ready, the window is handed it and the arcade's raster still is not touched.
+void arcade_in_reserve() {
+    Window window; unsigned stages = 0;
+    std::vector<mk2art::Key> keys(std::begin(mk2art::kKeys), std::end(mk2art::kKeys)); keys.insert(keys.end(), std::begin(mk2art::kLateKeys), std::end(mk2art::kLateKeys));
+    for (const auto& key : keys) for (const bool wide : {false, true}) {
+        const std::string name = "stage " + std::to_string(unsigned(key.stage)) + (wide ? " in 16:9: " : " in 4:3: "); stages |= Bit(key.stage);
+        Board b(250); b.video.look_graphics = &kGraphics; b.Palette(0x21, key.palette, {0, 0x2108, 0x4210, 0x1ce7}); b.Palette(0, mk5look23::kClear2, {0}); b.Palette(0x22, 0xffa0aca0, {0, 0x1084, 0x318c, 0x294a});   // its key and a floor
+        for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = uint16_t(i % 5 == 0 ? 0x2202 : 0x2101 + i % 3);
+        b.video.CopyBackdrop(512, 512, true);
+        if (wide) {   // the whole line drawn in the layer too: its margins are the layer's
+            constexpr size_t W = mk5wide::kLayerWidth; b.video.EnableWide(); for (size_t c = 0; c < W; ++c) b.video.wide.pens[W + c] = uint16_t(c % 5 == 0 ? 0x2202 : 0x2101 + c % 3);
+            b.video.wide.Draw(mk5wide::Kind::shadow, 0, int(W)); for (size_t c = 0; c < W; ++c) b.video.wide.Stamp(W + c);
+        }
+        const auto shot = [&](uint32_t on, uint32_t ready, bool slow) {
+            window.Set(ready, slow); auto s = std::make_unique<mk2::Scanout>(true); s->stages = on; if (wide) s->EnableWidePresentation(); b.Frame(*s); b.Frame(*s); return s; };
+        const auto shown = [&](const mk2::Scanout& s) { return wide ? s.wide_presentation() : s.presentation(); };
+        const auto arena = [&](const mk2::Scanout& s) { return (wide ? s.wide_fighter_frame() : s.fighter_frame()).dressing.stage.arena; };
+        const auto arcade = shot(0, mk2art::kAll, false); const auto picture = shown(*arcade);
+        const auto scenery = [&](uint32_t c) { return std::find(arcade->pixels().begin(), arcade->pixels().end(), c) != arcade->pixels().end(); };
+        check(wide ? picture.size() == 534 && std::all_of(picture.begin(), picture.end(), scenery) : picture.size() == 400 && picture == arcade->pixels(), (name + "off, the arcade's pixels").c_str());
+        const auto late = shot(mk2art::kAll, mk2art::kAll & ~Bit(key.stage), false), slow = shot(mk2art::kAll, mk2art::kAll, true), ready = shot(mk2art::kAll, mk2art::kAll, false);
+        check(shown(*late) == picture && !arena(*late), (name + "not ready in the window, the arcade's pixels").c_str());
+        check(shown(*slow) == picture && !arena(*slow), (name + "a machine behind, the arcade's pixels").c_str());
+        check(arena(*ready) == mk5stage::kStages2 + unsigned(key.stage), (name + "ready, the window's").c_str());
+        check(ready->pixels() == arcade->pixels() && late->pixels() == arcade->pixels(), (name + "the arcade's raster stays").c_str());
     }
-    check(all && changed, "the old moon, its halo and the sky inside the box show the portal's moon over the sky");
-    check((remastered.backdrop_pixels()[0] & 0xffffff) == (p[0] & 0xffffff), "the backdrop under the moon has its look");
-    b.video.StartVents(0); b.Frame(remastered);
-    check(remastered.presentation() == remastered.pixels(), "a page built again without the moon's art: the arcade's moon");
-    b.ram.assign(b.ram.size(), 0); b.Frame(remastered);
-    check(remastered.presentation() == remastered.pixels(), "without the key palette in the slots' table, no look");
-}
-
-// Pit II B3 (looks3.py, chosen 07/12): on the old moon's centre row, the old moon and its whole halo to R + 10 (32.5) show the
-// sky; the sky takes the new moon's light, 255 x hue x (.26 e^(-t/2) + .10 e^(-t/9)) at t past the picture's radius 22.5
-// (the invented picture is white: hue 1); past 58 the light adds nothing; a halo pen past R + 10 keeps its colour.
-void pit2_glow() {
-    Board b(110); b.video.look_graphics = &kGraphics;   // 120 columns
-    b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); Whites(b, kMoonArts[0].picture.palette);
-    const size_t at = (0xffac1230u - 0xff800000u) / 8; b.rom[at] = 32;   // the moon's palette: 32 colours
-    for (size_t k = 3; k < 32; ++k) { b.rom[at + 2 + 2 * k] = 0x94; b.rom[at + 3 + 2 * k] = 0x52; b.video.palette_ram[0x2100 + k] = 0x5294; }
-    b.Palette(0, kClear2, {0}); b.video.palette_ram[0x003f] = 0x0206;
-    const auto r = Anchor(0, 0, 1 - 28);   // column c = the anchor's (c, 28), on screen at c + 2
-    mk2::BootVideo::Moon(b.video.moons, 0, r, 0x8002, 0);
-    for (unsigned c = 0; c < 512; ++c) b.video.vram[512 + c] = 0x003f;
-    b.video.vram[512 + 31] = 0x2115; b.video.vram[512 + 54] = 0x2112; b.video.vram[512 + 63] = 0x2117; b.video.vram[512 + 64] = 0x2117;
-    b.video.CopyBackdrop(512, 512, true);
-    mk2::Scanout s(true); b.Frame(s);
-    const auto& p = s.presentation(); const uint32_t sky = mk2::ExpandRgb555(0x0206) & 0xffffff;
-    const auto lit = [&](float d) {   // the sky at d from the centre, outside the picture
-        const float t = std::max(0.f, d - 22.5f), i = 255 * (.26f * std::exp(-t / 2) + .10f * std::exp(-t / 9));
-        return Opaque(mk5look::Pack(float(sky >> 16 & 255) + i, float(sky >> 8 & 255) + i, float(sky & 255) + i));
-    };
-    check(p[33] != s.pixels()[33] && p[33] == Expected(b, 0, b.video.moons[0][0], 31, 1, 0x2115, sky, 1),
-          "the old moon's index 21 inside the disc shows the new moon over the lit sky");
-    check(p[56] == lit(23) && p[65] == lit(32), "the old disc's rim (23) and the halo at 32 show the moon's light on the sky");
-    check(p[66] == s.pixels()[66], "a halo pen past R + 10 keeps its colour");
-    check(p[4] == lit(29) && p[75] == lit(42) && p[90] == lit(57) && p[90] != s.pixels()[90], "the sky around the moon takes its light, fading out");
-    check(p[92] == s.pixels()[92] && p[119] == s.pixels()[119], "past 58 the sky is the arcade's");
-    check((s.backdrop_pixels()[75] & 0xffffff) == (p[75] & 0xffffff), "the backdrop's sky takes the same light");
-}
-
-// Kahn's arena: the sky (the page clear's pen and the key palette's lilac pens) as the storm at full light and black when
-// the key palette fades out.
-void sky_follows_the_key() {
-    Board b;
-    b.Palette(0, kClear2, {0});
-    b.Palette(5, 0xffac5160, {0x7fff, 0x3def, 0x2d6b});
-    b.video.palette_ram[0x003f] = 0;
-    b.video.vram[512 + 510] = 0x003f; b.video.vram[512 + 511] = 0x0502;
-    mk2::Scanout s(true);
-    b.Frame(s);
-    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
-    check(s.presentation()[0] == ash && (ash & 0xffffff) != 0, "the black sky becomes the storm gradient at full light");
-    check(s.presentation()[1] == ash, "the key palette's lilac sky pen takes the same gradient");
-    b.video.palette_ram[0x500] = b.video.palette_ram[0x501] = b.video.palette_ram[0x502] = 0;
-    b.Frame(s);
-    check(s.presentation()[0] == 0xff000000u && s.presentation()[1] == 0xff000000u, "a fade to black leaves the sky and the band black");
-}
-
-// Only the fight's modes take the look: the key palette stays loaded on the title (1) and the ending (11, a white flash of
-// the sky pen there must not hold the sky at white for the next fight).
-void fight_modes_only() {
-    Board b;
-    b.Palette(0, kClear2, {0});
-    b.Palette(5, 0xffac5160, {0x7fff});
-    b.video.vram[512 + 510] = 0x003f;
-    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
-    for (const uint16_t mode : {0, 1, 11}) {
-        b.Mode(mode); mk2::Scanout s(true); b.Frame(s);
-        check(s.presentation() == s.pixels() && s.presentation()[0] != ash, "outside the fight's modes: the arcade's colours");
-    }
-    for (const uint16_t mode : {3, 5, 6, 7, 9}) {
-        b.Mode(mode); mk2::Scanout s(true); b.Frame(s);
-        check(s.presentation()[0] == ash, "the fight's modes, its end and the stage's finishing move take the look");
-    }
-    mk2::Scanout s(true);
-    b.Mode(11); b.video.palette_ram[0x003f] = 0x7fff; b.Frame(s);
-    b.Mode(2); b.video.palette_ram[0x003f] = 0; b.Frame(s);
-    check(s.presentation()[0] == ash, "a white sky pen in the ending does not hold the next fight's sky");
-}
-
-// Widescreen: a margin pixel only the layer shows (the black sky's pen) takes the look; the raw wide raster keeps the arcade's.
-void wide_margin_takes_the_look() {
-    Board b(250);
-    b.video.EnableWide();
-    b.Palette(0, kClear2, {0});
-    b.Palette(5, 0xffac5160, {0x7fff});
-    b.video.palette_ram[0x003f] = 0; b.video.CopyBackdrop(512, 512, true);
-    constexpr size_t W = mk5wide::kLayerWidth;
-    for (size_t c = 0; c < W; ++c) { b.video.wide.pens[W + c] = 0x003f; }
-    b.video.wide.Draw(mk5wide::Kind::shadow, 0, int(W)); for (size_t c = 0; c < W; ++c) b.video.wide.Stamp(W + c);
-    mk2::Scanout s(true); s.EnableWidePresentation();
-    b.Frame(s);
-    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
-    check(s.wide_presentation().size() == W && s.wide_presentation()[0] == ash && (s.wide_backdrop_pixels()[0] & 0xffffff) == (ash & 0xffffff),
-          "a margin sky pixel shows the look, as scenery in the backdrop");
-    check(s.wide_pixels()[0] == 0xff000000u, "the raw wide raster keeps the arcade's colour");
-}
-
-// A fighter over the moon: the scenery under it (underlay and backdrop) keeps the moon's look.
-void fighter_over_the_moon() {
-    Board b; b.video.look_graphics = &kGraphics;
-    b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); Whites(b, kMoonArts[0].picture.palette);
-    b.Palette(0, kClear2, {0}); b.video.palette_ram[0x003f] = 0x0206;
-    b.video.EnableFighters();
-    const auto r = Anchor(0, 470, 2 - 20);
-    mk2::BootVideo::Moon(b.video.moons, 0, r, 0x8002, 0);
-    b.video.vram[1024 + 510] = 0x2102; b.video.palette_ram[0x103] = 0x7c00;
-    b.video.CopyBackdrop(1024, 512, true);
-    constexpr uint32_t slot = 0x0102d6f0;
-    b.video.BindFighter(slot);
-    auto& dma = b.video.dma_registers;
-    dma[4] = dma[17] = 510; dma[5] = dma[12] = dma[13] = 2; dma[6] = dma[7] = 1; dma[9] = 3; b.video.dma_palette = 0x0100;
-    b.video.StartDma(0x800c, b.board, {}, false, b.video.FighterGeneration(slot));
-    mk2::Scanout s(true);
-    b.Frame(s, 0x20);
-    const auto& f = s.fighter_frame();
-    const uint32_t moon = Expected(b, 0, b.video.moons[0][0], 510, 2, 0x2102, mk2::ExpandRgb555(0x5294) & 0xffffff, 1) & 0xffffff;
-    check(f.serial && f.covered.at(0) && moon != (mk2::ExpandRgb555(0x5294) & 0xffffff) && f.underlay.at(0) == moon && f.backdrop.at(0) == (mk5stage::scenery | moon),
-          "the moon under a fighter keeps its look");
-}
-
-// Round 3 (18/12): a pen-only arena in the scanout. The Portal B: a swirl pen on the indigo ramp in the Remastered
-// presentation, the arcade raster and the Original edition as they were.
-void round3_pens() {
-    Board b;
-    b.Palette(0, kClear2, {0});
-    b.Palette(5, 0xffac1920, {0x7fff, 0x7fff});
-    b.video.vram[512 + 510] = 0x0501;
-    mk2::Scanout s(true); b.Frame(s);
-    check(s.presentation()[0] == Opaque(Ramp(kIndigo, 0xffffff, 1)) && s.pixels()[0] == 0xffffffffu, "the portal's swirl on the indigo ramp, the raster untouched");
-    mk2::Scanout original(false); b.Frame(original);
-    check(original.presentation() == original.pixels(), "the Original keeps the arcade's colours");
-    Board forest;   // the Living Forest B: the black page clear glows by row under the forest's key
-    forest.Palette(0, kClear2, {0});
-    forest.Palette(5, 0xffabb2d0, {0x7fff, 0x7fff});
-    forest.video.vram[512 + 510] = 0x003f;
-    mk2::Scanout wood(true); forest.Frame(wood);
-    const uint32_t glow = Opaque(mk5look::Gradient(kBloodWood, 0, 1, 1));   // one visible line, as sky_follows_the_key
-    check(wood.presentation()[0] == glow && (glow & 0xffffff) != 0 && wood.pixels()[0] == 0xff000000u, "the forest's clear pen takes the glow, the raster untouched");
-    forest.video.vram[512 + 510] = 0x0501; forest.Frame(wood);   // 19/12: the far layer's lights are the glow too, not a band of their own
-    check(wood.presentation()[0] == glow && wood.pixels()[0] == 0xffffffffu, "the forest's far lights take the same glow");
-    Board tomb;   // the Tomb A: the stone under its row's light, with its anchor (no picture) staged on the page
-    tomb.Palette(0, kClear2, {0});
-    tomb.Palette(5, 0xffab7df0, {0x7fff, 0x7fff});
-    tomb.video.vram[512 + 510] = 0x0501;
-    mk2::BootVideo::Moon(tomb.video.moons, 1, Anchor(1, 100, 60), 0x8002, 0);
-    mk2::Scanout crypt(true); tomb.Frame(crypt);
-    check(crypt.presentation()[0] == Opaque(Lit(Stone(0xffffff), Backlight(0, 1))) && crypt.pixels()[0] == 0xffffffffu, "the tomb's stone under its row's light, the raster untouched");
-    Board arena;   // Kahn's Arena C: the sky's night plus the moon's light by its place from the anchor (100 columns from its centre here)
-    arena.Palette(0, kClear2, {0});
-    arena.Palette(5, 0xffac5160, {0x7fff, 0x3def, 0x2d6b});
-    arena.video.palette_ram[0x003f] = 0; arena.video.vram[512 + 510] = 0x003f;
-    const int far_art = FindMoon(0x5a9c280, 56, 22, false);
-    mk2::BootVideo::Moon(arena.video.moons, far_art, Anchor(far_art, 410 - int(kMoonArts[far_art].clear_x), 1 - int(kMoonArts[far_art].clear_y)), 0x8002, 0);
-    const MoonBox& far_box = arena.video.moons[0].at(0);
-    const unsigned sky_glow = KahnGlow().Row(far_box.At(0, 1).second - int(kMoonArts[far_art].clear_y))[std::abs(510 - (far_box.left + int(kMoonArts[far_art].clear_x)))];
-    mk2::Scanout night(true); arena.Frame(night);
-    check(night.presentation()[0] == Opaque(Glowed(mk5look::Gradient(kBloodNight, 0, 1, 1), sky_glow, 1024)) && sky_glow > 100 && sky_glow < 1024 && night.pixels()[0] == 0xff000000u,
-          "Kahn's sky under the moon's light, by its place");
-    arena.video.moons[0].clear(); arena.Frame(night);
-    check(night.presentation()[0] == Opaque(Glowed(mk5look::Gradient(kBloodNight, 0, 1, 1), sky_glow, 1024)), "Kahn's anchor not drawn (the fight's end): the moon holds its last place");
-    std::vector<float> moon{0, 0, 0, 255, 60, 0, 0, 127.5f, 200, 100, 100, 255, 0, 0, 0, 0}; BloodMoon(moon);
-    check(moon[0] == 120 && moon[4] == 75 && moon[8] == 200 && moon[9] == 40 && moon[12] == 0, "Kahn's moon has no black part, its light part and what is outside it stay");
-    Board cloudy;   // a cloud (white, on kBloodCloud): 47 columns from the moon's centre (5 off its disc) it is gone, the lit sky there; 100 away, whole
-    cloudy.Palette(0, kClear2, {0});
-    cloudy.Palette(5, 0xffac5160, {0x7fff, 0x3def, 0x2d6b}); cloudy.Palette(6, 0xffac2df0, {0x7fff, 0x7fff});
-    cloudy.video.palette_ram[0x003f] = 0; cloudy.video.vram[512 + 510] = 0x0601;
-    for (const int off : {47, 100}) {
-        cloudy.video.moons[0].clear();
-        mk2::BootVideo::Moon(cloudy.video.moons, far_art, Anchor(far_art, 510 - off - int(kMoonArts[far_art].clear_x), 1 - int(kMoonArts[far_art].clear_y)), 0x8002, 0);
-        const MoonBox& at = cloudy.video.moons[0].at(0); const int rows = at.At(0, 1).second - int(kMoonArts[far_art].clear_y);
-        mk2::Scanout s(true); cloudy.Frame(s);
-        const uint32_t sky = Glowed(mk5look::Gradient(kBloodNight, 0, 1, KahnHaze(rows)), KahnGlow().Row(rows)[off], unsigned(KahnHaze(rows) * 1024 + .5f));
-        check(s.presentation()[0] == Opaque(off == 47 ? sky : Ramp(kBloodCloud, 0xffffff, 1)) && s.pixels()[0] == 0xffffffffu, "Kahn's clouds: none touches the moon, whole away from it");
-    }
-    Board tower;   // the Tower A: a wall pen under the window's light, by its place from the arch's anchor; without it, no light
-    tower.Palette(0, kClear2, {0});
-    tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff});
-    tower.Palette(5, 0xffab8e70, {0x7fff, 0x7fff});
-    tower.video.vram[512 + 510] = 0x0501;
-    const uint32_t wall = Moonlit(kStone, 0xffffff);
-    mk2::Scanout dark(true); tower.Frame(dark);
-    check(dark.presentation()[0] == Opaque(Shine(wall, Moonlight::kDark[0])) && dark.pixels()[0] == 0xffffffffu, "the tower's wall with no anchor on the page: no light");
-    const int arch = FindMoon(0x5816fa2, 56, 42, false);
-    mk2::BootVideo::Moon(tower.video.moons, arch, Anchor(arch, 510 - int(kMoonArts[arch].clear_x), 1 - int(kMoonArts[arch].clear_y)), 0x8002, 0);
-    const MoonBox& box = tower.video.moons[0].at(0);
-    const unsigned light = TowerLight().Rim(box.At(0, 1).second - int(kMoonArts[arch].clear_y))[std::abs(510 - (box.left + int(kMoonArts[arch].clear_x))) * 2];
-    mk2::Scanout lit(true); tower.Frame(lit);
-    check(lit.presentation()[0] == Opaque(Shine(wall, light)) && light > 4 * Moonlight::kDark[0] && lit.pixels()[0] == 0xffffffffu, "the tower's wall under the window's light, by its place");
-    tower.video.moons[0].clear(); tower.Frame(lit);
-    check(lit.presentation()[0] == Opaque(Shine(wall, light)), "the tower's anchor not drawn for a frame: its last place on the page holds");
-    tower.Palette(4, 0xffafe9b8, {0x7fff, 0x7fff}); tower.Frame(lit); tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff}); tower.Frame(lit);
-    check(lit.presentation()[0] == Opaque(Shine(wall, Moonlight::kDark[0])), "the tower's look gone and back: the held place is dropped");
-}
-// The looks of 20/12 by place (mk2_art.hpp), every arena, wide and 4:3: a fighter and a shadow stay, the scenery changes, the
-// game's black (its fades) stays black, and neither the threads nor what a pass kept from another arena change a pixel.
-void art_scenes() {
-    mk2art::Work kept;
-    for (const unsigned w : {534u, 400u}) for (unsigned stage = 1; stage < unsigned(mk2art::Stage::count); ++stage) {
-        constexpr unsigned h = 254; const std::string name = "art: arena " + std::to_string(stage) + " at " + std::to_string(w) + ": ";
-        std::vector<uint8_t> mask(w * h);
-        for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (y >= 190 ? unsigned(mk2art::kFloor) : 1 + (x / 9 + y / 7) % 8));
-        const size_t shadow = 200 * w + 5, man = 235 * w + 209; mask[shadow] &= 0xf0; mask[man] &= 0xf0;
-        const auto run = [&](mk2art::Work& work, uint32_t rgb, float light) {
-            mk2art::Frame f; f.stage = mk2art::Stage(stage); f.light = light; f.from = 180; f.to = 375;
-            std::vector<uint32_t> raw(w * h), shown, back(w * h), under; for (size_t i = 0; i < raw.size(); ++i) { raw[i] = rgb ? rgb + uint32_t(i % 7) * 0x080808u : 0; back[i] = raw[i] | mk5stage::scenery; }
-            shown = under = raw; shown[shadow] = 0; shown[man] = 0x00ff0000u; auto kinds = mask;   // the Forest writes on what it is given
-            mk2art::Apply(f, {shown.data(), back.data(), under.data(), nullptr, kinds.data(), w, h, 0}, raw.data(), work);
-            return std::array<std::vector<uint32_t>, 3>{shown, back, under};
-        };
-        const auto lit = run(kept, 0x00605048u, 1), dark = run(kept, 0, 0); mk2art::Work fresh;
-        check(lit[0][shadow] == 0 && lit[0][man] == 0x00ff0000u && lit[2][man] == (lit[1][man] & 0xffffff), (name + "a shadow and a fighter stay, the scenery under them is the look's").c_str());
-        size_t changed = 0, bright = 0; for (size_t i = 0; i < lit[0].size(); ++i) { changed += lit[0][i] != 0x00605048u + uint32_t(i % 7) * 0x080808u; bright += i != man && dark[0][i]; }
-        if (stage == unsigned(mk2art::Stage::lair)) check(changed == 2, (name + "painted by the window alone, here only the shadow and the fighter are another colour").c_str());
-        else check(changed > lit[0].size() / 50, (name + "the scenery takes the look").c_str());
-        check(!bright, (name + "a black frame stays black").c_str());
-        check(run(fresh, 0x00605048u, 1) == lit, (name + "the same frame, whatever the pass kept").c_str());
-        mk2art::Work one; mk5stage::RowWorkers::inside() = true; const auto alone = run(one, 0x00605048u, 1); mk5stage::RowWorkers::inside() = false;
-        check(alone == lit, (name + "one thread or the row workers, the same frame").c_str());
-    }
+    check(stages == mk2art::kAll, "every stage was tried");
 }
 // The floor's first row is looked for under the HUD: eight pixels of its palette on the picture's first line, for a frame, are not it.
 void art_floor_row() {
@@ -323,7 +92,7 @@ void art_floor_row() {
     std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kFloorL)); f.fresh = true; hand(mk2art::Stage::tower); check(s.light == 0 && s.fade == 0 && std::none_of(s.kinds.begin(), s.kinds.end(), [](uint8_t k) { return k & mk5stage::kStageFront; }), "art: a stage's first frame is dark");
     f.fresh = false; hand(mk2art::Stage::tower); check(s.light == 1, "art: its second is lit");
     // The Forest: a letter's dark edge is above row 200, a fighter's shadow falls on the ground from there on, grass and all.
-    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kClear | mk2art::kShadeL)); hand(mk2art::Stage::forest);
+    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kSkyL | mk2art::kShadeL)); hand(mk2art::Stage::forest);
     check(s.kinds[size_t(150) * w + 200] != s.kinds[size_t(210) * w + 200], "art: the Forest's ground takes the shadows from row 200 on");
 }
 // The fight's page, held after it: what the game moves on it stays behind the painted scenery until the next screen comes; then that shows, pixel by pixel.
@@ -365,6 +134,7 @@ void continue_doors() {
 }
 // Between two rounds the page still being drawn is not shown.
 void between_rounds() {
+    Window window; window.Set(mk2art::kAll);
     for (const bool wide : {false, true}) {
         Board b(wide ? 250 : 52); b.Palette(0x21, 0xffaba3c0, {0, 0x2108, 0x4210}); b.Palette(0x22, 0xffab99d0, {0, 0x2108, 0x4210});
         const auto page = [&](uint16_t pen) { for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = pen; };
@@ -376,7 +146,7 @@ void between_rounds() {
         page(0x2101); b.Frame(s); check(shown() == kept, "between rounds: the frame before stays for one");
         b.Frame(s); check(shown() != kept, "between rounds: and for one alone");
         b.Mode(5); page(0x2102); b.Frame(s); b.board.vcount = 20; b.board.display_address = 0x10; s.Line(b.board, b.video); b.Mode(7); b.board.vcount = 21; s.Line(b.board, b.video); const auto last = shown();
-        for (const unsigned slot : {0x21u, 0x22u}) { const size_t i = (mk2::wide::kPaletteTable + slot * mk2::wide::kPaletteEntry - 0x01000000) / 16; b.ram[i] = b.ram[i + 1] = 0; }
+        for (const unsigned slot : {0x21u, 0x22u}) { const size_t i = (mk2::wide::kPaletteTable + slot * mk2::wide::kPaletteEntry - 0x01000000) / 16; b.ram[i] = b.ram[i + 1] = 0; } page(0x2101);
         b.Frame(s); check(shown() == last, "after a fight: its page with the table cleared is not shown"); b.Frame(s); check(shown() != last, "after a fight: for one frame");
     }
 }
@@ -388,10 +158,9 @@ void old_light_under_the_art() {
         const bool pit = stage == mk2art::Stage::pit2; const uint32_t bit = 1u << (mk5stage::kStages2 + unsigned(stage) - 1);
         Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics;
         if (pit) {
-            b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffafc270, {0, 0x0c63, 0x5294}); Whites(b, kMoonArts[0].picture.palette);
-            mk2::BootVideo::Moon(b.video.moons, 0, Anchor(0, 470, 1 - 20), 0x8002, 0);
+            b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffafc270, {0, 0x0c63, 0x5294});
         } else { b.Palette(0x21, 0xffabd790, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffabf580, {0, 0x0c63, 0x5294}); }
-        b.Palette(0, kClear2, {0}); for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102; b.video.CopyBackdrop(512, 512, true);
+        b.Palette(0, mk5look23::kClear2, {0}); for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102; b.video.CopyBackdrop(512, 512, true);
         mk5stage::gpu_stages = painted ? was | bit : was & ~bit;
         mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation(); b.Frame(s); std::vector<uint8_t> lit = s.emissive();
         if (wide) s.PresentWide([&](auto&, auto&, auto&, auto&, auto& e) { lit = e; });
@@ -411,113 +180,54 @@ void kahns_end_colour() {
     }
     mk5stage::gpu_stages = was;
 }
-// The nearer plane of two that share a palette: its draw's own pixels (here every graphics byte is 0xff: all but the rows'
-// skipped ends) take the shape's kind, flipped or not, on their page and lines only; other kinds stay.
-void art_shapes() {
-    {   // the Portal: a pillar's edge is the same against the vortex, the black sky and the moon; none against a figure
-        const unsigned w = 64, h = 40; std::vector<uint32_t> shown(w * h), raw(w * h); std::vector<uint8_t> mask(w * h);
-        const uint8_t behind[] = {mk2art::kSource, mk2art::kClear, mk2art::kDisc, mk2art::kOut};
-        for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (x >= 20 && x < 40 ? unsigned(mk2art::kStone) : behind[y / 10]));
-        mk2art::Frame f; f.stage = mk2art::Stage::portal; mk2art::Work work;
-        mk2art::Apply(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), work);
-        const auto at = [&](unsigned x, unsigned y) { return shown[y * w + x] & 0xffffff; };
-        check(at(20, 5) && at(20, 5) == at(39, 5) && at(20, 15) == at(20, 5) && at(39, 15) == at(20, 5) && at(20, 25) == at(20, 5) && !at(20, 35) && !at(39, 35) && !at(30, 15) && !at(19, 15),
-              "art: the Portal's pillar edge goes up past the vortex");
-    }
-    check(mk2art::OfPalette(mk2art::Stage::tomb, 0xffad2640, 1) == mk2art::kStone && mk2art::OfPalette(mk2art::Stage::tomb, 0xffade110, 1) == mk2art::kOut, "art: a figure's palette beside the arenas' is no scenery");
-    const auto& s = mk2art::kShapes[0]; std::array<uint16_t, 18> r{}; r[2] = uint16_t(s.source); r[3] = uint16_t(s.source >> 16); r[4] = 10; r[5] = 256 + 20; r[6] = s.width; r[7] = s.height; r[12] = 256;
-    mk2art::ShapePages pages; mk2art::Note(pages, r, 0x8002, 3); mk2art::Note(pages, r, 0x8002, 3); r[7] ^= 1; mk2art::Note(pages, r, 0x8002, 3);
-    check(pages[0].empty() && pages[1].size() == 1 && pages[1][0].left == 13 && pages[1][0].top == 276, "art: a shape's draw is one box on its clip's page; another size is another art");
-    mk2art::Shapes shapes; std::vector<uint16_t> art(size_t(s.width) * s.height, mk5draw::kAbsent); art[s.width + 2] = 7; mk2art::Keep(shapes[0], s, art);   // one pixel: row 1, column 2
-    std::vector<uint8_t> row(40, uint8_t(mk2art::kFar * 17)); row[14] = uint8_t(mk2art::kFar << 4);
-    auto want = row; mk2art::Carve(pages[1], shapes, 276, row.data(), 40, 0, 40, false); check(row == want, "art: a row the art leaves empty stays");
-    want[15] = uint8_t(s.part * 17); mk2art::Carve(pages[1], shapes, 277, row.data(), 40, 0, 40, false); check(row == want, "art: the shape's own pixel takes its kind, the rest stays");
-    pages[1][0].flip_x = true; pages[1][0].left = int16_t(14 - (s.width - 3)); want[14] = uint8_t(s.part << 4); mk2art::Carve(pages[1], shapes, 277, row.data(), 40, 0, 40, false);
-    check(row == want, "art: flipped, and under a fighter only the kind below changes");
-    // Sixteen at a time and one by one, on a page's row whose columns go round: every place of the box, against the rule itself.
-    for (size_t i = 0; i < art.size(); ++i) art[i] = i * 7 % 11 < 6 ? uint16_t(1) : i % 3 ? uint16_t(0) : mk5draw::kAbsent;
-    mk2art::Keep(shapes[0], s, art); bool same = true;
-    for (int left = -200; left < 520; left += 9) for (const bool flip : {false, true}) {
-        const int first = (left * 5) & 511; pages[1][0].left = int16_t(left); pages[1][0].flip_x = flip; row.resize(400); for (size_t i = 0; i < row.size(); ++i) row[i] = uint8_t(i * 37 % 9 | (i * 5 % 9) << 4); want = row;
-        for (int i = 0; i < s.width; ++i) { const uint16_t v = art[size_t(s.width) + (flip ? s.width - 1 - i : i)]; const int at = left + i, x = (at - first) & 511; if (!v || v == mk5draw::kAbsent || at < 0 || at > 511 || x > 399) continue;
-            uint8_t& k = want[size_t(x)]; if ((k & 15) == mk2art::kFar) k = uint8_t((k & 0xf0) | s.part); if (k >> 4 == mk2art::kFar) k = uint8_t((k & 15) | s.part << 4); }
-        mk2art::Carve(pages[1], shapes, 277, row.data(), 400, first, 512, true); same &= row == want;
-    }
-    check(same, "art: a shape's row by blocks is the one by pixels");
-}
-// The Tower's candles and the Forest's lanterns hang on what the frame shows: they go with the wall's window and with the drawn
-// trunks, never with the RAM's camera; a nearer trunk covers a lantern, and one whose trunk's side is all hidden is out.
-void art_lights() {
-    constexpr unsigned w = 534, h = 254; const mk2art::Fittings& own = mk2art::Ready(); using Picture = std::vector<uint32_t>;
-    const auto draw = [&](mk2art::Frame f, uint8_t (*kind)(const mk2art::Frame&, int, int)) {
-        std::vector<uint8_t> mask(w * h); for (unsigned i = 0; i < w * h; ++i) mask[i] = uint8_t(17 * kind(f, int(i % w), int(i / w)));
-        Picture raw(w * h, 0x00605048u), shown = raw; mk2art::Work work; mk2art::Apply(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), work); return shown;
-    };
-    const auto bright = [](const Picture& p, int x, int y) { return x >= 0 && x < int(w) && (p[size_t(y) * w + size_t(x)] >> 8 & 255) > 100; };
-    const auto wall = [](const mk2art::Frame&, int, int y) { return uint8_t(y >= mk2art::Vigil::kFoot ? mk2art::kFloor : mk2art::kStone); };
-    mk2art::Frame f; f.stage = mk2art::Stage::tower; f.from = 180; f.to = 375; f.cam = 300;
-    const Picture tower = draw(f, wall); f.cam = 500; check(draw(f, wall) == tower, "art: the Tower's candles do not look at the RAM's camera");
-    f.from += 37; f.to += 37; const Picture moved = draw(f, wall); size_t flames = 0, stay = 0;
-    for (int y = 40; y < 170; ++y) for (int x = 0; x + 37 < int(w); ++x) if (bright(tower, x, y)) { ++flames; stay += bright(moved, x + 37, y); }
-    check(flames > 100 && stay > flames * 9 / 10, "art: the Tower's candles go with the wall, column by column");   // their tips waver by the column
-
-    // Every trunk drawn, the nearer over the farther, as the game's boxes have them.
-    const auto wood = [](const mk2art::Frame& g, int x, int y) { 
-        for (size_t p = y < 216 ? 5 : 0; p; --p) for (const int home : mk2art::kTrunks[p]) if (const int a = home - g.shift[p]; home && x >= a && x < a + mk2art::kPlanes[p].width) return mk2art::kPlanes[p].kind;
-        return uint8_t(y >= 216 ? mk2art::kFloor : mk2art::kClear); };
-    const auto open = [](const mk2art::Frame&, int, int y) { return uint8_t(y >= 216 ? mk2art::kFloor : mk2art::kClear); };
-    bool found = true, still = true, follow = true, covered = true, out = true; size_t seen = 0, hid = 0, gone = 0;
+// The Forest's planes are where their trunks are drawn, all along the arena, whatever the RAM's camera (some columns ahead) says.
+void forest_planes() {
+    bool found = true, noted = true;
     for (const bool narrow : {false, true}) for (int at = 65; at <= 798; at += 29) {
-        std::array<int, 6> shift{}; for (size_t p = 1; p < 6; ++p) shift[p] = int(std::lround(narrow ? mk2art::kPlanes[p].pace * 65 + mk2art::kPlanes[p].narrow * float(at - 65) : mk2art::kPlanes[p].pace * float(at)));
-        std::vector<mk2art::ShapeBox> boxes; for (size_t k = 0; k < std::size(mk2art::kShapes); ++k) for (size_t p = 1; p < 6; ++p) if (mk2art::kShapes[k].source == mk2art::kPlanes[p].art)
-            for (const int home : mk2art::kTrunks[p]) if (const int a = home - shift[p]; home && a > -60 && a < (narrow ? 400 : 534)) boxes.push_back({int16_t(a), 0, uint8_t(k), false, false});
-        mk2art::Frame g; g.stage = mk2art::Stage::forest; g.cam = at - (narrow ? 65 : 0) + 7;   // the RAM runs ahead of the picture
-        mk2art::Moor(g, boxes, narrow, [](const mk2art::ShapeBox& b) { return int(b.left); });
-        for (size_t p = 1; p < 6; ++p) if (std::any_of(boxes.begin(), boxes.end(), [&](const auto& b) { return mk2art::kShapes[b.shape].source == mk2art::kPlanes[p].art; })) found &= g.shift[p] == shift[p];
-        if (narrow) continue;
-        g.shift = shift; const Picture night = draw(g, open), trees = draw(g, wood); g.cam += 90; still &= draw(g, wood) == trees;
-        for (size_t k = 0; k < std::size(mk2art::kLanterns); ++k) { const auto& l = mk2art::kLanterns[k]; const auto& p = mk2art::kPlanes[l.layer]; const int edge = l.home - shift[l.layer] + (l.side > 0 ? p.width - 1 : 0), x = edge + int(std::lround(own.hung[k].x)), y = int(std::lround(own.hung[k].y));
-            if (x < 0 || x >= int(w)) continue;
-            bool open_side = true, any = false; for (int i = 0; i < p.width / 3; ++i) { bool clear = true; for (size_t q = l.layer + 1u; q < 6; ++q) for (const int home : mk2art::kTrunks[q]) if (const int a = home - shift[q], e = edge - l.side * i; home) clear &= e < a || e >= a + mk2art::kPlanes[q].width; open_side &= clear; any |= clear; }
-            const uint8_t front = wood(g, x, y); size_t depth = 0; for (size_t q = 1; q < 6; ++q) if (front == mk2art::kPlanes[q].kind) depth = q;
-            bool other = false; for (size_t n = 0; n < std::size(mk2art::kLanterns); ++n) { const auto& m = mk2art::kLanterns[n]; other |= n != k && std::abs(m.home - shift[m.layer] + (m.side > 0 ? mk2art::kPlanes[m.layer].width - 1 : 0) + int(std::lround(own.hung[n].x)) - x) < 24; }
-            if (open_side) { ++seen; follow &= bright(night, x, y); if (depth <= l.layer) follow &= bright(trees, x, y); else if (!other) { ++hid; covered &= !bright(trees, x, y); } }
-            if (!any && !other) { ++gone; out &= !bright(night, x, y); } }
+        std::array<int, 5> shift{}; std::vector<mk2art::Stand> stands;
+        for (size_t p = 0; p < 5; ++p) {
+            const auto& l = mk2art::kPlanes[p]; shift[p] = int(std::lround(narrow ? l.pace * 65 + l.narrow * float(at - 65) : l.pace * float(at)));
+            for (const int home : l.trunks) if (const int a = home - shift[p]; home && a > -60 && a < (narrow ? 400 : 534)) stands.push_back({int16_t(a), uint8_t(p)});
+        }
+        const auto got = mk2art::Moor(at - (narrow ? 65 : 0) + 7, stands, narrow, [](const mk2art::Stand& s) { return int(s.left); });
+        for (size_t p = 0; p < 5; ++p) if (std::any_of(stands.begin(), stands.end(), [&](const auto& s) { return s.plane == p; })) found &= got[p] == shift[p];
     }
-    check(found, "art: every plane of the Forest is where its trunks are drawn, in 16:9 and in 4:3"); check(still, "art: the Forest's lanterns do not look at the RAM's camera");
-    check(seen > 20 && follow, "art: a lantern burns at its trunk's side, wherever the plane stands"); check(hid && covered, "art: a nearer trunk covers a lantern"); check(gone && out, "art: a lantern whose trunk's side is behind another is out");
+    check(found, "art: every plane of the Forest is where its trunks are drawn, in 16:9 and in 4:3");
+    const auto& l = mk2art::kPlanes[2]; std::array<uint16_t, 18> r{}; r[2] = uint16_t(l.art); r[3] = uint16_t(l.art >> 16); r[4] = 10; r[5] = 20; r[6] = l.width; r[7] = l.height; r[12] = 256;
+    mk2art::Stands pages; mk2art::Note(pages, r, 0x8002, 3); mk2art::Note(pages, r, 0x8002, 3); r[7] ^= 1; mk2art::Note(pages, r, 0x8002, 3);
+    noted = pages[0].empty() && pages[1].size() == 1 && pages[1][0] == mk2art::Stand{13, 2}; check(noted, "art: a trunk's draw is noted once, on its clip's page; another size is another art");
 }
 // The Pit II's bottom: the fall drops the arena's palettes, and the spikes' own is its key.
 void art_at_the_pits_bottom() {
-    Board b; b.Mode(9); b.Palette(3, 0xffafc270, {0, 0x2108, 0x4210});
-    for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = i < 900 ? 0x0302 : 0x0301;
-    mk2::Scanout off(true), on(true); on.stages = 1u << (unsigned(mk2art::Stage::pit2) - 1); b.Frame(off); b.Frame(on);
-    check(on.presentation() != off.presentation() && on.pixels() == off.pixels(), "art: the Pit II's bottom takes its look by the spikes' palette");
+    Window window; window.Set(mk2art::kAll); Board b; b.Mode(9); b.Palette(3, 0xffafc270, {0, 0x2108, 0x4210}); b.Palette(4, 0xffa0aca0, {0, 0x2108});
+    for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = i < 900 ? 0x0302 : 0x0401;
+    mk2::Scanout on(true); on.stages = Bit(mk2art::Stage::pit2); b.Frame(on);
+    check(on.fighter_frame().dressing.stage.arena == mk5stage::kStages2 + unsigned(mk2art::Stage::pit2), "art: the Pit II's bottom is told by the spikes' palette");
 }
-// The scenery under a fighter (underlay and backdrop) is what the look gives there without him; he keeps his own colour. The
-// Wasteland's floor starts from today's colour, a mountain's kind comes from its art's box; slot 0x20 is the arena's key.
-// The Forest's floor (0xffa0) is drawn by the round, without the scenery's mark: his own draw's pen tells what lies under him.
+// The scenery under a fighter, layer and colour, is what is handed there without him; he keeps his own colour. The Forest's
+// floor (0xffa0) is drawn by the round, without the scenery's mark: his own draw's pen tells what lies under him, also when
+// his palette lies among the arenas', as a few fighters' do.
 void art_under_a_fighter() {
-    for (const bool wide : {false, true}) for (const uint32_t palette : {0xffaba700u, 0xffaba3c0u, 0xffa0aca0u}) {
-        const bool marked = palette != 0xffa0aca0u; std::array<std::vector<uint32_t>, 2> plain; std::array<uint32_t, 2> shown{}, under{}, behind{};
-        for (const bool fighter : {false, true}) for (const bool on : {false, true}) {
+    Window window; window.Set(mk2art::kAll);
+    for (const bool wide : {false, true}) for (const uint32_t palette : {0xffaba700u, 0xffaba3c0u, 0xffa0aca0u}) for (const uint32_t own : {0xffaeb000u, 0xffac0000u}) {
+        const bool marked = palette != 0xffa0aca0u; mk5stage::StagePass alone;
+        for (const bool fighter : {false, true}) {
             Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics; b.video.EnableFighters();
-            b.Palette(0x20, marked ? 0xffaba3c0 : 0xffabb2d0, {0, 0x2108}); b.Palette(0x21, palette, {0, 0x2108, 0x4210}); b.video.palette_ram[0x103] = 0x7c00;
+            b.Palette(0x20, marked ? 0xffaba3c0 : 0xffabb2d0, {0, 0x2108}); b.Palette(0x21, palette, {0, 0x2108, 0x4210}); b.Palette(1, own, {0, 0, 0, 0x7c00});
             for (size_t i = 1024; i < 1536; ++i) b.video.vram[i] = 0x2102;
             if (marked) b.video.CopyBackdrop(1024, 512, true);
-            b.video.shapes[0].push_back({int16_t(480), uint16_t(0), uint8_t(5), false, false});
             constexpr uint32_t slot = 0x0102d6f0; b.video.BindFighter(slot); auto& dma = b.video.dma_registers;
-            dma[4] = dma[17] = 510; dma[5] = dma[12] = dma[13] = 2; dma[6] = dma[7] = 1; dma[9] = 3; b.video.dma_palette = 0x0100;
+            dma[4] = dma[17] = 510; dma[5] = dma[12] = dma[13] = 2; dma[6] = dma[7] = 1; dma[9] = 2; b.video.dma_palette = 0x2100; b.video.StartDma(0x800c, b.board, {}); dma[9] = 3; b.video.dma_palette = 0x0100;
             if (fighter) b.video.StartDma(0x800c, b.board, {}, false, b.video.FighterGeneration(slot));
-            mk2::Scanout s(true); if (wide) s.EnableWidePresentation(); if (on) s.stages = mk2art::kAll; b.Frame(s, 0x20);
-            const auto& f = wide ? s.wide_fighter_frame() : s.fighter_frame(); const auto& p = wide ? s.wide_presentation() : s.presentation();
-            if (!fighter) { plain[on] = p; continue; }
+            mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation(); b.Frame(s, 0x20); b.Frame(s, 0x20);
+            const auto& f = wide ? s.wide_fighter_frame() : s.fighter_frame(); const auto& p = wide ? s.wide_presentation() : s.presentation(); const auto& stage = f.dressing.stage;
+            if (!fighter) { alone = stage; check(stage.arena != 0, "art: the stage is handed to the window"); continue; }
             const size_t at = size_t(std::find(f.covered.begin(), f.covered.end(), 1) - f.covered.begin());
             check(f.serial && at < p.size() && (p[at] & 0xffffff) == (mk2::ExpandRgb555(0x7c00) & 0xffffff), "art: a fighter keeps his own colour");
-            if (at >= p.size()) return;
-            shown[on] = plain[on][at] & 0xffffff; under[on] = f.underlay[at]; behind[on] = marked ? f.backdrop.at(at) : 0;
+            if (at >= p.size() || at >= alone.kinds.size()) { check(false, "art: the fighter is in the picture"); return; }
+            check((stage.kinds.at(at) & 15) == (alone.kinds[at] & 15) && (stage.kinds.at(at) & 15) == (marked ? mk2art::LayerOf(mk2art::Stage::wasteland, palette, 2) : uint8_t(mk2art::kFloorL)) &&
+                  (stage.colours.at(at) & 0xffffff) == (alone.colours[at] & 0xffffff), "art: the scenery under a fighter is the one drawn there");
         }
-        check(shown[1] != shown[0] && under == shown && (!marked || behind[1] == (mk5stage::scenery | shown[1])), "art: the scenery under a fighter takes the look");
     }
 }
 // What lies under a fighter or his shadow is the last scenery drawn there, whatever is drawn beside it or over it since: a shadow
@@ -542,23 +252,6 @@ void floor_blood() {
     check(depth(one, 40, 23) > 90 && depth(one, 30, 23) < depth(one, 40, 23) && depth(one, 60, 23) < 14 && depth(one, 5, 5) == 0, "blood: a mound that thins out");
     check(depth(two, 40, 23) == std::min(255u, 2 * depth(one, 40, 23)) && depth(part, 40, 23) == depth(one, 40, 23) / 2, "blood: two lie deeper, one half fallen shallower");
     check(depth(edge, 0, 39) > 0, "blood: a splash across the picture's corner");
-}
-// In the scanout: off, not a pixel differs; on, the arena's scenery takes it over the presentation alone.
-void art_in_the_scanout() {
-    for (const bool wide : {false, true}) {
-        Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics;
-        b.Palette(0x21, 0xffaba3c0, {0, 0x2108, 0x4210}); for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102;
-        if (wide) {   // the whole line drawn in the layer too: its margins are the layer's
-            constexpr size_t W = mk5wide::kLayerWidth; b.video.EnableWide(); std::fill_n(b.video.wide.pens.begin() + W, W, uint16_t(0x2102));
-            b.video.wide.Draw(mk5wide::Kind::shadow, 0, int(W)); for (size_t c = 0; c < W; ++c) b.video.wide.Stamp(W + c);
-        }
-        mk2::Scanout off(true), on(true), none(true); on.stages = mk2art::kAll; none.stages = mk2art::kAll & ~(1u << (unsigned(mk2art::Stage::wasteland) - 1));
-        for (auto* s : {&off, &on, &none}) { if (wide) s->EnableWidePresentation(); b.Frame(*s); }
-        const auto shown = [&](const mk2::Scanout& s) { return wide ? s.wide_presentation() : s.presentation(); };
-        check(shown(none) == shown(off) && on.pixels() == off.pixels(), "art: another arena's bit, and the arcade's own frame, change nothing");
-        check(shown(on).front() != shown(off).front() && shown(on).back() != shown(off).back() && shown(on)[shown(on).size() / 2] != shown(off)[shown(off).size() / 2],
-              "art: the Wasteland's bit gives its look, the margins too");
-    }
 }
 }
 
@@ -585,7 +278,7 @@ void undone_frame() {
     mk5stage::gpu_stages = was;
 }
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
+    try { arcade_in_reserve(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); forest_planes(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

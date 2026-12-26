@@ -39,6 +39,10 @@ template<class A> void Fields(A& a, Scanout& s) {
     a(s.pens, s.frame, s.last_partial_scan, s.frames, s.lines, s.fighter_work, s.fighters, s.backdrop_pens, s.backdrop,
       s.presentation_pens, s.presentation_floor_pen, s.presentation_floor, s.presentation, s.look_arena, s.look_sky);
     s.WideFields(a);
+    if (a.snapshot) {   // what one frame leaves the next beyond the save state: a frame undone (F6) gives it back
+        auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_);
+        if constexpr (A::reading) live = s.kept_; else s.kept_ = live;
+    }
 }
 template<class A> void Fields(A& a, DmaSource& s) { a(s.producer, s.list, s.scroll, s.routine, s.object, s.appender, s.bound); }
 template<class A> void Fields(A& a, DmaQueue& q) { a(q.list, q.scroll, q.routine, q.direct, q.staged, q.appended); }
@@ -47,7 +51,13 @@ template<class A> void Fields(A& a, ObjectBinder& o) { a(o.bound, o.effect_paren
 template<class A> void Fields(A& a, FloorBlood::Staged& s) { a(s.x, s.y, s.flip); }
 template<class A> void Fields(A& a, FloorBlood::Pass& p) { a(p.cursor, p.page, p.camera, p.clip_start, p.clip_end, p.shown); }
 template<class A> void Fields(A& a, FloorBlood::Stain& s) { a(s.colors, s.pen, s.floor); }
-template<class A> void Fields(A& a, FloorBlood& f) { a(f.staged, f.stains, f.layer, f.pens, f.floor, f.pass); }
+template<class A> void Fields(A& a, FloorBlood& f) {
+    a(f.staged, f.stains, f.layer, f.pens, f.floor, f.pass);
+    if (a.snapshot) {   // a frame undone (F6) gives the painted stages' blood back
+        auto live = std::tie(f.pools, f.beyond, f.liquid);
+        if constexpr (A::reading) live = f.kept; else f.kept = live;
+    } else if constexpr (A::reading) { for (auto& p : f.pools) p.clear(); f.beyond.clear(); }   // another fight's
+}
 template<class A> void Fields(A& a, DmaLayers& l) {
     a(l.queue, l.objects, l.stored, l.under, l.cls, l.fighters, l.draws, l.pixels, l.cpu_words, l.bound_draws, l.now,
       l.token, l.cpu_begin, l.cpu_end, l.blood);

@@ -161,7 +161,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
         for(auto it=o.shadow_journal.rbegin();it!=o.shadow_journal.rend();++it)o.out.main_ram[it->first]=it->second;
         o.shadow_journal.clear();std::tie(s.a,s.b,s.status)=shadow_saved;s.next_pc=mk2::wide::kWalkStart;
         if(o.shadow_fault)o.out.video.margin_fault_pc=shadow_fault_pc;
-        if(o.shadow_fault){auto& w=o.out.video.wide;w.page_shift[w.page]=w.shift=0;w.page_whole[w.page]=w.whole=false;o.out.video.wide_vents[w.page].clear();}   // the real walk, mirrored: centred
+        if(o.shadow_fault){auto& w=o.out.video.wide;w.page_shift[w.page]=w.shift=0;w.page_whole[w.page]=w.whole=false;}   // the real walk, mirrored: centred
         o.shadow=false;shadow_skip=true;o.out.video.margin_faults+=o.shadow_fault;
         o.out.video.wide_walk_drawn=!o.shadow_fault;   // else the real walk's DMAs are mirrored too
     };
@@ -281,7 +281,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
         else if(instruction_pc==mk2::wide::kPoolReset[0]||instruction_pc==mk2::wide::kPoolReset[1]){o.out.video.margin_streamer=false;o.out.video.wide_moving.clear();}   // every object is freed: no flight goes on
         if(instruction_pc==mk2::wide::kQueueReset){   // the frame's queue reset: its page as VRAM holds it
             const unsigned page_row=o.out.main_ram[(mk2::wide::kPageOrigin-0x01000000)/16+1]&0x1ff;
-            o.out.video.StartVents(page_row);
+            o.out.video.StartPage(page_row);
             if(o.out.video.WideEnabled())o.out.video.StartWideFrame(page_row);
         }
         if(instruction_pc==mk5hitbox::kMk2.strike_pc)mk5hitbox::Strike(mk5hitbox::kMk2,s.a.data(),o.out.main_ram);   // training mode, read-only

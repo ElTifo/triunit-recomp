@@ -1251,6 +1251,7 @@ struct Mk5Window::Impl {
             if(stage.arena==mk5select::kArena)mk5select::Lift(frame.fighters,frame.width);
             if(mk5select::Is(stage.arena))select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
             frame.scaled.clear();frame.over.resize(1);
+            mk5presentation::HideBeside(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width);
             mk5presentation::SceneOver4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.actors?&frame.fighters:nullptr,chosen,frame.over[0]);
         }
         else if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled,chosen);

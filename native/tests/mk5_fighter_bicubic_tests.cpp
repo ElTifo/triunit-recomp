@@ -212,8 +212,16 @@ static void painted_stage_test(){
     if(sent>=60*texture.size())throw std::runtime_error("The empty parts over a painted stage were sent");
 }
 
+static void hidden_scenery_test(){
+    constexpr unsigned W=5,H=4;mk5stage::StagePass stage;stage.kinds.assign(W*H,3);stage.kinds[4]|=mk5stage::kStageFront;stage.kinds[11]|=mk5stage::kStageFront;stage.kinds[12]|=mk5stage::kStageFront;
+    std::vector<uint32_t> c(W*H,1);c[4]=7;c[11]=8;c[12]=9;mk5presentation::HideBeside(stage,c,W);
+    if(c!=std::vector<uint32_t>{1,1,1,7,7, 1,8,9,1,7, 8,8,9,9,1, 1,8,9,1,1})throw std::runtime_error("The scenery hidden beside a pixel over the stage keeps its colour, or a row's end reached the next");
+    stage.kinds.assign(6,3);stage.kinds[0]|=mk5stage::kStageFront;stage.kinds[4]|=mk5stage::kStageFront;c={7,1,1,1,8,1};mk5presentation::HideBeside(stage,c,3);
+    if(c[1]!=7)throw std::runtime_error("Between two pixels over the stage, the hidden one took the colour below, not the one on its left");
+}
+
 int main(int argc,char**){
-    painted_stage_test();
+    painted_stage_test();hidden_scenery_test();
     try{
         using namespace mk5presentation;
         const auto first=pose(0,1,7,5,3),second=pose(4,2,4,6,11);
