@@ -68,30 +68,26 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.46.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.46.0), the latest release**
+**[v0.47.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.47.0), the latest release**
 
-- **Mortal Kombat 3 has its own painted select screen (Remastered):** marble
-  slabs in a steel frame, over a floor that reflects them, with the players'
-  cursors as tubes of light.
-- **A pause key in the three games:** <kbd>P</kbd>, or the right stick pressed
-  in. The fight stops between two frames, with PAUSED in the game's own
-  letters, and goes on from the same point. Both can be changed in
-  *Settings > Controls*.
-- **Mortal Kombat's sound board, down to its filters (Arcade Original):** the
-  FM music, the voices and the effects go through the low-pass filters and the
-  mixer of the arcade's sound board. In both editions the music chip's timing
-  is closer to the hardware's, and so is the tempo of the music.
-- **Noob's Dorfen is painted too, and the Balcony was painted again**
-  (Mortal Kombat 3).
-- **Floor blood takes the colour of each arena's floor**, in the three games.
-
-Save states of Mortal Kombat made by v0.45.0 or earlier do not load in this
-version. High scores and settings are kept.
+- **Hi-Res Art draws the fighters about five times faster on Windows:** 0.12 to
+  0.16 s a pose, from 0.75 s (RTX 4070 Ti SUPER). Its progress has a page of its
+  own, with a card for each game, and each game's **HI-RES** is released when its
+  first queue ends.
+- **A much lighter app:** standing still it takes 2% of a processor core and 1%
+  of the graphics card, from 19% and 30% (measured on the same PC).
+- **The app never closes a game.** Close the app while you play and it waits,
+  minimized, until you close the game.
+- **Options that do nothing say so,** on their own row: the picture filters in
+  the Remastered edition, for example.
+- **Shang Tsung claps wherever the fight ends** in the Throne Room (Mortal
+  Kombat, Remastered), and the word PAUSED is smaller in the three games.
 
 **Earlier releases**
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.46.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.46.0) | A painted select screen in Mortal Kombat 3. A pause key in the three games. Mortal Kombat's sound board down to its filters. Noob's Dorfen and the Balcony painted. Save states of Mortal Kombat made before it do not load. |
 | [**v0.45.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.45.0) | All ten arenas of Mortal Kombat II and all eleven of Mortal Kombat 3 drawn by the graphics card; five of Mortal Kombat drawn again. A painted select screen in Mortal Kombat II. Wet blood lit by each arena. Run-ahead costs less and stays on. Smoother fights in Mortal Kombat 3, fewer sound gaps, and no more cut across the screen with VRR. |
 | [**v0.44.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.44.0) | Mortal Kombat's select screen carved in stone and its first arenas painted by the graphics card. Steadier motion at high refresh rates. The painting adapts to weaker graphics cards. |
 | [**v0.43.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.43.0) | The games open faster on Windows from the second start on (Mortal Kombat II and 3: from about 6 s to 0.7 s, measured here), with a loading screen. |
@@ -194,8 +190,8 @@ longer.
 
 - **The game never runs a network.** A pose without a picture is drawn as
   before and left in `fighters_8x/<game>/pending`. While no game is running,
-  the app draws the pending poses in the background (about 1 second a pose
-  on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
+  the app draws the pending poses in the background (0.12 to 0.16
+  seconds a pose on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
   longer without a GPU); the game shows a
   pose at 8x from the next session on. The poses seen in the most frames of
   your sessions are drawn first, so what you play most turns 8x soonest, and
@@ -203,11 +199,11 @@ longer.
   in fewer than 3 frames, over all your sessions, is not drawn until it is
   seen more.
 - **The work is paused, never lost.** Starting a game or closing the app
-  pauses it, and the app takes it up again when it opens. A panel on the
-  **Play** page shows the share of what you played that is already 8x, the
-  poses left and the time estimated; its **PAUSE** button stops the drawing
-  until you press **RESUME**, even across app sessions, and the panel leaves
-  shortly after the last pose is drawn. Closing the app while poses are being
+  pauses it, and the app takes it up again when it opens. *GAME >
+  Hi-Res Art* shows what is being built, the time estimated and, for each game,
+  the poses built and left; its **PAUSE** button stops the drawing until you
+  press **RESUME**, even across app sessions. A game's **HI-RES** is released
+  when its first queue ends; new poses after that do not lock it again. Closing the app while poses are being
   drawn asks whether to finish them first: the app then waits minimized and
   closes by itself.
 - **Disk and memory are bounded.** The pictures (about 200 KB a pose) grow
