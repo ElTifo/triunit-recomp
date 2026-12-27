@@ -20,8 +20,9 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#whats-new">What's new</a> ·
   <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick start</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="#the-app-triunitexe">The app</a> ·
   <a href="#build-a-game-from-the-command-line">Command line</a> ·
@@ -37,9 +38,27 @@
 ## Overview
 
 TriUnit Recomp is a set of tools that turns the program of a 1990s arcade
-board into native C++ for Windows, Linux and macOS. It covers three board families built on the
-**TMS34010** graphics processor (Y-Unit, T-Unit and Wolf Unit), with their sound
-hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
+board into native C++ for Windows, Linux and macOS. It covers three board
+families built on the **TMS34010** graphics processor (Y-Unit, T-Unit and Wolf
+Unit), with their sound hardware (**ADSP-2105 DCS**, **6809** sound board,
+**YM2151**, **OKI ADPCM**).
+
+Three games are ready to build and play from your own ROM files, each in two
+editions: **Arcade Original**, the board's own picture and sound, and
+**Remastered**, with arenas painted by your graphics card, widescreen, 8x
+fighters, HDR and a studio master of the sound. The rules, the timing and the
+voices are the arcade's in both.
+
+| | |
+|---|---|
+| 🎨 **29 painted arenas** | Every arena of the table below is drawn by the graphics card at your screen's own resolution, with its own light, shadows, reflections and weather, in 4:3 and widescreen. |
+| 🪨 **New select screens** | Carved stone by torchlight, bronze medals on a stone wall, marble and steel: one for each game, with the arcade's choices, timing and buttons. |
+| 🥋 **Hi-Res Art** | Fighters at eight times the arcade's size, made on your machine from the poses you play and held to the arcade's own pixels. |
+| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, HDR with glowing light, VRR, high refresh, CRT presets, ScaleFX, CAS, SMAA and a TV frame. |
+| 🔊 **Two kinds of sound** | The board's sound as the arcade plays it, or the same sound mastered in stereo, in real time. |
+| 🎮 **Made to be played** | Save states, pause, run-ahead (one frame less input lag), training mode with the game's own hit boxes, arcade sticks, your own music. |
+| ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled on your machine into an executable for your system. The board's hardware is modelled in the project's own C++. |
+| 🔒 **Local and verifiable** | The games are built on your machine, every ROM file is checked against a manifest, and the output is checked against pinned digests. |
 
 > [!IMPORTANT]
 > The repository contains **only tools**: decoders, generators, hardware models
@@ -47,14 +66,423 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 > your machine, from ROM files you own, by a static recompilation done locally
 > from your ROM.
 
-| | |
-|---|---|
-| ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled on your machine into an executable for your system (Windows, Linux or macOS). The board's hardware is modelled in the project's own C++. |
-| 🕹️ **Two editions per game** | *Arcade Original* keeps the arcade's image and audio; *Remastered* adds presentation options. Rules, timing, voices and effects are the same in both. |
-| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (VRR on Windows; HDR on Windows and macOS). |
-| 🔊 **Studio sound** | Remastered masters the board's own sound in stereo, in real time: rebuilt treble, equalizer, stereo width and a short room. Nothing is replaced. |
-| 🎮 **Made to be played** | Save states, run-ahead (one frame less input lag), training mode with the game's own hit boxes, arcade sticks, your own music. |
-| 🔒 **Local and verifiable** | Nothing is downloaded. Every ROM file is checked against a manifest, and the generated output is checked against pinned digests. |
+## What's new
+
+**In the source, for the next release**
+
+- **Mortal Kombat 3 has its own painted select screen (Remastered):** marble
+  slabs in a steel frame, over a floor that reflects them, with the players'
+  cursors as tubes of light.
+- **A pause key in the three games:** <kbd>P</kbd>, or the right stick pressed
+  in. The fight stops between two frames, with PAUSED in the game's own
+  letters, and goes on from the same point. Both can be changed in
+  *Settings > Controls*.
+- **Mortal Kombat's sound board, down to its filters (Arcade Original):** the
+  FM music, the voices and the effects go through the low-pass filters and the
+  mixer of the arcade's sound board. In both editions the music chip's timing
+  is closer to the hardware's.
+- **Noob's Dorfen is painted too, and the Balcony was painted again**
+  (Mortal Kombat 3).
+- **Floor blood takes the colour of each arena's floor**, in the three games.
+
+Save states of Mortal Kombat made by v0.45.0 or earlier do not load in this
+version. High scores and settings are kept.
+
+**Recent releases**
+
+| Release | Highlights |
+|---------|------------|
+| [**v0.45.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.45.0) | All ten arenas of Mortal Kombat II and all eleven of Mortal Kombat 3 drawn by the graphics card; five of Mortal Kombat drawn again. A painted select screen in Mortal Kombat II. Wet blood lit by each arena. Run-ahead costs less and stays on. Smoother fights in Mortal Kombat 3, fewer sound gaps, and no more cut across the screen with VRR. |
+| [**v0.44.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.44.0) | Mortal Kombat's select screen carved in stone and its first arenas painted by the graphics card. Steadier motion at high refresh rates. The painting adapts to weaker graphics cards. |
+| [**v0.43.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.43.0) | The games open faster on Windows from the second start on (Mortal Kombat II and 3: from about 6 s to 0.7 s, measured here), with a loading screen. |
+| [**v0.39.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.39.0) to [**v0.42.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.42.0) | The first new looks for the arenas of the three games, the base of today's painted ones. Fewer stutters in widescreen and with the fighters at 8x. |
+| [**v0.38.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.38.0) | macOS and Linux get the filters, the CRT presets, the TV frame and the Remastered pictures. On the Mac also HDR (EDR), Hi-Res Art with Core ML and a CoreAudio output. |
+| [**v0.37.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.37.0), [**v0.37.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.37.1) | Mortal Kombat II builds about four times faster. The arcade adjustments open before the first start. The games' settings appear in RecompLauncher. |
+| [**v0.35.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.35.0) | Linux and macOS versions, and a self-check of every compiled game at the end of its setup. |
+
+Every release, with its fixes and known issues:
+[Releases](https://github.com/macielrecomp/triunit-recomp/releases).
+
+## Features
+
+### What each game has
+
+| | Mortal Kombat | Mortal Kombat II | Mortal Kombat 3 |
+|---|:---:|:---:|:---:|
+| Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
+| Arenas painted by the graphics card (Remastered) | 7 | 10 | 12 |
+| Painted select screen (Remastered) | ✅ | ✅ | ✅ |
+| Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
+| HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
+| Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
+| Floor blood that stays, lit by the arena (Remastered) | ✅ | ✅ | ✅ |
+| Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
+| HDR with glowing light | ✅ | ✅ | ✅ |
+| Video filters, CRT presets, TV frame | ✅ | ✅ | ✅ |
+| Save states, pause, run-ahead, training mode | ✅ | ✅ | ✅ |
+| Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
+| Your own music (Remastered) | ✅ | ✅ | — |
+
+### What each system has
+
+| | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|
+| The three games, both editions | ✅ | ✅ | ✅ |
+| Remastered pictures, filters, CRT presets, TV frame | ✅ | ✅ | ✅ |
+| Hi-Res Art | GPU (DirectML) | GPU (Core ML) | processor |
+| High refresh, V-Sync | ✅ | ✅ | ✅ |
+| HDR | HDR10 | EDR | — |
+| VRR (G-Sync / FreeSync) | ✅ | — | — |
+| Graphics | Direct3D 12 | Metal | Vulkan |
+
+What was tested on each system: [Linux and macOS](#linux-and-macos).
+
+### Painted arenas (Remastered)
+
+The scenery is drawn again by the graphics card, at the resolution of your
+screen, over the arena the game itself moves: the camera, the fighters, the
+shadows and every event stay the arcade's. Skies move, water and wet floors
+mirror the scene, torches and lava light what is around them, and in HDR their
+light goes past paper white.
+
+| Game | Arenas |
+|------|--------|
+| **Mortal Kombat** | Courtyard (a full moon, incense, a crowd that claps) · Palace Gates (a misty morning, red maples, a floor that mirrors them) · Warrior Shrine · The Pit (a storm over the bridge) · Throne Room (black lacquer and gold under silk lanterns) · Goro's Lair (dark water, red eyes that blink in the tunnels) · Test Your Might |
+| **Mortal Kombat II** | Dead Pool · Kombat Tomb · Wasteland · The Tower (storm clouds with lightning) · Living Forest (mist between great trunks at night) · Armory · The Portal · Kahn's Arena · The Pit II, with its stage fatality · Goro's Lair |
+| **Mortal Kombat 3** | Subway · Street · Bank · Rooftop · Balcony · Bridge · Soul Chamber · Belltower · Temple · Graveyard · The Pit 3, with its fall · Noob's Dorfen. The uppercuts that lead from one arena to another are painted too. |
+
+- **It adapts to the graphics card.** When a card takes too long, the arena is
+  painted at a lower internal resolution and goes back up when there is room.
+  On a card too slow for the lowest one, and until an arena's shaders are
+  ready, the arcade's scenery is shown, in widescreen too.
+- **Each arena can be switched off.** `darkstages` under `[Video.Remastered]`
+  in each game's `launcher.ini` holds one bit an arena, in the game's order:
+  2047 is all of them (the default), 0 is the arcade's scenery. In Mortal
+  Kombat 3, 2043 is all but the Bank, the third.
+
+### Select screens, HUD and text (Remastered)
+
+- **Select screens.** Mortal Kombat's is a cracked stone slab by torchlight;
+  Mortal Kombat II's a stone wall with bronze medals and gold letters; Mortal
+  Kombat 3's marble slabs in a steel frame. They show wherever the game asks
+  for a fighter: the first match, the continue, and a second player joining in.
+  The portraits take their Hi-Res Art pictures when these are ready.
+- **HUD and text at 8x.** The fight's HUD and the text of the game's screens
+  are drawn at 8x from the game's own letters and bars, in a refined style.
+
+### Floor blood that stays (Remastered)
+
+In the three games the blood splashes stay on the arena floor for the whole
+fight, wet and lit by the arena, and are cleared when a new fight starts (in
+Mortal Kombat 3 also when the fight moves to another arena). They dim with the
+arena when it fades or darkens.
+
+### Hi-Res Art: fighters at 8x (Remastered, optional)
+
+In the Remastered edition the fighters can be drawn from pictures eight times
+the arcade's size, made on your machine from the poses the game shows
+(**HI-RES** under the cabinet on the Play page, or *GAME > Hi-Res Art > Fighters
+at 8x*; off by default). Two image networks
+enlarge each pose and the result is then held to two rules against the
+arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
+value leaves the range of that pixel's neighbourhood. The networks only choose
+where an outline passes inside each original pixel; they cannot add a shape or
+a colour. It is a presentation layer: the game's state, rules and timing do
+not change. The networks run on the GPU through DirectML on Windows and Core ML
+on macOS (Apple silicon), and on the processor on Linux, where a pose takes far
+longer.
+
+- **The game never runs a network.** A pose without a picture is drawn as
+  before and left in `fighters_8x/<game>/pending`. While no game is running,
+  the app draws the pending poses in the background (about 1 second a pose
+  on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
+  longer without a GPU); the game shows a
+  pose at 8x from the next session on. The poses seen in the most frames of
+  your sessions are drawn first, so what you play most turns 8x soonest, and
+  the queue starts with the game selected in the app. A pose the game showed
+  in fewer than 3 frames, over all your sessions, is not drawn until it is
+  seen more.
+- **The work is paused, never lost.** Starting a game or closing the app
+  pauses it, and the app takes it up again when it opens. A panel on the
+  **Play** page shows the share of what you played that is already 8x, the
+  poses left and the time estimated; its **PAUSE** button stops the drawing
+  until you press **RESUME**, even across app sessions, and the panel leaves
+  shortly after the last pose is drawn. Closing the app while poses are being
+  drawn asks whether to finish them first: the app then waits minimized and
+  closes by itself.
+- **Disk and memory are bounded.** The pictures (about 200 KB a pose) grow
+  while the disk has more than 10 GB free; below that no more are drawn and
+  nothing is deleted. A game keeps at most 512 MB of pictures in memory.
+- **It needs files that are not part of this project.** **PREPARE HI-RES ART**
+  on *GAME > Hi-Res Art* (or, in a terminal,
+  `python tools/setup/setup.py --fighters-8x`) needs Python 3.12 or 3.13 (the
+  tool's packages are fixed versions; with a newer Python installed, use
+  `py -3.13` in the terminal): it lists what it will fetch
+  and, only after you press **CONFIRM** (in the terminal, type `YES`), puts the Python packages of the tool (from
+  PyPI) in an environment of its own, `fighters_8x/python`, and fetches the
+  two Real-ESRGAN weight files from their author's release pages, kept only if
+  their SHA-256 is the expected one. See
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The folder
+  `fighters_8x/` stays on your machine.
+
+### Widescreen 16:9 (Remastered)
+
+Mortal Kombat, Mortal Kombat II and Mortal Kombat 3 can fill a 16:9 screen
+(**WIDE** under the cabinet on the Play page, or *GAME > Display & HDR > Screen:
+Wide*, Remastered edition; off by default,
+which keeps the arcade's 4:3).
+
+On a screen that is not 16:9 the picture keeps its shape and is centred. A
+television driven at 4096×2160 instead of its 3840×2160 shows a black strip on
+each side: choose 3840×2160 in Windows, or pick *Screen: Stretch*, which
+stretches the picture over the whole screen (the launcher has the same choice in
+*Settings > General > Launcher window: Stretched*). The Phosphor preset
+keeps its whole-line raster and is not stretched.
+
+- **Drawn by the game itself.** The picture gains 67 columns on each side,
+  filled with what the game draws there: scenery, fighters, projectiles and
+  blood, each layer with its own parallax. Nothing is stretched, mirrored or
+  repeated (the soft sides below apart), and the pixel's shape does not change.
+- **The game does not change.** Frames, RAM, cycles and audio are identical
+  with widescreen on and off. With the arcade's scenery, the 400 centre columns
+  are the arcade's picture away from an arena's ends.
+- **Full to the edges.** At an arena's end the wide picture stops with the
+  arena's art, so the sides stay full; far backdrops stop at their own ends.
+  In Mortal Kombat 3 a far backdrop the size of the 4:3 screen (a skyline, a
+  sky) goes on to the edges: its own picture mirrored about its end, shown
+  sharp, pixel by pixel, and dimmed toward the screen's edge.
+
+<details>
+<summary><strong>How each part of the picture reaches the edges</strong></summary>
+
+- **Narrow layers go on to the edges.** A far layer whose art is narrower than
+  the wide picture (a sky, a wall) has each of its lines continued to the
+  screen's edge in the line's own colours, under whatever passes in front of
+  it. Bars on a plane that stands still (the subway's rails in Mortal Kombat 3)
+  go on to the edge too.
+- **Far planes move at an even pace.** Each far plane scrolls steadily from
+  one wall of the arena to the other: at a wall the wide picture is the
+  arcade's picture at that wall with more arena beside it, and no plane stops
+  early or runs out of art on the way. Since v0.20.0 in Mortal Kombat 3 too:
+  the wall behind the fighters no longer slows to a stop near an arena's end
+  while the floor goes on, so the floor does not seem to slide against it.
+- **Backdrops fixed to the screen keep their edge (Mortal Kombat).** A far
+  picture the arcade never scrolls and that starts at one edge of its screen
+  (the Courtyard's mountain, and since v0.19.1 the mountain under the bridge
+  over the pit) starts at the same edge of the wide picture.
+- **The floor stays under the fighters (Mortal Kombat II).** At an arena's end
+  the floor, its stains and the fighters' shadows keep their place under the
+  wide picture.
+- **Flying objects cross the whole picture (Mortal Kombat II).** Objects that
+  fly across a far plane (the dragons of the red-sky arena) go from one edge of
+  the wide picture to the other, instead of appearing or stopping inside it.
+- **The ring of clouds (Mortal Kombat).** The clouds over the pit go around in
+  the sides too: none pops up or vanishes there.
+- **The sky stays the sky.** Where an arena's sky is the page's own background,
+  it goes on into the sides whatever happens on screen: diagonal jumps from
+  wall to wall, the life bars, a roof.
+- **Fast scrolling.** Scenery that enters the arcade's screen is shown at once,
+  without the short gap the arcade leaves at the edge of its 4:3 picture.
+- **Menus.** Screens without an arena (menus, story and biography pictures, the
+  power-on screen) get soft sides in the colour of the picture's own edge. The
+  painted select screens fill the whole picture.
+- **Scenery the game moves by hand (Mortal Kombat 3).** The passage from one
+  arena to the next after an uppercut, and a stage finishing move that scrolls
+  the arena away, are built by the game for its 4:3 screen only. With the
+  arcade's scenery those moments get the same soft sides: no black block, no
+  leftover piece of art.
+- **The match's end.** The picture stays where the fight ended while the next
+  screen is drawn over it, also at an arena's end. Mortal Kombat's continue
+  screen keeps the fight's last picture; Mortal Kombat II's is centred.
+- **A scene the game cuts short.** When the game ends a scene before its
+  picture is complete (the end of a demonstration shot in Mortal Kombat II),
+  the sides go with it: no leftover art beside the next picture.
+
+</details>
+
+How it works, its rules and its tests: [`docs/WIDESCREEN.md`](docs/WIDESCREEN.md).
+
+### HDR and glowing light
+
+- **HDR10 on Windows**, when Windows HDR is on (paper white and peak from
+  Windows or set by hand; highlight expansion in Remastered only).
+- **EDR on macOS**, when High Dynamic Range is on for the display (*System
+  Settings > Displays*): paper white is the system's SDR white and the peak
+  the display's headroom at the moment, so they follow the brightness.
+- **Glowing light (ARCADE colour, both editions).** Glowing parts of the
+  scenery and the projectiles (fireballs, ice, rings, lasers, energy blades,
+  explosions) rise above paper white.
+
+### Video filters and scaling
+
+| Area | Options |
+|------|---------|
+| Scaling | Fit 4:3 or integer scaling (auto, 2x, 3x, 4x, integer lines) |
+| Upscaling | Sharp pixels, bilinear, sharp bilinear, bicubic |
+| CRT presets | BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
+| Post-processing | ScaleFX edge reconstruction (adjustable strength), CAS adaptive sharpening, SMAA 1x, bilateral filter |
+| Color | Arcade (the default: the arcade monitor's curve; wider colour in HDR), original, warm; brightness |
+| Frame | A TV frame drawn in code (brushed-metal speaker panels with red neon trims), or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
+
+### Display
+
+- **V-Sync**, **VRR** (G-Sync / FreeSync, on Windows) or immediate
+  presentation.
+- **High refresh** shows the original frames at the desktop refresh rate (no
+  frame interpolation).
+- Fullscreen or window per edition; <kbd>Alt</kbd>+<kbd>Enter</kbd> switches.
+- **Screen** per game: the TV frame, plain 4:3 or
+  [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
+  of another shape.
+- The arcade runs at its own **54.7069** frames per second.
+- The game draws in the monitor's own pixels under Windows display scaling.
+- **Fast start on Windows.** From the second start on, the games open from
+  their stored shaders, with a loading screen until the first picture.
+
+### Controls
+
+- Per-player keyboard keys and controller buttons for every action
+  (*Settings > Controls*, shared by all games).
+- On Windows, XInput pads and DirectInput / HID arcade sticks (Raw Input); on
+  Linux and macOS, the controllers SDL3 recognizes as gamepads.
+- Opposite directions held together (SOCD) are neutral, as on an arcade lever,
+  or last input wins.
+
+| Default | Player 1 | Player 2 | Controller |
+|---------|----------|----------|------------|
+| Move | Arrows | <kbd>I</kbd> <kbd>K</kbd> <kbd>J</kbd> <kbd>L</kbd> | D-pad or left stick |
+| High punch / low punch | <kbd>A</kbd> / <kbd>Z</kbd> | <kbd>F</kbd> / <kbd>V</kbd> | <kbd>X</kbd> / <kbd>A</kbd> |
+| High kick / low kick | <kbd>D</kbd> / <kbd>X</kbd> | <kbd>H</kbd> / <kbd>B</kbd> | <kbd>Y</kbd> / <kbd>B</kbd> |
+| Block | <kbd>S</kbd> | <kbd>G</kbd> | <kbd>RB</kbd> / <kbd>RT</kbd> |
+| Run (Mortal Kombat 3) | <kbd>C</kbd> | <kbd>N</kbd> | <kbd>LB</kbd> / <kbd>LT</kbd> |
+| Coin / Start | <kbd>5</kbd> / <kbd>1</kbd> | <kbd>6</kbd> / <kbd>2</kbd> | Back / Start |
+| Pause | <kbd>P</kbd> | <kbd>P</kbd> | Right stick pressed in |
+
+<kbd>F5</kbd> saves the state, <kbd>F7</kbd> loads it, and <kbd>Esc</kbd>
+closes the game.
+
+- **Pause (all three games).** The game stops between two of its frames:
+  nothing moves, is lost or is read until you press the key again. The
+  <kbd>Pause</kbd> key of the keyboard always works too. When a
+  player's action uses the pause's key or button, the action wins.
+- **Run-ahead (off by default, all three games).** *Settings > Controls >
+  Run-ahead: 1 frame* shows the frame after the current one, run from an
+  in-memory state with the same inputs: one frame less input lag than the
+  arcade. While the controls do not change, that frame is the real next one
+  and is kept; when they do, it is undone and run again, at about twice the
+  CPU for that frame. The game itself, its audio and its CMOS are the same as
+  without it; when a frame does not fit (the audio queue starts to drain), it
+  turns itself off for that session (`"run_ahead":"stopped"` in the session
+  log).
+- **Training mode (off by default, all three games).** *Settings > Controls >
+  Training mode* draws over the image each player's input history (direction,
+  buttons, frames held) and the boxes the game itself tests: each fighter's
+  body box, built by the game's own strike-check rule, in blue, and every
+  attack box the strike check tests, in red. The overlay only reads the
+  game's memory and registers; the game runs exactly as without it.
+
+### Audio
+
+- The board's own sound program, recompiled like the game.
+- **Arcade Original** plays the board's sound in mono. In Mortal Kombat it goes
+  through a model of the sound board's own filters and mixer, from the
+  schematic's parts.
+- **Remastered** plays the same sound through a
+  [studio master in stereo](#studio-sound-remastered).
+- In Mortal Kombat and Mortal Kombat II, Remastered can play
+  [your own music](#your-own-music-custom_audio); a missing slot falls back to
+  the arcade's music.
+- Adjustable audio queue and per-game software volume. Balanced holds 60 ms
+  of sound ahead and returns to the longer reserve for the rest of the session
+  after an audio dropout; safe holds 140 ms.
+
+### Studio sound (Remastered)
+
+The sound boards of these games play in mono, and the DCS board of Mortal
+Kombat II and Mortal Kombat 3 has no treble above about 9 to 11 kHz. In
+Remastered, the board's mix goes through a mastering chain that runs inside
+the game, in real time:
+
+| Step | What it does |
+|------|--------------|
+| Reconstruction | Each source is brought to 48 kHz by a windowed sinc instead of the reference kernel, which loses treble and leaves images. |
+| Noise gate (DCS) | Lowers the sound board's own noise floor between sounds. |
+| Rebuilt treble (DCS) | Fills the band above the sound board's limit, up to 20 kHz, from the band just below it. |
+| Equalizer | More bass and presence, a little less of the low mids. |
+| Stereo width | Opens the mono mix to the sides; summed back to mono, the widening cancels. |
+| Short room | A small room behind the sound, low in the mix. |
+| Bus compression | Light 2:1 compression that follows the level of the programme. |
+
+- It is the sound your ROM produces: no sample, voice or music is replaced or
+  generated, and the timing of every sound is the arcade's.
+- Mortal Kombat's FM music already reaches 20 kHz, so it gets no gate and no
+  rebuilt treble, and a milder equalizer.
+- In Mortal Kombat 3 the board mixes music, voices and effects before the
+  output, so the chain takes the whole mix.
+- The chain adds about 12 ms to the sound of Mortal Kombat II and Mortal
+  Kombat 3 and under 1 ms to Mortal Kombat's.
+- Its state is part of the [save states](#arcade-adjustments-progress-and-save-states).
+- Arcade Original does not go through it.
+
+### Arcade adjustments, progress and save states
+
+- **Arcade adjustments (all three games).** Computer difficulty, the game's own
+  coinage presets (58 in Mortal Kombat and Mortal Kombat II, 61 in Mortal
+  Kombat 3), free play, and the cabinet's blood and violence DIP switches,
+  written to the game's own CMOS as its operator menu writes them, and Reset
+  high scores through the game's own routine. The adjustments open as soon as
+  the game is built, before its first start.
+- **Saved progress.** Each game keeps its own CMOS profile (settings and high
+  scores) between sessions, as the cabinet does.
+- **Save states (all three games, both editions).** <kbd>F5</kbd> saves the
+  whole machine and <kbd>F7</kbd> loads it, in memory and in
+  `saves/<game>/<program SHA-256>/`, one slot per edition; loading also brings
+  back the CMOS of that moment. A Remastered state of Mortal Kombat or Mortal
+  Kombat II keeps its video layers and music mix, and loads only with the same
+  music files in `custom_audio/<game>/`.
+- **Progress is written to the CMOS profile** only after a session the game
+  window showed (D3D12 on Windows, SDL_GPU on Linux and macOS) and that ended
+  at no translation frontier, in all three games;
+  otherwise the profile keeps its previous image.
+
+### Native C++ games
+
+Each game's program becomes C++ generated from your own ROM and compiled into
+an executable for your system on your machine. The board's hardware (TMS34010
+video, DCS ADSP-2105 / 6809 sound, CMOS, inputs) is modelled in the project's
+own C++. No emulator runs the game.
+
+The arcade shows a frame every 18.3 ms, and the work of each one has to fit in
+that time, with the Remastered layers on top of the game itself:
+
+- **The sound DSP's idle wait is skipped exactly (Mortal Kombat II, Mortal
+  Kombat 3)**, with its clocks and counts as if every instruction had run.
+- **Interrupts and the sound CPU's pauses leave the generated code by a plain
+  return (Mortal Kombat)**, not by a C++ exception hundreds of times a frame.
+- **Colours come from tables**, and the page clear and the wide frame are
+  handled in runs instead of pixel by pixel.
+- **These changes keep the game the same:** the frames and the sound samples
+  were compared with the ones from before.
+
+Finished frames are prepared apart from the one being shown, which keeps the
+motion steady at high refresh rates.
+
+## Editions
+
+The app (`triunit.exe`; `triunit` on Linux and macOS) offers the games whose
+setup has finished (a record in `generated/<game>/<sha256>/setup.json`), and
+accepts a game executable only by the SHA-256 that record holds. Each game has
+two modes:
+
+| | Arcade Original | Remastered |
+|---|---|---|
+| Image | The arcade's image; video filters stay optional | Painted arenas and select screen, HUD and text at 8x, widescreen 16:9, Hi-Res Art, floor blood that stays |
+| Audio | The board's audio as the arcade produces it, in mono; never reads `custom_audio/` | The same sound mastered in stereo; optional music supplied by you in Mortal Kombat and Mortal Kombat II |
+| Both | Video filters, CRT presets, TV frame, HDR, VRR, high refresh, save states, pause, run-ahead, training mode | The same |
+| Rules, timing, voices, effects | Arcade | Same as Arcade Original |
+
+`python tools/launcher/build.py` builds the app by hand (`--if-stale` skips an
+up-to-date build).
 
 ## Quick start
 
@@ -134,25 +562,24 @@ works and is reported as not tested.
 The setup checks each compiled game as on Windows (the
 [self-check](#build-a-game-from-the-command-line), step 7).
 
-The Linux and macOS game window (SDL_GPU: Metal on macOS, Vulkan on Linux)
-draws the picture from the same shaders as the Windows one: the filters (CRT,
-ScaleFX, CAS, SMAA, the bilateral filter), the TV frame, the Remastered stage
-at 4x, the HUD and text at 8x, Hi-Res Art (fighters at 8x) and your own TV frame
-picture, and on macOS HDR (EDR) with the glowing light of emissive parts. What it
-does not have yet: VRR, and HDR on Linux. A frame picture that cannot be used leaves the
-frame drawn in code there, and the game's log says why.
-
-The Remastered edition was checked on a Mac (Apple M4); widescreen and the
-Linux game window with the Remastered pictures have not been checked on a
-desktop yet.
+The game window (SDL_GPU: Metal on macOS, Vulkan on Linux) draws the picture
+from the same shaders as the Windows one: the painted arenas and select
+screens, the filters, the TV frame, the HUD and text at 8x, Hi-Res Art and your
+own TV frame picture, and on macOS HDR (EDR) with the glowing light. The
+[table of systems](#what-each-system-has) shows the differences. A frame
+picture that cannot be used leaves the frame drawn in code there, and the
+game's log says why.
 
 > [!NOTE]
-> **macOS was tested on a Mac** (Apple M4, macOS 27) from v0.38.0: the setup, the
+> **Tested on a Mac** (Apple M4, macOS 27) with v0.38.0: the setup, the
 > self-check and play of the three games, the filters, the Remastered pictures,
-> Hi-Res Art and HDR. The Linux build was checked in WSL (Ubuntu): the same
-> digests as Windows, the setup from the release asset and the self-check of the
-> three games; its game window's new work since v0.38.0 only by the CI. Logs and
-> **Copy report** from Linux desktops and other Macs are welcome in an issue.
+> Hi-Res Art and HDR. **Tested on Linux** in WSL (Ubuntu): the same digests as
+> Windows, the setup from the release asset and the self-check of the three
+> games. What came later, the painted arenas and select screens among it, is
+> written for both; the releases are built and tested by the CI there, and were
+> not yet seen in a game window. Logs and **Copy report** from Linux desktops
+> and Macs are welcome in
+> [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1).
 
 **macOS Gatekeeper.** The app is not signed with an Apple Developer ID, so
 macOS blocks it the first time. Either remove the quarantine from the unpacked
@@ -185,355 +612,10 @@ The digests that the generated output must reproduce are in
 [`tools/acceptance/manifest.json`](tools/acceptance/manifest.json) and
 [`tools/acceptance/generated.json`](tools/acceptance/generated.json).
 
-## Features
-
-### What each game has
-
-| | Mortal Kombat | Mortal Kombat II | Mortal Kombat 3 |
-|---|:---:|:---:|:---:|
-| Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
-| Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
-| Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
-| Stage looks (Remastered) | ✅ | ✅ | ✅ |
-| HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
-| Glowing light in HDR (Windows, macOS) | ✅ | ✅ | ✅ |
-| Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
-| Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
-| Video filters, CRT presets, TV frame | ✅ | ✅ | ✅ |
-| HDR: HDR10 on Windows, EDR on macOS | ✅ | ✅ | ✅ |
-| VRR (Windows) | ✅ | ✅ | ✅ |
-| Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
-| Your own music (Remastered) | ✅ | ✅ | — |
-| Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
-
-Rows marked *Windows* are not in the Linux and macOS release yet (see
-[Linux and macOS](#linux-and-macos)).
-
-### Native C++ games
-
-Each game's program becomes C++ generated from your own ROM and compiled into an
-executable for your system (Windows, Linux or macOS) on your machine. The board's hardware (TMS34010 video, DCS
-ADSP-2105 / 6809 sound, CMOS, inputs) is modelled in the project's own C++.
-No emulator runs the game.
-
-### Less work per frame
-
-The arcade shows a frame every 18.3 ms, and the game's thread has to finish
-each one in that time, with the Remastered layers, the widescreen picture and
-the studio master on top of the game itself. Since v0.12.0 that work takes
-about 20 to 35% less time in the three Remastered editions with widescreen on
-(measured without a window; Mortal Kombat II gains the most), which leaves
-more room before a frame is late or the sound stutters.
-
-- **The sound DSP's idle wait is skipped exactly (Mortal Kombat II, Mortal
-  Kombat 3).** Its clocks and counts come out as if every instruction had run.
-- **Interrupts leave the generated code by a plain return (Mortal Kombat).**
-  They used to leave it through a C++ exception, hundreds of times a frame.
-- **The sound CPU pauses without an exception (Mortal Kombat, since v0.19.0).**
-  The 6809 used to stop at the end of each slice of time by throwing one,
-  about 450 times a frame; fights now take about 13% less work per frame.
-- **Colours come from tables**, and the page clear and the wide frame are
-  handled in runs instead of pixel by pixel.
-- **Nothing else changes.** Each of these was accepted only with the same
-  frames and the same sound samples as before, compared frame by frame.
-
-### Widescreen 16:9 (Remastered)
-
-Mortal Kombat, Mortal Kombat II and Mortal Kombat 3 can fill a 16:9 screen
-(**WIDE** under the cabinet on the Play page, or *GAME > Display & HDR > Screen:
-Wide*, Remastered edition; off by default,
-which keeps the arcade's 4:3).
-
-On a screen that is not 16:9 the picture keeps its shape and is centred. A
-television driven at 4096×2160 instead of its 3840×2160 shows a black strip on
-each side: choose 3840×2160 in Windows, or pick *Screen: Stretch*, which
-stretches the picture over the whole screen (the launcher has the same choice in
-*Settings > General > Launcher window: Stretched*). The Phosphor preset
-keeps its whole-line raster and is not stretched.
-
-- **Drawn by the game itself.** The picture gains 67 columns on each side,
-  filled with what the game draws there: scenery, fighters, projectiles and
-  blood, each layer with its own parallax. Nothing is stretched, mirrored or
-  repeated (the soft sides below apart), and the pixel's shape does not change.
-- **The game does not change.** Frames, RAM, cycles and audio are identical
-  with widescreen on and off, and the 400 centre columns are the arcade's
-  picture away from an arena's ends.
-- **Full to the edges.** At an arena's end the wide picture stops with the
-  arena's art, so the sides stay full; far backdrops stop at their own ends.
-  In Mortal Kombat 3 a far backdrop the size of the 4:3 screen (a skyline, a
-  sky) goes on to the edges: its own picture mirrored about its end, shown
-  sharp, pixel by pixel, and dimmed toward the screen's edge.
-- **Narrow layers go on to the edges.** A far layer whose art is narrower than
-  the wide picture (a sky, a wall) has each of its lines continued to the
-  screen's edge in the line's own colours, under whatever passes in front of
-  it. Bars on a plane that stands still (the subway's rails in Mortal Kombat 3)
-  go on to the edge too.
-- **Far planes move at an even pace.** Each far plane scrolls steadily from
-  one wall of the arena to the other: at a wall the wide picture is the
-  arcade's picture at that wall with more arena beside it, and no plane stops
-  early or runs out of art on the way. Since v0.20.0 in Mortal Kombat 3 too:
-  the wall behind the fighters no longer slows to a stop near an arena's end
-  while the floor goes on, so the floor does not seem to slide against it.
-- **Backdrops fixed to the screen keep their edge (Mortal Kombat).** A far
-  picture the arcade never scrolls and that starts at one edge of its screen
-  (the Courtyard's mountain, and since v0.19.1 the mountain under the bridge
-  over the pit) starts at the same edge of the wide picture.
-- **The floor stays under the fighters (Mortal Kombat II).** At an arena's end
-  the floor, its stains and the fighters' shadows keep their place under the
-  wide picture.
-- **Flying objects cross the whole picture (Mortal Kombat II).** Objects that
-  fly across a far plane (the dragons of the red-sky arena) go from one edge of
-  the wide picture to the other, instead of appearing or stopping inside it.
-- **The ring of clouds (Mortal Kombat).** The clouds over the pit go around in
-  the sides too: none pops up or vanishes there.
-- **The sky stays the sky.** Where an arena's sky is the page's own background,
-  it goes on into the sides whatever happens on screen: diagonal jumps from
-  wall to wall, the life bars, a roof.
-- **Fast scrolling.** Scenery that enters the arcade's screen is shown at once,
-  without the short gap the arcade leaves at the edge of its 4:3 picture.
-- **Menus.** Screens without an arena (menus, story and biography pictures, the
-  select screen, the power-on screen) get soft sides in the colour of the
-  picture's own edge.
-- **Scenery the game moves by hand (Mortal Kombat 3).** The passage from one
-  arena to the next after an uppercut, and a stage finishing move that scrolls
-  the arena away, are built by the game for its 4:3 screen only. Those moments
-  get the same soft sides: no black block, no leftover piece of art.
-- **The match's end.** The picture stays where the fight ended while the next
-  screen is drawn over it, also at an arena's end. Mortal Kombat's continue
-  screen keeps the fight's last picture; Mortal Kombat II's is centred.
-- **A scene the game cuts short.** When the game ends a scene before its
-  picture is complete (the end of a demonstration shot in Mortal Kombat II),
-  the sides go with it: no leftover art beside the next picture.
-
-How it works, its rules and its tests: [`docs/WIDESCREEN.md`](docs/WIDESCREEN.md).
-
-### Floor blood that stays (Remastered)
-
-In Mortal Kombat, Mortal Kombat II and Mortal Kombat 3, the blood splashes
-stay on the arena floor for the whole fight and are cleared when a new fight
-starts (in Mortal Kombat 3 also when the fight moves to another arena). The
-stains dim with the arena when it fades or darkens. It is a presentation
-layer: the game's state, rules and timing do not change.
-
-### Stage looks, HUD and text at 8x, glowing light (Windows)
-
-- **Stage looks (Remastered).** Some arenas get a sky, a light or colours of
-  their own, chosen pixel by pixel from the pen the game draws with: in Mortal
-  Kombat a sunset over the Courtyard, rain over the Palace Gates, the Throne
-  Room in the colours of old blood, a blood moon over the Pit,
-  and red eyes and blood in Goro's lair; in Mortal Kombat II
-  all ten stages drawn by the graphics card with their own light, shadows and
-  reflections (the arcade's scenery stays until a stage is ready and on a
-  machine too slow for it); in Mortal Kombat 3 all eleven stages drawn in the
-  same way: the subway, the street, the bank, the rooftop, the balcony,
-  the bridge, the soul chamber, the belltower, the temple, the graveyard and the
-  third pit. They can be switched off one by one: `darkstages`
-  under `[Video.Remastered]` in MK3's `launcher.ini` holds one bit a stage in
-  the game's order (2047: all, the default; 2043: all but the Bank, the third;
-  0: the arcade's scenery).
-  Mortal Kombat and Mortal Kombat II have the same key in their `launcher.ini`
-  for their own painted stages.
-- **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
-  game's screens are drawn at 8x from the game's own letters and bars, in a
-  refined style.
-- **Glowing light (HDR: HDR10 or EDR, ARCADE colour, both editions).** Glowing parts of the
-  scenery and the projectiles (fireballs, ice, rings, lasers, energy blades,
-  explosions) rise above paper white.
-
-All three are presentation: the game's state, rules and timing do not change,
-and the Arcade Original picture is the arcade's.
-
-### Hi-Res Art: fighters at 8x (Remastered, optional)
-
-In the Remastered edition the fighters can be drawn from pictures eight times
-the arcade's size, made on your machine from the poses the game shows
-(**HI-RES** under the cabinet on the Play page, or *GAME > Hi-Res Art > Fighters
-at 8x*; off by default). Two image networks
-enlarge each pose and the result is then held to two rules against the
-arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
-value leaves the range of that pixel's neighbourhood. The networks only choose
-where an outline passes inside each original pixel; they cannot add a shape or
-a colour. It is a presentation layer: the game's state, rules and timing do
-not change. The networks run on the GPU through DirectML on Windows and Core ML
-on macOS (Apple silicon); on Linux they run on the processor, far slower.
-
-- **The game never runs a network.** A pose without a picture is drawn as
-  before and left in `fighters_8x/<game>/pending`. While no game is running,
-  the app draws the pending poses in the background (about 1 second a pose
-  on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
-  longer without a GPU); the game shows a
-  pose at 8x from the next session on. The poses seen in the most frames of
-  your sessions are drawn first, so what you play most turns 8x soonest, and
-  the queue starts with the game selected in the app. A pose the game showed
-  in fewer than 3 frames, over all your sessions, is not drawn until it is
-  seen more.
-- **The work is paused, never lost.** Starting a game or closing the app
-  pauses it, and the app takes it up again when it opens. A panel on the
-  **Play** page shows the share of what you played that is already 8x, the
-  poses left and the time estimated; its **PAUSE** button stops the drawing
-  until you press **RESUME**, even across app sessions, and the panel leaves
-  shortly after the last pose is drawn. Closing the app while poses are being
-  drawn asks whether to finish them first: the app then waits minimized and
-  closes by itself.
-- **Disk and memory are bounded.** The pictures (about 200 KB a pose) grow
-  while the disk has more than 10 GB free; below that no more are drawn and
-  nothing is deleted. A game keeps at most 512 MB of pictures in memory.
-- **It needs files that are not part of this project.** **PREPARE HI-RES ART**
-  on *GAME > Hi-Res Art* (or, in a terminal,
-  `python tools/setup/setup.py --fighters-8x`) needs Python 3.12 or 3.13 (the
-  tool's packages are fixed versions; with a newer Python installed, use
-  `py -3.13` in the terminal): it lists what it will fetch
-  and, only after you press **CONFIRM** (in the terminal, type `YES`), puts the Python packages of the tool (from
-  PyPI) in an environment of its own, `fighters_8x/python`, and fetches the
-  two Real-ESRGAN weight files from their author's release pages, kept only if
-  their SHA-256 is the expected one. See
-  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The folder
-  `fighters_8x/` stays on your machine.
-
-### Video filters and scaling
-
-On every system:
-
-| Area | Options |
-|------|---------|
-| Scaling | Fit 4:3 or integer scaling (auto, 2x, 3x, 4x, integer lines) |
-| Upscaling | Sharp pixels, bilinear, sharp bilinear, bicubic |
-| CRT presets | BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
-| Post-processing | ScaleFX edge reconstruction (adjustable strength), CAS adaptive sharpening, SMAA 1x, bilateral filter |
-| Color | Arcade (the default: the arcade monitor's curve; wider colour in HDR), original, warm; brightness |
-| Frame | A TV frame drawn in code (brushed-metal speaker panels with red neon trims), or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
-
-### Display
-
-- **V-Sync**, **VRR** (G-Sync / FreeSync) or immediate presentation.
-- High-refresh mode that shows the original frames at the desktop refresh rate
-  (no frame interpolation).
-- Fullscreen or window per edition.
-- **HDR10** when Windows HDR is on (paper white and peak from Windows or set by
-  hand; highlight expansion in Remastered only). On macOS, **EDR** when High
-  Dynamic Range is on for the display (*System Settings > Displays*): paper
-  white is the system's SDR white and the peak the display's headroom at the
-  moment, so they follow the brightness; the highlights work as on Windows.
-- The arcade runs at its own **54.7069** frames per second.
-- **Screen** per game: the TV frame, plain 4:3 or
-  [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
-  of another shape.
-- The game draws in the monitor's own pixels under Windows display scaling.
-- On Linux and macOS the game window has V-Sync (mailbox when the system offers
-  it), high refresh, and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and
-  window; VRR is Windows only, and HDR is not on Linux yet. With V-Sync the
-  display already holds the last frame, so high refresh shows the same picture
-  there; it is kept for parity with Windows.
-
-### Controls
-
-- Per-player keyboard keys and controller buttons for every action
-  (*Settings > Controls*, shared by all games).
-- On Windows, XInput pads and DirectInput / HID arcade sticks (Raw Input); on
-  Linux and macOS, the controllers SDL3 recognizes as gamepads.
-- Opposite directions held together (SOCD) are neutral, as on an arcade lever,
-  or last input wins.
-- **Run-ahead (off by default, all three games).** *Settings > Controls >
-  Run-ahead: 1 frame* shows the frame after the current one, run from an
-  in-memory state with the same inputs: one frame less input lag than the
-  arcade. While the controls do not change, that frame is the real next one
-  and is kept; when they do, it is undone and run again, at about twice the
-  CPU for that frame. The game itself, its audio and its CMOS are the same as
-  without it; when a frame does not fit (the audio queue starts to drain), it
-  turns itself off for that session (`"run_ahead":"stopped"` in the session
-  log).
-- **Training mode (off by default, all three games).** *Settings > Controls >
-  Training mode* draws over the image each player's input history (direction,
-  buttons, frames held) and the boxes the game itself tests: each fighter's
-  body box, built by the game's own strike-check rule, in blue, and every
-  attack box the strike check tests, in red. The overlay only reads the
-  game's memory and registers; the game runs exactly as without it.
-- The games and the app read the keyboard and the controllers.
-
-### Audio
-
-- The board's own sound program, recompiled like the game.
-- Adjustable audio queue and per-game software volume. Balanced holds 60 ms
-  of sound ahead and returns to the longer reserve for the rest of the session
-  after an audio dropout; safe holds 140 ms.
-- Remastered plays the board's sound through a
-  [studio master in stereo](#studio-sound-remastered). Arcade Original keeps
-  the reference kernel, in mono.
-- In Mortal Kombat and Mortal Kombat II, Remastered can play
-  [your own music](#your-own-music-custom_audio); a missing slot falls back to
-  the arcade's music.
-
-### Studio sound (Remastered)
-
-The sound boards of these games play in mono, and the DCS board of Mortal
-Kombat II and Mortal Kombat 3 has no treble above about 9 to 11 kHz. In
-Remastered, the board's mix goes through a mastering chain that runs inside
-the game, in real time:
-
-| Step | What it does |
-|------|--------------|
-| Reconstruction | Each source is brought to 48 kHz by a windowed sinc instead of the reference kernel, which loses treble and leaves images. |
-| Noise gate (DCS) | Lowers the sound board's own noise floor between sounds. |
-| Rebuilt treble (DCS) | Fills the band above the sound board's limit, up to 20 kHz, from the band just below it. |
-| Equalizer | More bass and presence, a little less of the low mids. |
-| Stereo width | Opens the mono mix to the sides; summed back to mono, the widening cancels. |
-| Short room | A small room behind the sound, low in the mix. |
-| Bus compression | Light 2:1 compression that follows the level of the programme. |
-
-- It is the sound your ROM produces: no sample, voice or music is replaced or
-  generated, and the timing of every sound is the arcade's.
-- Mortal Kombat's FM music already reaches 20 kHz, so it gets no gate and no
-  rebuilt treble, and a milder equalizer.
-- In Mortal Kombat 3 the board mixes music, voices and effects before the
-  output, so the chain takes the whole mix.
-- The chain adds about 12 ms to the sound of Mortal Kombat II and Mortal
-  Kombat 3 and under 1 ms to Mortal Kombat's.
-- Its state is part of the [save states](#arcade-adjustments-progress-and-save-states).
-- Arcade Original does not go through it: its samples are the reference's.
-
-### Arcade adjustments, progress and save states
-
-- **Arcade adjustments (all three games).** Computer difficulty, the game's own
-  coinage presets (58 in Mortal Kombat and Mortal Kombat II, 61 in Mortal
-  Kombat 3), free play, and the cabinet's blood and violence DIP switches,
-  written to the game's own CMOS as its operator menu writes them, and Reset
-  high scores through the game's own routine in all three. Mortal Kombat 3
-  offers them after its first session has created its profile.
-- **Saved progress.** Each game keeps its own CMOS profile (settings and high
-  scores) between sessions, as the cabinet does.
-- **Save states (all three games, both editions).** <kbd>F5</kbd> saves the
-  whole machine and <kbd>F7</kbd> loads it, in memory and in
-  `saves/<game>/<program SHA-256>/`, one slot per edition; loading also brings
-  back the CMOS of that moment. A Remastered state of Mortal Kombat or Mortal
-  Kombat II keeps its video layers and music mix, and loads only with the same
-  music files in `custom_audio/<game>/`.
-- **Progress is written to the CMOS profile** only after a session the game
-  window showed (D3D12 on Windows, SDL_GPU on Linux and macOS) and that ended
-  at no translation frontier, in all three games;
-  otherwise the profile keeps its previous image.
-
-## Editions
-
-The app (`triunit.exe`; `triunit` on Linux and macOS) only offers games whose setup has finished (a record in
-`generated/<game>/<sha256>/setup.json`), and accepts a game executable only by
-the SHA-256 that record holds. Each game has two modes:
-
-| | Arcade Original | Remastered |
-|---|---|---|
-| Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a TV frame drawn in code (Windows) |
-| Audio | The board's audio exactly as the arcade produces it; never reads `custom_audio/` | The board's own sound mastered in stereo (rebuilt treble, equalizer, width, short room); optional music supplied by you in Mortal Kombat and Mortal Kombat II |
-| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); stage looks and the HUD and text at 8x (Windows) |
-| Rules, timing, voices, effects | Arcade | Same as Arcade Original |
-
-`python tools/launcher/build.py` builds the app by hand (`--if-stale` skips an
-up-to-date build).
-
 ## The app (`triunit.exe`)
 
 One window, drawn entirely in code (no image files), the same on the three
-systems (Direct3D 12 on Windows, SDL3 and SDL_GPU on Linux and macOS), with
-keyboard, mouse and controller navigation (XInput on Windows, SDL3 gamepads on
-Linux and macOS) (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
+systems, with keyboard, mouse and controller navigation (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
 <kbd>LB</kbd> / <kbd>RB</kbd> change pages):
 
 | Page | What it does |
@@ -543,7 +625,7 @@ Linux and macOS) (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
 | **Build** | One game at a time: progress, Cancel (ends the whole build), Open log (`logs/setup-<game>.log`), Open folder, Copy report (after a failure), Play. |
 | **Play** | The cabinets, PLAY, and under each cabinet the edition it starts in (ORIGINAL ARCADE / REMASTERED) and shortcuts that save at once: HDR, VRR, WIDE, HI-RES and GAME. |
 | **GAME** (gear under a cabinet, <kbd>G</kbd> or <kbd>Y</kbd>) | That game's settings in five sections: Picture, Display & HDR, Audio, Arcade and Hi-Res Art. Every change is saved as you make it; Restore defaults and Reset ranking ask to confirm. |
-| **Settings** | The app's own settings: General (launcher window, frame rate, V-Sync, motion, menu music), Controls (shared by all games) and Support (logs). |
+| **Settings** | The app's own settings: General (launcher window, frame rate, V-Sync, motion, menu music), Controls (shared by all games: keys, buttons, pause, run-ahead, training mode) and Support (logs). |
 | **Legal** | The legal notice, the ROM ownership confirmation and links to `DISCLAIMER.md`, `THIRD_PARTY_NOTICES.md` and `LICENSE`. |
 
 The app runs `tools/setup/setup.py` with the Python found on `PATH` (`python3`
@@ -709,35 +791,8 @@ Copy both before you start the game again: the next session replaces the log.
 
 | Planned | Status |
 |---------|--------|
-| **Linux and macOS: the rest of the Windows game window** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, the Remastered pictures, Hi-Res Art, high refresh and HDR on macOS are on SDL_GPU; VRR and HDR on Linux are not yet. |
-| **Linux on a desktop** | The game window's work since v0.38.0 was checked by the CI only. Logs and **Copy report** from Linux desktops are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
-
-Already shipped, most recent first: Linux and macOS versions (v0.35.0), with
-a self-check of each compiled game at the end of its setup, the stone around the dragon medallion in
-Mortal Kombat II's Armory lit like the rest of the wall, without a darker
-rectangle (Remastered), Mortal Kombat II's lost-life red in the
-life bars without dark specks along its top edge (Remastered), steadier Mortal
-Kombat Remastered fights and less work per frame in Mortal Kombat II, the HUD and
-the text of the game's screens at 8x in a refined style (Remastered), Mortal
-Kombat 3's arcade adjustments in the launcher, the TV frame with speaker panels,
-the ARCADE colour mode with glowing light in HDR10, stage looks in the three
-Remastered editions, Hi-Res Art prepared from the launcher
-(**PREPARE HI-RES ART**) with a queue that starts at the selected game, Mortal
-Kombat 3's widescreen sky margins drawn from the sky itself, mirrored and dimmed, no
-dark line at the margin seams under the 4x filter, the light behind the Dead Pool's air
-vents (Mortal Kombat II Remastered) and a widescreen floor that stays on its
-wall in Mortal Kombat 3, two more causes of a Mortal Kombat
-session that closed on its own fixed (the joystick read that lands on the
-palette, the start of the fight against Goro), fighters at 8x (optional) in the three Remastered editions, the
-picture in the monitor's own pixels under Windows scaling and widescreen
-stretched over screens that are not 16:9, less work per frame in the three
-Remastered editions and widescreen scenery that reaches the screen's edges
-everywhere (narrow layers, far planes, flying objects), studio sound in stereo
-for the three Remastered editions and a shorter audio queue (60 ms),
-widescreen 16:9 for Mortal Kombat 3,
-widescreen 16:9 for Mortal Kombat and Mortal Kombat II, training mode, run-ahead, save states, controller and arcade
-stick remapping with SOCD, the TV frame, HDR10, floor blood that
-stays in all three games, RecompLauncher support.
+| **Ultimate Mortal Kombat 3** (Wolf Unit, rev 1.2) | Its cabinet is in the app, marked as coming soon. |
+| **HDR and VRR on Linux, VRR on macOS** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). |
 
 ## Documentation
 
