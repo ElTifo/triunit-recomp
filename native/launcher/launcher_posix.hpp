@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -36,7 +37,7 @@ constexpr DWORD ERROR_SUCCESS=0,ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3,ER
  INVALID_FILE_ATTRIBUTES=0xffffffffu,FILE_ATTRIBUTE_DIRECTORY=0x10,FILE_ATTRIBUTE_NORMAL=0x80,FILE_ATTRIBUTE_REPARSE_POINT=0x400,
  GENERIC_READ=0x80000000u,GENERIC_WRITE=0x40000000u,FILE_SHARE_READ=1,FILE_SHARE_WRITE=2,FILE_SHARE_DELETE=4,
  CREATE_NEW=1,CREATE_ALWAYS=2,OPEN_EXISTING=3,MOVEFILE_REPLACE_EXISTING=1,MOVEFILE_WRITE_THROUGH=8,
- CREATE_SUSPENDED=4,CREATE_UNICODE_ENVIRONMENT=0x400,CREATE_NO_WINDOW=0x08000000,STARTF_USESHOWWINDOW=1,STARTF_USESTDHANDLES=0x100,
+ CREATE_SUSPENDED=4,BELOW_NORMAL_PRIORITY_CLASS=0x4000,CREATE_UNICODE_ENVIRONMENT=0x400,CREATE_NO_WINDOW=0x08000000,STARTF_USESHOWWINDOW=1,STARTF_USESTDHANDLES=0x100,
  JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE=0x2000,CP_UTF8=65001,MAX_PATH=260;
 constexpr unsigned short SW_HIDE=0;
 enum JOBOBJECTINFOCLASS{JobObjectExtendedLimitInformation=9};
@@ -213,6 +214,7 @@ inline BOOL CreateProcessW(posixwin::Text application,wchar_t* commandLine,void*
                                                      posix_spawnp(&pid,program.c_str(),&actions,&attributes,argv.data(),envp.data());
  posix_spawn_file_actions_destroy(&actions);posix_spawnattr_destroy(&attributes);
  if(error){errno=error;posixwin::failed();return FALSE;}
+ if(flags&BELOW_NORMAL_PRIORITY_CLASS)setpriority(PRIO_PGRP,id_t(pid),10);   // its group: what it starts later inherits it
  *info={new posixwin::Object{posixwin::Object::process,-1,pid},new posixwin::Object{posixwin::Object::thread},DWORD(pid),0};
  return TRUE;
 }
