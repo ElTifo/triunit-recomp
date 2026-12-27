@@ -25,6 +25,7 @@
 // The painted stages (mk3_art.hpp) are the window's: it gets each pixel's layer beside these colours, the arcade's own.
 #pragma once
 #include "mk3_art.hpp"
+#include "mk3_select.hpp"
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
 #include "../include/mk5_projectiles.hpp"
@@ -80,10 +81,20 @@ struct Scanout {
         }
         return colours.data();
     }
+    // On a painted stage the blood in the air is the wet blood of its floor (mk5blood::Wet): the presentation's colours, not `frame`'s.
+    std::vector<uint32_t> wet_; const uint32_t* tinted_ = nullptr;
+    void Wet(const std::vector<uint16_t>& palette) {
+        tinted_ = colours.data(); if (!art_ || !look_slot) return;
+        for (unsigned s = 0; s < 128; ++s) if (look_slot(s) == mk5blood::kMk3) {
+            if (tinted_ != wet_.data()) { wet_ = colours; tinted_ = wet_.data(); }
+            for (unsigned i = s << 8; i < (s + 1) << 8 && i < kBlackPen; ++i) wet_[i] = Rgb(mk5blood::Wet(palette[i]));
+        }
+    }
     // What the Remastered layers read of the board: look_slot(s), the ROM palette a slot holds (mk3::SlotPalette), and
     // look_rom(bit), a program ROM word; none: no painted stage, no HUD marks.
     std::function<uint32_t(unsigned)> look_slot;
     std::function<uint16_t(uint32_t)> look_rom;
+    std::function<unsigned()> look_mode; std::function<uint16_t(uint32_t)> look_ram; const std::vector<uint8_t>* look_graphics = nullptr;   // the game's mode, a word of its RAM, its graphics: the select screen's (Remastered)
     std::function<bool()> look_fight;   // a fight's mode (mk3::wide::FightMode): the HUD's gate (Remastered)
     uint8_t look_arena = 0; uint16_t look_sky = 0;   // read by nothing since the looks by pen left (26/12/2026): the save states hold their bytes
     // The painted stages: `stages` from the product (MK3_DARK_STAGES, one bit an arena; 0: none); look_camera: the world camera's
@@ -118,12 +129,23 @@ struct Scanout {
         }
         mk5gore::Pour(s.colours, width, kFrameHeight, stains, &layers->blood.stamp);
     }
+    mk3select::Follow select_;   // the select screen, painted by the window (mk3_select.hpp)
+    void ReadSelect() {
+        if (stages && look_mode && look_ram && look_graphics && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5select::kArena3 - 1) & 1))
+            select_.Read(look_mode(), look_ram, look_rom, *look_graphics);
+        else { select_.now = {}; select_.open = false; }
+    }
+    void ShowSelect(mk5presentation::FighterFrame& f, const std::vector<uint32_t>& shown, unsigned width) {
+        if (!select_.now || !select_.See(shown.data(), width, unsigned(kFrameHeight))) return;
+        if (select_.now.light == 0) f.layers.clear();
+        auto& s = f.dressing.stage; s = {}; s.arena = mk5select::kArena3; s.tick = uint32_t(frames); s.select = select_.now; s.colours = shown; s.kinds.assign(shown.size(), 0);
+    }
     std::function<std::array<int, 2>()> look_camera;
     std::function<bool()> look_stage;   // an arena is on the screen (mk3::wide::OnStage; unset: yes): else no picture behind it, but a painted stage stays, where it stood, until its pixels go (the continue screen's doors close over it)
     std::array<int, 2> camera_{}, stood_{};   // stood_: the camera of the page shown, the VBLANK before's
     std::optional<std::array<int, 2>> built_;   // the camera the last page was drawn with (Built): a blow's shake moves the game's own after that, a frame before it shows; unset (no host tells): the game's own
     int rose_ = 0;   // its column before an uppercut's passage set it (mk3art::Hand)
-    std::tuple<mk3art::Frame, std::vector<FloorBlood::Splash>, std::array<int, 2>, std::array<int, 2>, int, std::optional<std::array<int, 2>>> kept_;   // as Fields (mk3_save_state.hpp) lists them
+    std::tuple<mk3art::Frame, std::vector<FloorBlood::Splash>, std::array<int, 2>, std::array<int, 2>, int, std::optional<std::array<int, 2>>, mk3select::Follow> kept_;   // as Fields (mk3_save_state.hpp) lists them
     // The emissives (mk5look23::kEmitKeys3 and kProjectiles3, HDR ARCADE): the frame's, read at Present by look_slot alone (Original too); per
     // visible pixel, 1 over an emissive pen not under a stain, and the wide frame's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;
@@ -262,7 +284,7 @@ struct Scanout {
         Rows([&](unsigned y) { uint32_t flags = 0; for (size_t i = size_t(y) * kWideWidth, end = i + kWideWidth; i < end; ++i) {
             const uint32_t code = wide_pens[i] & ~kWideFlags;
             flags |= wide_pens[i];
-            wide_frame[i] = 0xff000000u | (code < 0x8000 ? colours[code] : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
+            wide_frame[i] = 0xff000000u | (code < 0x8000 ? tinted_[code] : (code & 0xf0000) == kWideColour ? Rgb(mk5blood::Slots::Booked(art_ && wide->booked_pointer[code >> 24 & 127] == mk5blood::kMk3, faded(code & 0x7fff))) : code == kWideSentinel ? 0xff00ffu : 0u);
         } if (flags & kWideSoftFlag) softs.store(true, std::memory_order_relaxed); });
         const bool soft = softs;
         // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown sharp and dimmed.
@@ -353,6 +375,7 @@ struct Scanout {
         lamps_[1].Find(f.dressing.stage, kWideWidth, 0);
         sides_.Keep(art_, kWideWidth, kFrameHeight, move, kFrameWidth, f.dressing.stage);
         Bleed(f, wide_pens, kWideWidth, move);
+        ShowSelect(f, wide_presentation, unsigned(kWideWidth));
     }
     void ResetPartial() { last_partial_scan = 0; }   // scanline-0 timer: reset_partial_updates
 
@@ -451,6 +474,7 @@ struct Scanout {
             const uint16_t* const row = &pens[size_t(y + kTop) * kWidth + size_t(kLeft)];
             for (size_t x = 0; x < size_t(kFrameWidth); ++x) frame[size_t(y) * kFrameWidth + x] = colour[row[x]];
         });
+        Wet(palette); colour = tinted_;
         mk5blood::Shade shade;
         emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, mk5look23::kProjectiles3, look_slot) : mk5look23::Emits{};
         if (art_.stage >= mk3art::Stage::graveyard) emit_.scene = {};   // painted: its lights are its own, not where the arcade's shine
@@ -516,13 +540,14 @@ struct Scanout {
                 });
                 for (auto& l : fighters.layers) for (uint32_t& v : l.pixels) if (v >> 24) v = 0xff000000u | rgb(v);
             }
-            ReadArt(palette);
+            ReadArt(palette); ReadSelect();
             if (wide && wide_present) fighters.dressing.stage.arena = 0;   // the window paints the wide frame's
             else {
             mk3art::Hand(art_, kFrameWidth, kFrameHeight, stood_[0], rose_, mk5wide::kWideMargin, [](int, int) { return 0; }, art_.Fall(stood_[1]), uint32_t(frames), colour, [&](size_t i) { return StageDot(i); }, fighters.dressing.stage);
             lamps_[0].Find(fighters.dressing.stage, kFrameWidth, mk5wide::kWideMargin);
             sides_.Keep(art_, kFrameWidth, kFrameHeight, 0, kFrameWidth, fighters.dressing.stage);
             Bleed(fighters, presentation_pens, kFrameWidth, 0);
+            ShowSelect(fighters, presentation, unsigned(kFrameWidth));
             }
         }
         if (wide) PresentWide(shade);

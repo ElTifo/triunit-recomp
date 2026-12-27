@@ -11,14 +11,14 @@
 // the ROM palette its slot holds (address-only facts of MK3 2.1). Only where MK3_DARK_STAGES has the arena's bit and the
 // window has the stage ready.
 namespace mk3art {
-enum class Stage : uint8_t { none, subway, street, bank, rooftop, balcony, belltower, graveyard, bridge, soul, temple, pit, count };   // arena mk5stage::kStages3 + Stage of the window's
+enum class Stage : uint8_t { none, subway, street, bank, rooftop, balcony, belltower, graveyard, bridge, soul, temple, pit, dorfen, count };   // arena mk5stage::kStages3 + Stage of the window's
 enum Layer : uint8_t { kOut, kSkyL, kFarL, kMidL, kWallL, kFloorL, kPropsL, kCloudL, kMoonL, kLitL, kLit2L, kLooseL };   // mk5stagegpu::kLayers' slots, plus one (kLooseL: of the stage, in none of them); kOut: not the stage's, the arcade's own pixel shows
 struct Key { Stage stage; uint32_t palette; uint8_t bit; uint32_t above; };   // bit: the arena's in MK3_DARK_STAGES; above: the key of the arena an uppercut leads to
-inline constexpr Key kKeys[] = {{Stage::subway, 0xffc32a30, 0, 0xffc39440}, {Stage::street, 0xffc39440, 1, 0}, {Stage::bank, 0xffc36920, 2, 0xffc2de30}, {Stage::rooftop, 0xffc2de30, 3, 0},
+inline constexpr Key kKeys[] = {{Stage::dorfen, 0xffc4fe60, 4, 0}, {Stage::subway, 0xffc32a30, 0, 0xffc39440}, {Stage::street, 0xffc39440, 1, 0}, {Stage::bank, 0xffc36920, 2, 0xffc2de30}, {Stage::rooftop, 0xffc2de30, 3, 0},
     {Stage::soul, 0xffc35390, 6, 0xffc4f230}, {Stage::balcony, 0xffc4f230, 4, 0}, {Stage::belltower, 0xffc3fe70, 7, 0}, {Stage::graveyard, 0xffcc9710, 9, 0},
     {Stage::bridge, 0xffc3d1f0, 5, 0}, {Stage::temple, 0xffc42c60, 8, 0}, {Stage::pit, 0xffc49280, 10, 0}};
 // The planes a stage's shader asks for the place of (uMore.xyz), in thirty-seconds of the camera's way.
-inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 8}};
+inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 8}, {22, 12, 16}};
 // An uppercut's passage: the arena above stands kPassage rows up the page, its broken ground going on to kEdge rows over the lower one's first.
 inline constexpr int kPassage = 343, kEdge = 33;
 struct LayerFact { Stage stage; uint32_t palette; Layer layer; };
@@ -67,6 +67,7 @@ inline constexpr LayerFact kLayers[] = {
 inline constexpr uint32_t kDusk = 0xffc3bda0;
 inline constexpr uint64_t kRoofs = [] { uint64_t v = 0; for (const int p : {42, 43, 44, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 59, 61, 62}) v |= uint64_t(1) << p; return v; }();
 inline Layer LayerOf(Stage stage, uint32_t palette) {
+    if (stage == Stage::dorfen) stage = Stage::balcony;   // Noob's Dorfen: the Balcony's hall and floor, without its walls (its key comes first: any other arena's is over it)
     for (const LayerFact& f : kLayers) if (f.stage == stage && f.palette == palette) return f.layer;
     return kOut;
 }

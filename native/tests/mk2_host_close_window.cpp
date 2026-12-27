@@ -11,7 +11,7 @@ struct Mk5Window::Impl {
 };
 Mk5Window::Mk5Window(bool,unsigned,unsigned):impl(std::make_unique<Impl>()){}
 Mk5Window::~Mk5Window()=default;
-bool Mk5Window::Pump(){
+bool Mk5Window::Pump(bool){
     if(impl->closed && std::getenv("MK2_TEST_FAILURE_AFTER_FALSE"))throw std::runtime_error("published fake GPU driver failure");
     ++impl->pumps;
     if(impl->samples>=impl->close_after)impl->closed=true;

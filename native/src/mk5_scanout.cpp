@@ -54,6 +54,7 @@ void Mk5Scanout::ReadLook(unsigned page){
     art=on?mk5art::Read(stage,pointer,rom,ram,view.camera,uint32_t(frames_),mk5look::SkyFade(sky,look_sky),view.scroll[stage==mk5look::Arena::lair?4:1],mk5art::BackWall(stage,view.shown),mk5art::Seat(stage,view.shown)):mk5art::Frame{};
     if(mode!=5&&mode!=6)art.Leftovers(last_art,pointer);   // the scenery built anew (below) is judged by its own palettes
     if(art.gpu)emit.scene={};   // the window's scene says itself where it is lit
+    if(!last_art||art)for(unsigned s=0;s<wet.on.size();++s)wet.on[s]=art&&pointer(s)==Mk5LiveVideo::kBloodPalette;
     // The game gives a stage's palettes back one frame before its picture leaves the screen (a round's or a fight's end): that
     // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
     look_kept=!look_kept&&last_art&&!art;
@@ -138,7 +139,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             Look((row>>17)&1);}
     }
     const bool hud_line=hud&&hud.Line(row>>9);
-    const auto shown=[&](uint16_t pen){return expand_rgb(memory.palette[pen&0x7fff]);};
+    const auto shown=[&](uint16_t pen){return expand_rgb(wet(pen,memory.palette.data()));};
     if((emit||hud)&&!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
     if(art)art_work.resize(work.size());else art_work.clear();   // every pixel of every line written below
     const bool marks=emit||hud_line;   // off it every byte stays the 0 the frame starts with
@@ -220,7 +221,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         wide_centre_work+=arcade && !same;   // the arcade's columns against the arcade
         if(arcade && !same && layer.debug && layer.origin[at].kind==mk5wide::Kind::shadow && layer.origin[at].Covers(int(dest_x)) &&
            layer.written[at]>layer.page_start[(row>>17)&1])++wide_audit_work.filled;
-        wide_work[dest]=enabled?expand_rgb(pen&0x8000?layer.Colour(at,pen,memory.palette.data(),wide_dim_work):memory.palette.at(pen&0x7fff)):0;   // Layer::Book
+        wide_work[dest]=enabled?expand_rgb(pen&0x8000?wet.Booked(art&&layer.booked_pointer[pen>>8&0x7f]==Mk5LiveVideo::kBloodPalette,layer.Colour(at,pen,memory.palette.data(),wide_dim_work)):wet(pen,memory.palette.data())):0;   // Layer::Book
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
         if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,at,pen,enabled && shown);
         // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.

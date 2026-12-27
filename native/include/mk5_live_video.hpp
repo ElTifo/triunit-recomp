@@ -49,7 +49,7 @@ class Mk5LiveVideo {
     // The Pit's bridge ends at its front edge: a drop of blood falling past it (one frame, before the splash takes its place)
     // is not shown over the scenery there, as the flat splash. lip: the edge's row on each page as DrawBlood finds it (kBridgeEdge: its row in the world, 221 on a screen at rest), 0 in
     // any other arena; bridge: its floor was drawn on the page.
-    static constexpr uint32_t kBridgePalette=0xffe8c440,kBloodPalette=0xffea7c00;static constexpr int kBridgeEdge=266;
+    static constexpr uint32_t kBridgePalette=0xffe8c440;static constexpr int kBridgeEdge=266;
     std::array<bool,2> bridge{};std::array<unsigned,2> lip{};bool Past(const std::array<uint16_t,18>& r,unsigned high)const;
     // The Courtyard's monks: which of their nine pictures (kMonks, one each kMonkStep: six that sway, three that clap) each page's back row has;
     // hosts: the host's on his throne, 6..12 his head's turns, 13..15 his claps. -1 none (not state).
@@ -103,6 +103,7 @@ class Mk5LiveVideo {
     const VerifiedMk5Program* rom_program=nullptr;   // the Remastered presentation's program (RomWord)
     void WidePalettes(std::array<uint32_t,64>& to)const;
 public:
+    static constexpr uint32_t kBloodPalette=0xffea7c00;
     unsigned WideDim()const;   // the game's fade right now, of 256 (mk5wide::Layer::Colour)
     void WidePieces(const std::vector<std::array<uint16_t,18>>& draws,int canvas);
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).

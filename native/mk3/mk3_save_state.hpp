@@ -38,7 +38,7 @@ template<class A> void Fields(A& a, DacBlock& d) { a(d.ns, d.boot, d.cycle, d.ad
 template<class A> void Fields(A& a, Scanout& s) {
     if (a.snapshot) {   // run-ahead's: taken as a frame ends, so what every frame makes anew before it reads it (the pictures, the lines taken) stays out; what one frame leaves the next is in
         a(s.pens, s.last_partial_scan, s.frames, s.lines, s.look_arena, s.look_sky);
-        auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_, s.built_);   // beyond the save state
+        auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_, s.built_, s.select_);   // beyond the save state
         if constexpr (A::reading) live = s.kept_; else s.kept_ = live;
         return;
     }

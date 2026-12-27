@@ -715,6 +715,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ("crt-settings", ["native/tests/mk5_crt_settings_tests.cpp"], [], []),
         ("host-gain", ["native/tests/host_gain_tests.cpp"], [], []),
         ("sinc-resampler", ["native/tests/sinc_resampler_tests.cpp"], [], []),
+        ("mk1-board-filters", ["native/tests/a14733_filter_tests.cpp"], [], []),
         ("studio-master", ["native/tests/studio_master_tests.cpp"], [], []),
         ("mk2-video", ["native/tests/mk2_video_tests.cpp"], [], []),
         ("mk2-music", ["native/tests/mk2_music_tests.cpp","native/mk2/mk2_music.cpp","native/mk2/mk2_adsp.cpp",
@@ -782,6 +783,10 @@ def fast(cc, sanitizer, scratch, graphics=False):
             cases.append(("mk1-remastered-blood", ["native/tests/mk5_remastered_blood_tests.cpp", "native/src/mk5_live_video.cpp",
                           "native/src/mk5_scanout.cpp", "native/src/mk5_irq.cpp", "native/src/mk5_program.cpp"],
                           ["-fno-access-control", "-lbcrypt"], [str(mk1_roms)]))
+            from tools.setup import mk1 as setup_mk1   # the test includes mk5_audio.cpp, which includes the generator's output
+            cases.append(("mk1-sound-clock", ["native/tests/mk5_audio_clock_tests.cpp", "native/audio/oki6295.cpp", "native/audio/ymfm/ymfm_opm.cpp",
+                          "native/src/mk5_remastered_music.cpp", "native/src/mk5_program.cpp"],
+                          ["-I" + str(ROOT / "native/audio"), "-I" + str(ROOT / "native/src"), setup_mk1.include(), "-fno-access-control", "-Wno-unused-parameter", "-lbcrypt"], [str(mk1_roms)]))
             cases.append(("mk1-stage-looks", ["native/tests/mk5_look_tests.cpp", "native/src/mk5_live_video.cpp",
                           "native/src/mk5_scanout.cpp", "native/src/mk5_irq.cpp", "native/src/mk5_program.cpp"],
                           ["-fno-access-control", "-lbcrypt"], [str(mk1_roms)]))

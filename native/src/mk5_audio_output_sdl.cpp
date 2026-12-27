@@ -81,7 +81,9 @@ struct WaveOutSink::Impl {
  }
  ~Impl(){SDL_DestroyAudioStream(stream);SDL_QuitSubSystem(SDL_INIT_AUDIO);}
 };
-WaveOutSink::WaveOutSink(unsigned channels,WaveOutPacket packet):impl(std::make_unique<Impl>(channels,packet)){}WaveOutSink::~WaveOutSink()=default;
+WaveOutSink::WaveOutSink(unsigned channels,WaveOutPacket packet):impl(std::make_unique<Impl>(channels,packet)){
+ hold_output=[i=impl.get()](bool on){if(i->started&&!(on?SDL_PauseAudioStreamDevice:SDL_ResumeAudioStreamDevice)(i->stream))throw std::runtime_error("SDL PCM hold failed");i->last_push=0;};}
+WaveOutSink::~WaveOutSink(){hold_output=nullptr;}
 void WaveOutSink::Push(const int16_t* data,size_t count){
  // push_ticks counts steady_clock ns here, the window's clock (mk5_window_sdl.cpp's clock_ns).
  const auto from=std::chrono::steady_clock::now();impl->push(data,count);

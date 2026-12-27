@@ -2,6 +2,7 @@
 #include "mk5_boot_flow.hpp"
 #include "mk5_task_body.hpp"
 #include "mk5_scanout.hpp"
+#include "mk5_pause.hpp"
 #include "mk5_window.hpp"
 #include "mk5_hitbox.hpp"
 #include "mk5_audio_link.hpp"
@@ -226,8 +227,10 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
         const bool widescreen=remastered && o.visual && widescreen_flag && std::string(widescreen_flag)=="1";
         mk5stage::gpu_width=widescreen?534:remastered && o.visual?400:0;mk5stage::gpu_program=&p.bytes;mk5stage::gpu_graphics=glyph_bank?&glyph_bank->graphics:nullptr;
         std::unique_ptr<Mk5Window> prepared_window;
+        mk5pause::source={glyph_bank?1u:0u,&p.bytes,glyph_bank?&glyph_bank->graphics:nullptr,remastered};
         if(o.visual)prepared_window=widescreen?std::make_unique<Mk5Window>(false,mk5wide::kAcross,mk5wide::kDown):std::make_unique<Mk5Window>();
         error=3;Mk5MemoryBuffers m;Mk5BoardState f;f.cmos=c;auto& s=f.check.cpu;
+        const auto match=[&m]{const unsigned mode=m.ram[(mk5widescreen::kMode-0x01000000u)/16];return mode<16&&((mk5widescreen::kShiftModes|mk5widescreen::kAfterModes)>>mode&1);};   // the pause's
         uint64_t before=s.reference_cycles;std::string stop="boot-input";BootDiState di;TaskBodyResult body,boot;bool body_executed=false;
         TaskBodyResult main;bool main_executed=false;uint64_t main_cycles=0,main_instructions=0,main_yields=0,main_loops=0;size_t main_calls=0,dma_commands=0,dma_completions=0;uint64_t drawn_pixels=0,shift_loads=0,shift_stores=0;
         uint64_t scanout_frames=0,scanout_quanta=0;unsigned scanout_width=0,scanout_height=0;
@@ -320,7 +323,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     const uint64_t call_limit=o.visual?(o.window_frames?20000ull+uint64_t(o.window_frames)*16:uint64_t(-1)):o.main_slices;
                     for(uint64_t call=0;call<call_limit;++call){
                         if(o.visual && !window && call>=20000){window_stop="window-start-budget";break;}
-                        if(window){window->Mark(Mk5Window::kOther);if(!window->Pump()){window_stop="window-closed";break;}o.body.active_di=window->Inputs(*active_base);window->Mark(Mk5Window::kInput);}
+                        if(window){window->Mark(Mk5Window::kOther);if(!window->Pump(match())){window_stop="window-closed";break;}o.body.active_di=window->Inputs(*active_base);window->Mark(Mk5Window::kInput);}
                         // The frame ahead already is this real frame when the controls are still the ones it ended with: it stays, its
                         // sound is let out, and nothing runs twice. Otherwise it is undone and the frame runs with the new ones.
                         if(ahead_pending && window && o.body.active_di==ahead_di){
@@ -357,7 +360,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                                 ahead.Save(ahead_fields);mk5audio::SetGameAudioSpeculative(true);mk5hitbox::strikes.clear();   // the shown frame's own
                                 ahead_pending=true;ahead_calls.clear();
                                 while(screen->frames()==real){
-                                    if(!window->Pump()){closed=true;break;}
+                                    if(!window->Pump(match())){closed=true;break;}
                                     o.body.active_di=ahead_di=window->Inputs(*active_base);
                                     ahead_calls.push_back(runner.ContinueMain(o.body,o.main_di_limit));const auto stop=ahead_calls.back().stop;
                                     if(stop!=TaskBodyStop::Budget && stop!=TaskBodyStop::DiLimit)break; // the real run meets it

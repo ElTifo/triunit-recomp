@@ -11,6 +11,7 @@
 #include "mk2_valid_cmos_continuation.hpp"
 #include "mk2_valid_cmos_startup.hpp"
 #include "mk2_valid_cmos_draw.hpp"
+#include "mk5_pause.hpp"
 #include "mk5_window.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_hitbox.hpp"
@@ -138,6 +139,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     const bool widescreen=remastered&&show_window&&!test_switch&&widescreen_flag&&std::string(widescreen_flag)=="1";
     mk5stage::gpu_width=remastered&&show_window&&!test_switch?widescreen?534:400:0;mk5stage::gpu_wanted=1023u<<mk5stage::kStages2|1u<<(mk5select::kArena2-1);   // the Dead Pool, the Tomb, the Wasteland, the Tower, the Forest, the Armory, the Portal, Kahn's Arena, the Pit II and the Lair (mk2art::Stage - 1), then the select screen
     std::unique_ptr<Mk5Window> window;
+    if(!test_switch)mk5pause::source={2,&program.bytes,&program.graphics,remastered};
     if (show_window) window=widescreen?std::make_unique<Mk5Window>(cmos_live&&!remastered,mk5wide::kAcross,mk5wide::kDown):std::make_unique<Mk5Window>(cmos_live&&!remastered);
     mk5hitbox::enabled=window&&window->Training();   // training mode (F8): boxes the strike check tests
     bool stop_requested=false,valid_host_admitted=false,live_boundary_validated=false;
@@ -152,8 +154,9 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     uint32_t last_host_input=0xffffffffu;
     uint64_t provider_requests=0,last_host_input_tick=0,stop_observed_tick=0;
     uint64_t service_first_tick=0;
+    bool match=false; // a fight is on at the last raster: the pause's (Mk5Window::Pump)
     auto pump_host=[&](uint64_t tick) {
-        if(!stop_requested && !window->Pump()) {
+        if(!stop_requested && !window->Pump(match)) {
             // Recheck a driver failure published between Pump's failure check and running read.
             window->Pump();
             stop_requested=true;stop_observed_tick=tick;
@@ -262,6 +265,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
         if (window) {
             window->Mark(Mk5Window::kGame);   // work sections (issue #28): the emulation up to this raster; Present adds compose
             if(cmos_host||cmos_live||test_switch) {
+                match=live_video.slot_ram&&mk2::wide::Fight((*live_video.slot_ram)[(mk2::wide::kMode-0x01000000u)/16]);
                 if(!pump_host(94875+uint64_t(edge.scanline_events-1)*6325))return;
             } else if (!window->Pump()) throw std::runtime_error("native diagnostic window closed");
             if(widescreen && (!hold_frames || speculating)){

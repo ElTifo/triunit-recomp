@@ -163,6 +163,9 @@ void Passage() {
     k.slots[1] = 0xffc4f230; k.slots[2] = 0xffc35390; const auto balcony = hand(read(80, bit(Stage::balcony)));   // up from the Soul Chamber, not ready
     Check(balcony.arena == mk5stage::kStages3 + unsigned(Stage::balcony) && !balcony.above.arena && balcony.fall == 60 - mk3art::kPassage && balcony.kinds[1] == mk3art::kWallL && (balcony.kinds[30 * 3 + 1] & mk5stage::kStageFront), "passage: the Balcony over the arcade's own Soul Chamber");
     const auto soul = hand(read(80, bit(Stage::soul) | bit(Stage::balcony))); Check(soul.arena == mk5stage::kStages3 + unsigned(Stage::soul) && soul.above.arena == balcony.arena && soul.above.head == mk3art::kPlanes[5][2] && soul.bolt == 100 + mk3art::kPlanes[9][1] && !((soul.kinds[31] | soul.kinds[92]) & mk5stage::kStageFront), "passage: the Soul Chamber and the Balcony, both painted");
+    k.slots[1] = 0xffc4fe60; k.slots[2] = 0; const auto dorfen = read(16, bit(Stage::balcony) | bit(Stage::dorfen)); k.slots[2] = 0xffc4f230; const auto walls = read(16, bit(Stage::balcony) | bit(Stage::dorfen));   // the hall's own palette is of both
+    k.slots[2] = 0xffc35390; k.slots[3] = 0xffc4f230; const auto up = read(80, bit(Stage::soul) | bit(Stage::balcony) | bit(Stage::dorfen)); k.slots[3] = 0;
+    Check(dorfen.stage == Stage::dorfen && !dorfen.risen && walls.stage == Stage::balcony && up.stage == Stage::soul && up.above == Stage::balcony, "Noob's Dorfen: the hall with no walls; with them, in a fight or over the Soul Chamber, the Balcony");
     k.slots[1] = kHouses; k.slots[2] = 0;
 
     // The arena above as the page shows it: 64 columns, its broken ground from the 6th on, its city from the 11th to the 51st, 7 rows behind the camera.

@@ -82,6 +82,7 @@ class Scanout {
         auto& stage=f.dressing.stage;stage={};stage.arena=mk5select::kArena2;stage.tick=uint32_t(frames_);stage.select=select_.now;stage.colours=shown;stage.kinds.assign(shown.size(),0);
     }
     // Any other screen that shows a stage the window paints: the palettes alone name it, two of them with their own colours still (a stage's others may cycle).
+    mk5blood::Slots wet_;   // the page's blood, on a painted stage
     unsigned lone_=0;   // frames in a row with one of a stage's palettes alone
     template<class Slot,class Word> void ReadScene(const BootVideo& video,Slot&& slot,Word&& word){
         const auto own=[&](unsigned s){const uint32_t p=slot(s);return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size()?p:0u;};
@@ -93,7 +94,7 @@ class Scanout {
         art_on_=true;
     }
     void ReadFrame(const BootVideo& video,unsigned page,unsigned column){
-        look_read_=true;art_on_=false;mode_=0;door_slot_=-1;doors_work_={};emit_={};hud_={};screen_={};
+        look_read_=true;art_on_=false;mode_=0;door_slot_=-1;doors_work_={};emit_={};hud_={};screen_={};wet_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -118,6 +119,7 @@ class Scanout {
         hud_=mk5look23::ReadHud(mk5look23::kHud2,mk5look23::kHudBand2,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];});
         const bool named=stages&&ReadArt(video,slot,word,page,column);
         video.scenery_known=art_on_;
+        for(unsigned s=0;s<128;++s)wet_.on[s]=art_on_&&std::find(std::begin(mk5blood::kMk2),std::end(mk5blood::kMk2),slot(s))!=std::end(mk5blood::kMk2);
         if(video.scenery_known)for(unsigned s=0;s<128;++s){const uint8_t k=art_.parts[s*256+1];video.scenery_slots[s]=s==0||(k&&k!=mk2art::kShadeL);}   // slot 0: the page clear's pen
         if(art_on_)emit_.scene={};   // the window's scene says itself where it is lit (mk5_scanout.cpp): not the arcade's sky, moon and lava under it
         art_.wait=mode==unsigned(mk2doors::kMode)&&door_slot_<0;
@@ -159,6 +161,18 @@ class Scanout {
         if(backdrop)mk5wide::SeamBackdrop(sources,shown_to,backdrop_to,kWideWidth,height_);
         if(fighter_backdrop)mk5wide::SeamBackdrop(sources,underlay_to,fighter_backdrop_to,kWideWidth,height_);
         if(fighters)for(auto layer:fighters_.layers){layer.x+=move;f.layers.push_back(std::move(layer));}   // the fighters are world
+        // What a pose of the select screen has beyond the arcade's sides (BootVideo::SelectScreen) shows in the margins.
+        if(fighters)for(const auto& l:f.layers)for(int side=0;side<2;++side){
+            constexpr int m=mk5presentation::fighter_margin;const int edge=side?move+int(width_):move,from=side?std::max(edge,l.x-m):std::max(0,l.x-m),
+                to=side?std::min(int(kWideWidth),l.x+int(l.width)+m):std::min(edge,l.x+int(l.width)+m);
+            if(side?l.x+int(l.width)<=edge+m:l.x>=edge-m)continue;
+            for(int y=std::max(0,l.y-m);y<std::min(int(height_),l.y+int(l.height)+m);++y)for(int x=from;x<to;++x){
+                const size_t i=size_t(y)*kWideWidth+size_t(x);if(sources[i]>=0)continue;
+                order_to[i]=0;const int u=x-l.x,v=y-l.y;
+                if(u<0||v<0||u>=int(l.width)||v>=int(l.height))continue;
+                if(const uint32_t p=l.pixels[size_t(v)*l.width+size_t(u)])covered_to[i]=1,shown_to[i]=p;
+            }
+        }
         if(art_done_&&art_complete_.size()==size_t(width_)*height_&&wide_art_.size()==n){   // the painted stage: the layers as the pixels came
             wide_mask_.resize(n);wide_under_.resize(n);
             for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){
@@ -425,7 +439,7 @@ public:
             }
             for (unsigned x=0;x<width_;++x) {
                 const unsigned at=(column+x)&511;
-                const uint32_t rgb=enabled?ExpandRgb555(palette[pens[at]&0x7fff]):0xff000000;
+                const uint32_t rgb=enabled?ExpandRgb555(wet_(pens[at],palette)):0xff000000;
                 out[x]=rgb;
                 if(!shown)continue;
                 const auto blood=enabled?video.BloodPixel(row+at):0;
@@ -488,7 +502,7 @@ public:
                 const int hud=int(dest_x)-int(margin),at=!shift||(marks[dest_x]&mk5wide::Layer<uint16_t>::kFixed)?hud:hud+shift;
                 const bool same=at>=0&&at<int(width_)&&pen==vram[(column+unsigned(at))&511];
                 added+=side&&pen!=own;centre+=!wide_whole_work_&&!side&&pen!=own;
-                out[dest_x]=enabled?ExpandRgb555(pen&0x8000?video.wide.Colour(base+dest_x,pen,palette):palette[pen&0x7fff]):0xff000000;   // Layer::Book
+                out[dest_x]=enabled?ExpandRgb555(pen&0x8000?wet_.Booked(art_on_&&std::find(std::begin(mk5blood::kMk2),std::end(mk5blood::kMk2),video.wide.booked_pointer[pen>>8&0x7f])!=std::end(mk5blood::kMk2),video.wide.Colour(base+dest_x,pen,palette)):wet_(pen,palette)):0xff000000;   // Layer::Book
                 if(enabled&&!shown)out[dest_x]=video.wide.debug&&!video.wide.written[base+dest_x]?mk5wide::kSentinel:mk5wide::kMasked;
                 if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,base+dest_x,pen,enabled&&shown);
                 // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
@@ -533,7 +547,7 @@ public:
                     const auto start=size_t(y)*width_;
                     fighter_work_.Line(surface,y,base,x,blood_work_.data()+start,
                                        backdrop_work_.empty()?nullptr:backdrop_work_.data()+start,
-                                       [&](uint16_t pen){return ExpandRgb555(video.palette_ram[pen]);},on);
+                                       [&](uint16_t pen){return ExpandRgb555(wet_(pen,video.palette_ram.data()));},on,wide_present_&&video.SelectScreen()?mk5wide::kMargin:mk5presentation::fighter_margin);
                 };
                 if(!fighter_capture_started_){
                     fighter_work_.Begin(width_,height_);

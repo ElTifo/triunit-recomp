@@ -96,9 +96,7 @@ private:
         std::filesystem::rename(partial,path);++pending;
     }
     void Work(){
-        std::error_code failed;
-        for(std::filesystem::directory_iterator file(folder/"pending",failed),end;!failed&&file!=end;file.increment(failed))
-            pending+=file->path().extension()==".layer";
+        pending=PendingLayers(folder,kPending);
         std::unique_lock<std::mutex> lock(mutex);
         while(wake.wait(lock,[&]{return stop||!asked.empty();}),!stop){
             Ask ask=std::move(asked.front());asked.pop_front();const uint64_t key=ask.key;

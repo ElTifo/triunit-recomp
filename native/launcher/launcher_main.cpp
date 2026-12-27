@@ -407,10 +407,16 @@ struct App {
     }
     // CONTROLS tab cells (ids, boxes and their player / column / action).
     static std::tuple<int,int,unsigned> cell(int id){const int n=id-controlCell;return {n/50,n%50/25,unsigned(n%25)};}
-    static Rect cellBox(int id){const auto [player,column,action]=cell(id);return {700+float(player*2+column)*196,292+float(action)*27,190,25};}
+    // The action after a player's is the pause (mk5_pause.hpp): one line, in player 1's columns, for both.
+    static const wchar_t* actionName(unsigned a){return a<mk5controls::Count?mk5controls::names[a]:L"PAUSE";}
+    static std::wstring bound(int id){const auto [player,column,action]=cell(id);return (action<mk5controls::Count?L"P"+std::to_wstring(player+1)+L" ":std::wstring())+actionName(action);}
+    void bind(int id,uint32_t to){const auto [player,column,action]=cell(id);auto& c=draftControls;
+        if(action==mk5controls::Count){if(column)c.pausePad=to;else c.pauseKey=uint8_t(to);}
+        else if(column)c.pad[size_t(player)][action]=to;else c.keys[size_t(player)][action]=uint8_t(to);}
+    static Rect cellBox(int id){const auto [player,column,action]=cell(id);return {700+float(player*2+column)*196,290+float(action)*25,190,24};}
     static std::vector<int> controlCells(){
-        std::vector<int> ids;for(int player:{0,1})for(int column:{0,1})for(unsigned a=0;a<mk5controls::Count;++a)
-            if(!column||a>=mk5controls::HighPunch)ids.push_back(controlCell+player*50+column*25+int(a));
+        std::vector<int> ids;for(int player:{0,1})for(int column:{0,1})for(unsigned a=0;a<=mk5controls::Count;++a)
+            if(a==mk5controls::Count?!player:!column||a>=mk5controls::HighPunch)ids.push_back(controlCell+player*50+column*25+int(a));
         return ids;
     }
     // Every controller's buttons (XInput pads and Raw Input HID) as one mk5controls mask.
@@ -633,8 +639,8 @@ struct App {
         if(id==273){pending=0;focus=0;notice.clear();return;}
         if(category==controlsTab){
             const auto cells=controlCells();if(std::find(cells.begin(),cells.end(),id)!=cells.end()){
-                capture=id;captureHeld=controllerHeld();const auto [player,column,action]=cell(id);
-                notice=std::wstring(L"Press ")+(column?L"a controller button":L"a key")+L" for P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L". Esc cancels.";
+                capture=id;captureHeld=controllerHeld();const bool column=std::get<1>(cell(id))!=0;
+                notice=std::wstring(L"Press ")+(column?L"a controller button":L"a key")+L" for "+bound(id)+L". Esc cancels.";
                 return;
             }
         }
@@ -672,11 +678,11 @@ struct App {
             return;
         }
         if(capture>=0){ // the next key binds the cell, Esc cancels; a controller cell takes only Esc here
-            const auto [player,column,action]=cell(capture);
+            const int column=std::get<1>(cell(capture)),id=capture;
             if(key==VK_ESCAPE)notice=L"Unchanged.";
             else if(column)return;
             else if(key==VK_F5||key==VK_F7){notice=L"F5/F7 save and load the game state.";return;}
-            else{draftControls.keys[size_t(player)][action]=uint8_t(key);capture=-1;commit(-1,L"P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L"  "+keyName(uint8_t(key)));return;}
+            else{bind(id,uint32_t(key));capture=-1;commit(-1,bound(id)+L"  "+keyName(uint8_t(key)));return;}
             capture=-1;return;
         }
         if(key==VK_F11){borderless(!fullscreen);return;}
@@ -741,8 +747,8 @@ struct App {
         const auto now=GetTickCount64();if(now<nextPad)return;nextPad=now+4;pads.poll();XINPUT_STATE state{};bool found=false;
         if(capture>=0&&std::get<1>(cell(capture))){ // binding a controller button: the first newly pressed one
             const uint32_t held=controllerHeld(),fresh=held&~captureHeld;captureHeld=held;
-            if(fresh){const auto [player,column,action]=cell(capture);draftControls.pad[size_t(player)][action]=fresh&(~fresh+1);
-                capture=-1;gamepadButtons=0xffff;commit(-1,L"P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L"  "+padName(draftControls.pad[size_t(player)][action]));}
+            if(fresh){const int id=capture;const uint32_t first=fresh&(~fresh+1);bind(id,first);
+                capture=-1;gamepadButtons=0xffff;commit(-1,bound(id)+L"  "+padName(first));}
             return;
         }
         for(unsigned i=0;i<4;++i)if(pads.connected[i]){state=pads.states[i];found=true;break;}
@@ -1500,12 +1506,14 @@ struct App {
         if(category==controlsTab){   // every game: keyboard keys and controller buttons per player; directions are the D-pad, stick or hat
             g.text(L"ACTION",515,270,11,muted,1);
             for(int k=0;k<4;++k)g.text(std::array<const wchar_t*,4>{L"P1 KEYBOARD",L"P1 CONTROLLER",L"P2 KEYBOARD",L"P2 CONTROLLER"}[size_t(k)],700+float(k)*196,270,11,muted,1);
-            for(unsigned a=0;a<mk5controls::Count;++a){
-                const float y=292+float(a)*27;g.text(mk5controls::names[a],515,y+5,13,white,.4f);
+            for(unsigned a=0;a<=mk5controls::Count;++a){
+                const float y=290+float(a)*25;g.text(actionName(a),515,y+4,13,white,.4f);
+                if(a==mk5controls::Count)g.text(L"BOTH PLAYERS, DURING A FIGHT",700+2*196+10,y+7,11,muted,.6f);
                 if(a<mk5controls::HighPunch)for(int player:{0,1})g.text(L"D-PAD / STICK",700+float(player*2+1)*196+10,y+7,11,muted,.6f);
             }
             for(int id:controlCells()){const auto [player,column,action]=cell(id);
-                face(id,cellBox(id),capture==id?L"PRESS...":column?padName(draftControls.pad[size_t(player)][action]):keyName(draftControls.keys[size_t(player)][action]),true,capture==id,11);}
+                const bool pause=action==mk5controls::Count;const auto& c=draftControls;
+                face(id,cellBox(id),capture==id?L"PRESS...":column?padName(pause?mk5controls::pause_pad(c):c.pad[size_t(player)][action]):keyName(pause?mk5controls::pause_key(c):c.keys[size_t(player)][action]),true,capture==id,11);}
             g.text(L"SAVE STATES  In the game: F5 saves, F7 loads. Every game and edition; one slot each, in saves.",515,816,11,muted,.2f);
         }
         const auto all=rows();

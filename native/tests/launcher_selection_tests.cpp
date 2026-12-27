@@ -243,6 +243,8 @@ int wmain(int argc,wchar_t** argv){
   verify(app.capture<0&&app.draftControls.keys[0][mk5controls::HighPunch]=='Q'&&app.backend.loadControls().keys[0][mk5controls::HighPunch]=='Q',"captured key bound to P1 high punch and saved");
   app.act(highPunch);app.key(VK_ESCAPE);verify(app.capture<0&&app.settings&&app.draftControls.keys[0][mk5controls::HighPunch]=='Q',"Esc cancels the capture only");
   app.act(controlCell+25+mk5controls::Up);verify(app.capture<0,"controller directions are not mappable");
+  app.act(controlCell+mk5controls::Count);app.key('O');verify(app.capture<0&&app.backend.loadControls().pauseKey=='O',"the pause's key is captured and saved");
+  app.act(controlCell+25+mk5controls::Count);verify(app.capture>=0,"the pause's controller button is mappable");app.key(VK_ESCAPE);
   app.act(socdControl);verify(app.draftControls.socd==1,"SOCD steps to last input");
   app.act(App::part(socdControl,0));verify(app.draftControls.socd==0,"a click on NEUTRAL chooses it");app.act(App::part(socdControl,1));
   app.act(runAheadControl);verify(app.draftControls.runAhead==1,"run-ahead toggles to 1 frame");

@@ -71,7 +71,7 @@ inline uint8_t LayerOf(Stage stage, uint32_t palette, unsigned index) {
     for (const LayerFact& f : kLayers) if (f.stage == stage && f.palette == palette) return f.layer;
     const unsigned page = palette >> 16; if (page == 0xffa0) return kFloorL;
     const auto in = [&](const auto& list) { return std::find(std::begin(list), std::end(list), palette) != std::end(list); };
-    return (page >= 0xffab && palette < 0xffadc000) || in(kLowScenery) || (stage == Stage::pit2 && in(kPit2Lamps)) ? uint8_t(kSolidL) : uint8_t(kOut);   // above them figures' (the fighters')
+    return (page >= 0xffab && palette < 0xffadbbd0) || in(kLowScenery) || (stage == Stage::pit2 && in(kPit2Lamps)) ? uint8_t(kSolidL) : uint8_t(kOut);   // from there on figures': the first fighter's own, whose hat flies alone
 }
 // The Living Forest's five planes whose trunks glide, far to near: how fast against the nearest (narrow: in 4:3; the wide
 // picture's planes go slower, to end with the arena), the art that tells where the plane stands (graphics bit, size) and its trunks' left edges (0: no more).

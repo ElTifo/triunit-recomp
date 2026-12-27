@@ -28,6 +28,12 @@ inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheet
     {mk5look::Arena::pit, 0xffea9120, kMoon}, {mk5look::Arena::pit, 0xffea9940, kMountain}, {mk5look::Arena::pit, 0xffea9530, kCloud},
     {mk5look::Arena::pit, 0xffe8c440, kGround}, {mk5look::Arena::pit, 0xffe8c030, kSolid}, {mk5look::Arena::pit, 0xffe8cc60, kSolid},
     {mk5look::Arena::pit, 0xffe80950, kSolid}, {mk5look::Arena::pit, 0xffe8f480, kSolid},
+    // the well under the bridge, seen from it while the view starts down (the floor's own look takes over with its wall)
+    {mk5look::Arena::pit, 0xffe8e0a0, kWall}, {mk5look::Arena::pit, 0xffe8f070, kWall}, {mk5look::Arena::pit, 0xffe8fca0, kWall}, {mk5look::Arena::pit, 0xffe8f890, kWall},
+    {mk5look::Arena::pit, 0xffe8e450, kWall}, {mk5look::Arena::pit, 0xffe8c850, kWall}, {mk5look::Arena::pit, 0xffe8e860, kWall}, {mk5look::Arena::pit, 0xffe8d480, kWall},
+    {mk5look::Arena::pit, 0xffe910e0, kWall}, {mk5look::Arena::pit, 0xffe900b0, kWall}, {mk5look::Arena::pit, 0xffe8dc90, kWall}, {mk5look::Arena::pit, 0xffe8ec60, kWall},
+    {mk5look::Arena::pit, 0xffe90cd0, kWall}, {mk5look::Arena::pit, 0xffe8d070, kWall}, {mk5look::Arena::pit, 0xffe914f0, kWall}, {mk5look::Arena::pit, 0xffe8d890, kWall},
+    {mk5look::Arena::pit, 0xffe904b0, kWall}, {mk5look::Arena::pit, 0xffe908c0, kWall},
     // the Pit's floor B (the fall too) (st_pitfloor.py)
     {mk5look::Arena::pitfloor, 0xffea9120, kMoon}, {mk5look::Arena::pitfloor, 0xffea9940, kMountain}, {mk5look::Arena::pitfloor, 0xffea9530, kCloud},
     {mk5look::Arena::pitfloor, 0xffe8e0a0, kWall}, {mk5look::Arena::pitfloor, 0xffe8f070, kWall}, {mk5look::Arena::pitfloor, 0xffe8fca0, kWall},
@@ -430,6 +436,8 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
         return uint8_t(shadow ? mk5stage::kStageShadow : !shown && !covered ? mk5stage::kStageFront : 0); };
     const bool throne = f.arena == mk5look::Arena::throne; const int rest = throne ? 209 : f.arena == mk5look::Arena::lair ? 157 : f.arena == mk5look::Arena::pit ? 204 : f.arena == mk5look::Arena::shrine ? 190 : f.arena == mk5look::Arena::courtyard ? 205 : 184;
     s.fall = f.arena == mk5look::Arena::tym ? 0 : FirstRow(p, throne ? kRug : kGround, rest, f.arena == mk5look::Arena::courtyard ? 4 : 0) - rest;
+    if (f.arena == mk5look::Arena::pit && s.fall == -rest) for (int y = int(p.height) - 1, on = 0; y >= 0 && !on; --y) for (unsigned x = 0; x < p.width && !on; x += 4) if (Under(p, size_t(y) * p.width + x) == kGround) { on = 1; s.fall = y - 236; }   // cut by the view's top: told by the walk's last row
+    if (f.arena == mk5look::Arena::pit && !s.fall && FirstRow(p, kGround, -1) < 0 && FirstRow(p, kWall, -1) >= 0) s.fall = -400;   // the bridge has gone up out of the view: its floor is not there to be drawn
     s.wall = f.back; s.seat = f.seat;
     // The Pit's strikes: Storm's times and places.
     const uint32_t turn = f.tick / 240, h = Hash(turn, 0), age = f.tick % 240 - (turn ? h % 200 : 0);   // unsigned: before it too

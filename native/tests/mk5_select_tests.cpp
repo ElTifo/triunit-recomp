@@ -1,6 +1,7 @@
-// MK1 and MK2 Remastered's select screens (mk5_select.hpp, mk2_select.hpp, mk5_select_sheet.hpp): following each, seeing its frame, the sheet and the lift. Made-up pixels, no ROM, no GPU.
+// MK1, MK2 and MK3 Remastered's select screens (mk5_select.hpp, mk2_select.hpp, mk3_select.hpp, mk5_select_sheet.hpp): following each, seeing its frame, the sheet and the lift. Made-up pixels, no ROM, no GPU.
 #include "mk5_select_sheet.hpp"
 #include "../mk2/mk2_select.hpp"
+#include "../mk3/mk3_select.hpp"
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -53,15 +54,61 @@ void second() {
     Screen s; s.art = art; s.layout = &kSecond; s.light = 1; s.rows.fill(~0u); Maker maker; std::vector<uint8_t> mask(size_t(534) * 254, 0);
     uint8_t letter = 0; for (unsigned v = 1; v < 256 && !letter; ++v) if (mk5look23::ScreenLetter(uint8_t(v))) letter = uint8_t(v);
     mask[size_t(kSecond.band_top[0] + 5) * 534 + kBandLeft + 100] = mask[size_t(kSecond.band_top[0] + kSecond.rows) * 534 + kBandLeft + 100] = letter;   // the second: a cursor's frame, in the letters' palette
-    maker.Make(s, mask, 534, 254, [](const mk5presentation::FighterLayer& l) { verify(l.width == 55 && l.height == 70, "MK2: asked for whole"); return std::shared_ptr<const mk5presentation::LargeFighter>(); });
-    for (unsigned i = 0; i < s.sheet.size(); ++i) { const auto& p = s.sheet[i]; verify(p && p->pixels.size() == size_t(p->width) * p->height && p->x + p->width <= kSecond.sheet_width && p->y + p->height <= kSecond.sheet_height, "MK2: every part, inside the sheet"); }
+    maker.Make(s, mask, 534, 254, {}, [](const mk5presentation::FighterLayer& l) { verify(l.width == 55 && l.height == 70, "MK2: asked for whole"); return std::shared_ptr<const mk5presentation::LargeFighter>(); });
+    for (unsigned i = 0; i < s.sheet.size(); ++i) { const auto& p = s.sheet[i]; verify(bool(p) == (i <= 24 || i == kSecond.stone), "MK2: its parts and no other"); if (p) verify(p->pixels.size() == size_t(p->width) * p->height && p->x + p->width <= kSecond.sheet_width && p->y + p->height <= kSecond.sheet_height, "MK2: every part, inside the sheet"); }
     verify(s.sheet[kSecond.stone] == art->stone && s.sheet[kSecond.stone]->x >= s.sheet[24]->width, "MK2: the medal beside the letters");
     const auto lit = [&](unsigned row) { const auto& p = *s.sheet[24]; return p.pixels[size_t(row * 8 + 4) * p.width + 100 * 8 + 4] == 0xffffffffu; }; verify(lit(5) && !lit(kSecond.rows), "MK2: the title's rows alone");
+}
+// MK3's: fifteen places, one the dragon's; the page before it, cleared, is black; its letters keep their light.
+void third() {
+    using namespace mk3select;
+    std::vector<uint8_t> graphics(0x10000); for (size_t i = 0; i < graphics.size(); ++i) graphics[i] = gfx(i);
+    const auto word = [](uint32_t at) -> uint16_t {
+        for (unsigned d = 0; d < 2; ++d) if (at >= kDigit[d] && at < kDigit[d] + 112) return uint16_t(at == kDigit[d] ? 8 + 2 * d : at == kDigit[d] + 16 ? 12 : at == kDigit[d] + 64 ? 0x900 : 0);
+        if (at >= kGrid && at < kGrid + 0x60 * 15) { const unsigned i = (at - kGrid) / 0x60, k = (at - kGrid) % 0x60; if (k == 0) return uint16_t(0x1000 * i); if (k == 16) return 0xff10; if (k == 0x40) return uint16_t(20 + i); }
+        if (at >= 0xff100000 && at < 0xff10f000) { const unsigned i = (at - 0xff100000) >> 12, k = at & 0xfff; if (k == 64) return uint16_t(0x800 * i); if (k == 80 || k == 96) return 0; if (k == 112) return uint16_t(0x2000 * i); if (k == 128) return 0xff20; }
+        return uint16_t(at * 2654435761u >> 15);
+    };
+    std::map<uint32_t, unsigned> ram; const auto held = [&](uint32_t at) { const auto i = ram.find(at); return i == ram.end() ? 0u : i->second; };
+    mk3select::Follow follow; const auto read = [&](unsigned mode) { follow.Read(mode, held, word, graphics); };
+    for (const unsigned mode : {2u, 9u, 13u}) { read(mode); verify(!follow.now, "MK3: another mode is not this screen"); }
+    ram[kFighter3[0]] = 23; ram[kState3[0]] = 3; ram[kFighter3[1]] = 99; ram[kState3[1]] = 3;
+    read(kChoosing3); verify(follow.now && follow.now.layout == &kThird && follow.now.who[0] == 3 && follow.now.state == std::array<int, 2>{1, 0}, "MK3: P1 on the fourth, P2 out");
+    ram[kFighter3[1]] = 34; ram[kState3[1]] = 4; read(kChoosing3); verify(follow.now.who[1] == 14 && follow.now.state[1] == 2, "MK3: P2 confirmed the last");
+    follow.open = true; ram[kState3[0]] = 0; read(13); verify(follow.now.state == std::array<int, 2>{1, 2}, "MK3: leaving, the cursors stay");
+    follow.open = false; read(13); verify(!follow.now, "MK3: gone after it"); read(kChoosing3);
+    const auto art = follow.art; for (unsigned i = 0; i < 30; ++i) verify(art->cell[i].width == 48 && art->cell[i].height == 59 && art->cell[i].pixels.size() == 48 * 59, "MK3: a portrait's size");
+    verify(art->cell[3].pixels != art->cell[18].pixels && art->cell[kDragon].pixels == art->cell[15 + kDragon].pixels && art->digit[0].width == 8 && art->digit[1].width == 10, "MK3: the confirmed colours but the dragon's, the numbers");
+    const auto frame = [&](unsigned width, const std::array<uint8_t, kMost>& cell, unsigned shown) {
+        std::vector<uint32_t> f(size_t(width) * 254, 0xff000000); const int off = (534 - int(width)) / 2;
+        for (unsigned i = 0; i < shown; ++i) for (unsigned y = 0; y < 59; ++y) for (unsigned x = 0; x < 48; ++x)
+            f[size_t(kTops[i / 5] + int(y)) * width + size_t(kLeft + kAcross * int(i % 5) - off + int(x))] = cell[i] == kFlash ? 0xfff8f8f8 : art->cell[i + 15 * cell[i]].pixels[size_t(y) * 48 + x];
+        return f;
+    };
+    for (const unsigned width : {534u, 400u}) {
+        mk3select::Follow f = follow; f.open = false; std::array<uint8_t, kMost> as{}; as[2] = kPicked; as[5] = kFlash; as[14] = kPicked;
+        std::vector<uint32_t> page(size_t(width) * 254); for (size_t i = 0; i < page.size(); ++i) page[i] = 0xff202020u + uint32_t(i % 7);
+        verify(!f.See(page.data(), width, 254), "MK3: the page before it is the game's");
+        for (unsigned y = 127; y < 254; ++y) std::fill_n(page.begin() + ptrdiff_t(y * width), (width - 400) / 2 + 56, 0xff000000u);
+        verify(f.See(page.data(), width, 254) && !f.open && f.now.light == 0, "MK3: half cleared, black");
+        std::fill(page.begin(), page.end(), 0xff0038f8u); verify(f.See(page.data(), width, 254) && f.now.light == 0, "MK3: cleared to a colour, black");
+        verify(!f.See(frame(width, as, 0).data(), width, 254), "MK3: a black page is black already");
+        verify(f.See(frame(width, as, 15).data(), width, 254) && f.open && f.now.light == 1 && f.now.cell == as, "MK3: each portrait as the frame draws it");
+        verify(f.See(frame(width, as, 3).data(), width, 254) && !f.open && f.now.light == 0, "MK3: the first frame without it is black");
+        verify(!f.See(frame(width, as, 3).data(), width, 254), "MK3: then the next screen");
+        verify(!f.See(frame(width, as, 15).data(), width, 200), "MK3: another picture's size");
+    }
+    Screen s; s.art = art; s.layout = &kThird; s.rows.fill(~0u); Maker maker; std::vector<uint8_t> mask(size_t(534) * 254, 0); std::vector<uint32_t> shown(mask.size(), 0xffffffffu);
+    uint8_t letter = 0; for (unsigned v = 1; v < 256 && !letter; ++v) if (mk5look23::ScreenLetter(uint8_t(v))) letter = uint8_t(v);
+    for (unsigned y = 4; y < 9; ++y) for (unsigned x = 100; x < 120; ++x) { const size_t at = size_t(kThird.band_top[0] + y) * 534 + kBandLeft + x; mask[at] = letter; shown[at] = x < 110 ? 0xffc0c0c0u : 0xff404040u; }
+    maker.Make(s, mask, 534, 254, shown, [](const mk5presentation::FighterLayer& l) { verify(l.width == 48 && l.height == 59, "MK3: asked for whole"); return std::shared_ptr<const mk5presentation::LargeFighter>(); });
+    for (unsigned i = 0; i < s.sheet.size(); ++i) { const auto& p = s.sheet[i]; verify(bool(p) == (i <= 30), "MK3: thirty portraits and the letters"); if (p) verify(p->pixels.size() == size_t(p->width) * p->height && p->x + p->width <= kThird.sheet_width && p->y + p->height <= kThird.sheet_height, "MK3: every part inside the sheet"); }
+    const auto lit = [&](unsigned x) { const auto& p = *s.sheet[30]; return p.pixels[size_t(6 * 8 + 4) * p.width + x * 8 + 4] & 255; }; verify(lit(105) == 0xc0 && lit(115) == 0x40 && lit(130) == 0, "MK3: the letters by their light");
 }
 }  // namespace
 
 int main() try {
-    second();
+    second(); third();
     // Follow
     std::map<uint32_t, unsigned> ram; unsigned dim = 1, stone = 128;
     const auto word = [&](uint32_t at) { const auto i = ram.find(at); return i == ram.end() ? 0u : i->second; };
@@ -103,23 +150,23 @@ int main() try {
         if (ready && l.pixels == art->cell[4].pixels) { p = std::make_shared<mk5presentation::LargeFighter>(); p->width = (kWidth + 4) * 8; p->height = (kHeight + 4) * 8; p->pixels.assign(size_t(p->width) * p->height, 0x80402010u); }
         return std::shared_ptr<const mk5presentation::LargeFighter>(p);
     };
-    maker.Make(s, mask, 534, 254, find); const auto first = s.sheet;
+    maker.Make(s, mask, 534, 254, {}, find); const auto first = s.sheet;
     for (unsigned i = 0; i < first.size(); ++i) {
         if (i == 2 * kCells - 1 || i > 2 * kCells) { verify(!first[i], "one medal, no part past the letters"); continue; }
         const auto& p = *first[i]; verify(p.pixels.size() == size_t(p.width) * p.height && p.x + p.width <= kFirst.sheet_width && p.y + p.height <= kFirst.sheet_height, "a part inside the sheet");
     }
     Picture flat{4, 4, std::vector<uint32_t>(16, 0xff336699)}; const auto wide = Larger(flat); verify(wide.size() == 32 * 32 && std::all_of(wide.begin(), wide.end(), [](uint32_t c) { return c == 0xff336699; }), "a flat picture stays flat");
-    maker.Make(s, mask, 534, 254, find); verify(s.sheet == first, "nothing new, nothing uploaded");
-    ready = true; maker.Make(s, mask, 534, 254, find); verify(s.sheet[4] != first[4] && s.sheet[3] == first[3], "the Hi-Res picture takes its portrait's place alone");
+    maker.Make(s, mask, 534, 254, {}, find); verify(s.sheet == first, "nothing new, nothing uploaded");
+    ready = true; maker.Make(s, mask, 534, 254, {}, find); verify(s.sheet[4] != first[4] && s.sheet[3] == first[3], "the Hi-Res picture takes its portrait's place alone");
     verify(s.sheet[4]->pixels[0] == 0xff7f3f1fu, "whole: its coverage divided out");
-    asked = 0; maker.Make(s, mask, 534, 254, find); verify(asked == 2 * kCells - 2, "a portrait with its picture is asked for no more");
+    asked = 0; maker.Make(s, mask, 534, 254, {}, find); verify(asked == 2 * kCells - 2, "a portrait with its picture is asked for no more");
     uint8_t letter = 0; for (unsigned v = 1; v < 256 && !letter; ++v) if (mk5look23::ScreenLetter(uint8_t(v))) letter = uint8_t(v);
-    mask[size_t(kFirst.band_top[0] + 5) * 534 + kBandLeft + 100] = letter; const auto before = s.sheet; maker.Make(s, mask, 534, 254, find);
+    mask[size_t(kFirst.band_top[0] + 5) * 534 + kBandLeft + 100] = letter; const auto before = s.sheet; maker.Make(s, mask, 534, 254, {}, find);
     const auto lit = [&] { const auto& p = *s.sheet[2 * kCells]; return p.pixels[size_t(5 * 8 + 4) * p.width + 100 * 8 + 4] == 0xffffffffu; };
     verify(s.sheet[2 * kCells] != before[2 * kCells] && lit(), "a letter of the title, at 8x");
-    s.light = .5f; std::fill(mask.begin(), mask.end(), uint8_t(0)); maker.Make(s, mask, 534, 254, find); verify(lit(), "the fade keeps its letters");
+    s.light = .5f; std::fill(mask.begin(), mask.end(), uint8_t(0)); maker.Make(s, mask, 534, 254, {}, find); verify(lit(), "the fade keeps its letters");
     Screen narrow; narrow.art = art; narrow.rows.fill(~0u); std::vector<uint8_t> small(size_t(400) * 254, 0); small[size_t(kFirst.band_top[0] + 5) * 400 + 100] = letter;
-    s = narrow; maker.Make(s, small, 400, 254, find); verify(lit(), "4:3: the same column of the sheet");
+    s = narrow; maker.Make(s, small, 400, 254, {}, find); verify(lit(), "4:3: the same column of the sheet");
 
     // Lift
     mk5presentation::FighterFrame fighters; fighters.layers.resize(1); fighters.layers[0].y = 100; fighters.opaque_order.assign(size_t(10) * 20, 0); fighters.opaque_order[10 * kLift + 3] = 7;

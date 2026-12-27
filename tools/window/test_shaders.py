@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
 
     def test_the_painted_stages_are_the_windows_texts(self):
         found = shaders.stage_sources()
-        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 8)), *(f"stage-{n}" for n in range(10, 20)), *(f"stage-{n}" for n in range(21, 32))])   # MK1's, MK2's and MK3's
+        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 8)), *(f"stage-{n}" for n in range(10, 20)), *(f"stage-{n}" for n in range(21, 33))])   # MK1's, MK2's and MK3's
         for name, scene in (("stage-1", "// THE COURTYARD"), ("stage-3", "// THE PIT:"), ("stage-5", "// MK2's LAIR"), ("stage-6", "// WARRIOR SHRINE"), ("stage-7", "// TEST YOUR MIGHT")):   # kStage's order
             self.assertIn(scene, found[name])
         for name, text in found.items():
@@ -46,7 +46,7 @@ class Sources(unittest.TestCase):
             self.assertEqual(text.count("float4 Post("), name != "stage")
             self.assertIn("register(t9,space2)", shaders.stage_text(text, "fragment"))
         entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
-        for name in ("select", "select2"):                            # the select screens': kHead, then all their raw literals
+        for name in ("select", "select2", "select3"):                            # the select screens': kHead, then all their raw literals
             select = shaders.sources()[name]
             self.assertIn("register(t0,space2)", shaders.stage_text(select, "fragment"))
             for entry in ("Scene", "Bake", "Floor", "Text", "Post"):

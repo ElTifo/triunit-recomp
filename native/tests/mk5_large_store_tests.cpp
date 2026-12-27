@@ -71,6 +71,14 @@ int main(){
             verify(store.Evicted()==1&&!store.Find(a),"over the budget the least recently drawn picture leaves");
             store.Settle();verify(bool(store.Find(a)),"and is read again when drawn again");
         }
+        {
+            // A folder half full loses the layers the tool never draws (seen in fewer than kRareFrames frames), not the others.
+            const auto wait=folder/"wait";fs::create_directories(wait/"pending");
+            {std::ofstream seen(wait/"seen.txt");for(int k=0;k<4;++k){std::ofstream(wait/"pending"/(name(uint64_t(k))+".layer"))<<k;if(k<3)seen<<name(uint64_t(k))<<' '<<k+1<<'\n';}}
+            verify(mk5presentation::PendingLayers(wait,10)==4&&fs::exists(wait/"pending"/(name(0)+".layer")),"a folder with room keeps every layer");
+            verify(mk5presentation::PendingLayers(wait,8)==2&&!fs::exists(wait/"pending"/(name(0)+".layer"))&&!fs::exists(wait/"pending"/(name(1)+".layer")),"a half full one loses the rare ones");
+            verify(fs::exists(wait/"pending"/(name(2)+".layer"))&&fs::exists(wait/"pending"/(name(3)+".layer")),"three frames, or no line, and a layer waits");
+        }
         fs::remove_all(folder);
     }catch(const std::exception& error){
         std::error_code ignored;fs::remove_all(folder,ignored);

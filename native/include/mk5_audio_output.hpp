@@ -18,6 +18,8 @@ inline void NoteReserve(bool playing,uint64_t queued,uint64_t target){   // samp
 }
 // QPC ticks the game's thread spent in WaveOutSink::Push (a full queue or the device waits there); the window takes them.
 inline std::atomic<int64_t> push_ticks{0};
+// The live sink's sound held where it is (true) and let go on from there: the pause (mk5_window). Empty: none.
+inline std::function<void(bool)> hold_output;
 enum class WaveOutPacket : unsigned { Ms10=10, Ms20=20 };
 class WaveOutSink {
  struct Impl;std::unique_ptr<Impl> impl;

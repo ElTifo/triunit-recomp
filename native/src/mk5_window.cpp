@@ -21,6 +21,7 @@
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
 #include "mk5_training.hpp"
+#include "mk5_pause.hpp"
 #include "mk5_fighter_8x.hpp"
 #include "mk5_pieces_8x.hpp"
 #include "mk5_hud_8x.hpp"
@@ -90,12 +91,28 @@ float4 ps(float4 position:SV_Position):SV_Target {
 }
 )HLSL";
 // Training overlay (mk5_training.hpp): source pixels over the game area, point sampled, blended by alpha.
+// Or the pause: the picture dimmed and mk5pause::Word (a texture of its own size) a little above its middle, twice the arcade's
+// size: a row of the source as 4 texels of the 8x word, as half a texel of the arcade's own.
 // shortcut: flat over the CRT curvature (the boxes drift a few pixels near the edges), until a curved preset needs it.
 constexpr char overlay_shader[]=R"HLSL(
 Texture2D overlay : register(t0);
 cbuffer Settings : register(b0) {float4 s[6];};   // s[0].x source height, s[0].z source width, s[5] game viewport
 float4 ps(float4 position:SV_Position):SV_Target {
     const int2 size=int2(s[0].z,s[0].x);
+    uint2 have;overlay.GetDimensions(have.x,have.y);
+    if(int(have.x)!=size.x||int(have.y)!=size.y){
+        const bool large=have.y>64;
+        const float2 t=((position.xy-s[5].xy)/s[5].zw*float2(size)-float2(size)*float2(.5,.42))*(large?4.:.5)+float2(have)*.5;
+        const int2 at=int2(floor(large?t-.5:t));const float2 f=large?frac(t-.5):float2(0,0);
+        float4 word=0;
+        for(int i=0;i<4;++i){
+            const int2 q=at+int2(i&1,i>>1);if(any(q<0)||any(q>=int2(have)))continue;
+            const float4 c=overlay.Load(int3(q,0));
+            word+=float4(c.rgb*c.a,c.a)*((i&1)?f.x:1-f.x)*((i>>1)?f.y:1-f.y);
+        }
+        const float a=word.a+(1-word.a)*.5;
+        return float4(word.rgb/a,a);
+    }
     const int2 p=clamp(int2((position.xy-s[5].xy)/s[5].zw*float2(size)),int2(0,0),size-1);
     float4 c=overlay.Load(int3(p,0));
     if(c.a==0)discard;
@@ -233,7 +250,8 @@ class LargeStore {
         ComPtr<IWICImagingFactory> factory;CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
         std::error_code failed;
         for(std::filesystem::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
-            ++(file->path().extension()==L".piece"?pending_blocks:pending);
+            pending_blocks+=file->path().extension()==L".piece";
+        pending=mk5presentation::PendingLayers(folder,kPending);
         std::unique_lock<std::mutex> lock(mutex);
         while(wake.wait(lock,[&]{return stop||!asked.empty()||!asked_blocks.empty();}),!stop){
             auto& queue=asked.empty()?asked_blocks:asked;
@@ -489,6 +507,8 @@ struct Mk5Window::Impl {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT bezel_upload_layout{};
     std::vector<uint32_t> bezel_pixels;mk5bezel::Tv tv;bool bezel_dirty=false;std::wstring bezel_image;
     ComPtr<ID3D12Resource> overlay_texture,overlay_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT overlay_layout{};
+    // The pause (Pump): asked by the key's presses and the button's; the word is made by the game's thread before `paused` is set.
+    std::atomic<unsigned> pause_presses{0};std::atomic<bool> paused{false};bool pause_button=false,pause_drawn=false;mk5pause::Picture pause_word;
     bool overlay_ready=false,overlay_pending=false,overlay_shown=false;mk5training::History history;
     // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' drawn parts. large_boxes: those in
     // the upload buffer; large_copies: the boxes the texture has not received yet (emptied parts and new ones). over_*: the same of
@@ -663,6 +683,7 @@ struct Mk5Window::Impl {
                     self->state_requests.push_back(key==VK_F5?Mk5Window::StateRequest::Save:Mk5Window::StateRequest::Load);
                 return 0;
             }
+            if(message==WM_KEYDOWN&&!(value&(1LL<<30))&&(key==VK_PAUSE||(key&&key==mk5controls::pause_key(self->controls))))++self->pause_presses;
             if(key<256){bool down=message==WM_KEYDOWN;if(self->keys[key].exchange(down)!=down)++self->events;}
             return message==WM_SYSKEYUP?DefWindowProcW(window,message,key,value):0;
         }
@@ -841,13 +862,13 @@ struct Mk5Window::Impl {
             state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
             checked(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&bezel_pipeline)),"D3D12 bezel pipeline");
         }
-        if(controls.training){
+        if(controls.training||mk5pause::source.game){
             compile_pixel(overlay_shader,sizeof(overlay_shader),"ps");
             auto blend=state.BlendState.RenderTarget[0];
             auto& b=state.BlendState.RenderTarget[0];b.BlendEnable=TRUE;b.SrcBlend=D3D12_BLEND_SRC_ALPHA;b.DestBlend=D3D12_BLEND_INV_SRC_ALPHA;
             b.SrcBlendAlpha=D3D12_BLEND_ZERO;b.DestBlendAlpha=D3D12_BLEND_ONE;
             state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
-            checked(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&overlay_pipeline)),"D3D12 training overlay pipeline");
+            checked(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&overlay_pipeline)),"D3D12 overlay pipeline");
             b=blend;
         }
         if(prefilter_passes()){
@@ -1249,7 +1270,7 @@ struct Mk5Window::Impl {
         if(frame.painted){
             auto& stage=frame.fighters.dressing.stage;mk5stagegpu::TakeShadows(stage,frame.fighters.opaque_order,frame.draws);
             if(stage.arena==mk5select::kArena)mk5select::Lift(frame.fighters,frame.width);
-            if(mk5select::Is(stage.arena))select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
+            if(mk5select::Is(stage.arena))select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,stage.colours,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
             frame.scaled.clear();frame.over.resize(1);
             mk5presentation::HideBeside(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width);
             mk5presentation::SceneOver4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.actors?&frame.fighters:nullptr,chosen,frame.over[0]);
@@ -1293,7 +1314,25 @@ struct Mk5Window::Impl {
             SetEvent(wake);
         }
     }
+    void upload_overlay(const std::vector<uint32_t>& image,UINT w,UINT h){
+        if(!overlay_texture || overlay_layout.Footprint.Width!=w || overlay_layout.Footprint.Height!=h){
+            D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
+            overlay_texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);overlay_ready=false;
+            UINT64 bytes=0;device->GetCopyableFootprints(&d,0,1,0,&overlay_layout,nullptr,nullptr,&bytes);
+            overlay_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
+            set_srv(kOverlaySrv,overlay_texture.Get(),d.Format);
+        }
+        write_upload(overlay_upload.Get(),overlay_layout,image,w,h);overlay_pending=true;
+    }
+    // Whether draw() has something new: a frame, or the pause over the last one (then gone).
     bool upload(){
+        const bool frame=upload_frame(),hold=paused&&texture;
+        if(hold==pause_drawn&&!(frame&&hold))return frame;
+        pause_drawn=hold;wait_gpu();overlay_shown=hold;
+        if(hold)upload_overlay(pause_word.pixels,pause_word.width,pause_word.height);
+        return true;
+    }
+    bool upload_frame(){
         if(!take_frame(high_refresh?prepared:pending,staged))return false;
         if(!high_refresh)prepare_frame(staged);
         const unsigned w=staged.width,h=staged.height;
@@ -1380,16 +1419,7 @@ struct Mk5Window::Impl {
             for(size_t k=0;k<staged.draws.count.size();++k)if(k!=mk5draw::kHidden)piece_shown_pixels+=staged.draws.count[k];
         if(pieces_shown)upload_pieces(staged.pieces,w,h);
         overlay_shown=!staged.overlay.empty();
-        if(overlay_shown){
-            if(!overlay_texture || overlay_layout.Footprint.Width!=w || overlay_layout.Footprint.Height!=h){
-                D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
-                overlay_texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);overlay_ready=false;
-                UINT64 bytes=0;device->GetCopyableFootprints(&d,0,1,0,&overlay_layout,nullptr,nullptr,&bytes);
-                overlay_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
-                set_srv(kOverlaySrv,overlay_texture.Get(),d.Format);
-            }
-            write_upload(overlay_upload.Get(),overlay_layout,staged.overlay,w,h);overlay_pending=true;
-        }
+        if(overlay_shown)upload_overlay(staged.overlay,w,h);
         upload_pending=true;
         const uint64_t serial=staged.draws.serial?staged.draws.serial:prepared_count;   // shortcut: the count is this frame's only when prepare_frame runs here (no high refresh)
         const bool shot=!shot_path.empty()&&serial&&std::find(shot_serials.begin(),shot_serials.end(),serial)!=shot_serials.end();shot_pending|=shot;
@@ -1863,11 +1893,11 @@ struct Mk5Window::Impl {
         if(!bezel_dirty)bezel_upload.Reset();
         checked(allocator->Reset(),"D3D12 allocator reset");checked(commands->Reset(allocator.Get(),pipeline.Get()),"D3D12 command reset");
         const bool source_changed=upload_pending;
+        if(overlay_pending){copy_upload(overlay_texture.Get(),overlay_upload.Get(),overlay_layout,overlay_ready);overlay_pending=false;}
         if(upload_pending){
             copy_upload(texture.Get(),upload_buffer.Get(),upload_layout,texture_ready);
             if(stage_gpu_shown)copy_boxes(stage_texture.Get(),stage_upload.Get(),stage_layout,over_copies,stage_texture_ready);
             else if(stage_scaled)copy_upload(stage_texture.Get(),stage_upload.Get(),stage_layout,stage_texture_ready);
-            if(overlay_pending){copy_upload(overlay_texture.Get(),overlay_upload.Get(),overlay_layout,overlay_ready);overlay_pending=false;}
             if(emissive_pending){copy_upload(emissive_texture.Get(),emissive_upload.Get(),emissive_layout,emissive_ready);emissive_pending=false;}
             copy_boxes(large_texture.Get(),large_upload.Get(),large_layout,large_copies,large_ready);
             if(pieces_shown){
@@ -1888,7 +1918,7 @@ struct Mk5Window::Impl {
             }
             upload_pending=false;
         }
-        const bool validation=validate_graphics && !validation_source.empty();
+        const bool validation=validate_graphics && !validation_source.empty() && !pause_drawn;
         const UINT input=scalefx||smaa?kChainSrv:kSourceSrv;
         if(source_changed||!scaled_ready){
             if(scalefx)scalefx->draw(commands.Get(),scalefx_amount);
@@ -2143,7 +2173,25 @@ Mk5Window::~Mk5Window(){
     if(impl->ui.joinable())impl->ui.join();
     if(impl->compositor.joinable())impl->compositor.join();
 }
-bool Mk5Window::Pump(){impl->check_failure();return impl->running;}
+bool Mk5Window::Pump(bool match){
+    impl->check_failure();
+    if(!impl->pause_presses.exchange(0)||!match||!mk5pause::source.game)return impl->running;
+    const auto& from=mk5pause::source;
+    if(impl->pause_word.pixels.empty())impl->pause_word=mk5pause::Word(from.game,*from.program,*from.graphics,from.remastered);
+    const auto show=[&](bool on){if(mk5audio::hold_output)mk5audio::hold_output(on);impl->paused=on;SetEvent(impl->wake);};
+    LARGE_INTEGER from_here{},now{};QueryPerformanceCounter(&from_here);show(true);
+    // A load asked for ends it (it is done between two frames); a save waits for its end, as the picture it keeps.
+    const auto load=[&]{std::lock_guard<std::mutex> lock(impl->request_mutex);
+        return std::find(impl->state_requests.begin(),impl->state_requests.end(),StateRequest::Load)!=impl->state_requests.end();};
+    while(impl->running&&!impl->pause_presses.exchange(0)&&!load()){Sleep(8);Inputs({});impl->check_failure();}
+    show(false);
+    // The time held is no frame's: the raster clock and the measures move on by it.
+    QueryPerformanceCounter(&now);const LONGLONG held=now.QuadPart-from_here.QuadPart;
+    if(impl->next_due)impl->next_due+=held;
+    if(impl->work_from)impl->work_from+=held;
+    impl->mark_at+=held;if(auto& last=impl->producer_timing.previous)last+=uint64_t(held);
+    return impl->running;
+}
 void Mk5Window::Mark(Section section){LARGE_INTEGER now{};QueryPerformanceCounter(&now);impl->marked=true;impl->mark(section,now.QuadPart);}
 std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){
     std::lock_guard<std::mutex> lock(impl->request_mutex);return std::exchange(impl->state_requests,{});
@@ -2151,15 +2199,17 @@ std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){
 BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     std::array<bool,256> keys{};for(size_t i=0;i<keys.size();++i)keys[i]=impl->keys[i].load();
     const auto& c=impl->controls;std::array<uint32_t,2> held{{mk5controls::from_keys(c,0,keys),mk5controls::from_keys(c,1,keys)}};
+    uint32_t buttons=0;
     if(impl->focused){
         // Players without an XInput pad take the HID controllers in arrival order.
         impl->pads.poll();const auto hid=mk5hid::shared().pads();size_t next=0;
         for(unsigned p=0;p<2;++p){
-            if(const auto* g=impl->pads.player(p))held[p]|=mk5controls::from_pad(c,p,mk5pad::buttons(*g),mk5pad::directions(*g));
-            else if(next<hid.size()){held[p]|=mk5controls::from_pad(c,p,hid[next].buttons,hid[next].directions);++next;}
+            if(const auto* g=impl->pads.player(p))buttons|=mk5pad::buttons(*g),held[p]|=mk5controls::from_pad(c,p,mk5pad::buttons(*g),mk5pad::directions(*g));
+            else if(next<hid.size()){buttons|=hid[next].buttons;held[p]|=mk5controls::from_pad(c,p,hid[next].buttons,hid[next].directions);++next;}
         }
         impl->controller_count=impl->pads.count()+unsigned(hid.size());
     }else impl->controller_count=0;
+    if(const bool down=buttons&mk5controls::pause_pad(c);down!=impl->pause_button){impl->pause_button=down;impl->pause_presses+=down;}
     for(unsigned p=0;p<2;++p){held[p]=mk5controls::clean(held[p],c.socd,impl->socd[p]);mk5training::held[p]=held[p];}
     base.in01=mk5controls::shared(held[0],held[1],base.in01,true);
     return base;

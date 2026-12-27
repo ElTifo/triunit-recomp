@@ -8,6 +8,7 @@
 #include "mk5_stage_gpu_shader.hpp"
 #include "mk5_select_shader.hpp"
 #include "mk5_select2_shader.hpp"
+#include "mk5_select3_shader.hpp"
 #include "mk5_select_sheet.hpp"
 #include <atomic>
 #include <cmath>
@@ -22,7 +23,7 @@
 // its picture, the arcade's own scenery shows. Linux and macOS: the same passes in mk5_window_sdl.cpp (paint_stage), their shaders built by
 // tools/window/shaders.py from these texts.
 namespace mk5stagegpu {
-inline constexpr unsigned kWide=534,kHeight=254,kStages=31;static_assert(mk5select::kArena2==mk5stage::kStages3);   // 1..7 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage, mk5stage::kStages3 + mk3art::Stage
+inline constexpr unsigned kWide=534,kHeight=254,kStages=32;static_assert(mk5select::kArena2==mk5stage::kStages3);   // 1..7 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage, mk5stage::kStages3 + mk3art::Stage
 // A stage: its shader and what each mk5art::Kind is to it, a nibble a kind: 0 sky, 1 far, 2 trees, 3 temple, 4 floor,
 // 5 flags, 6 cloud, 7 moon, 8 and 9 its own two, 10 solid. nullptr: none.
 // art: the size of its figures from the ROM (mk5stageart::Build), 0: none.
@@ -31,9 +32,9 @@ struct Stage{const char* source;uint64_t kinds;float floor[3];unsigned art[2]={}
 constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> list){uint64_t v=0xaaaaaaaaaaaaaaaaull;for(const auto& [k,s]:list)v=(v&~(uint64_t(15)<<(4*k)))|uint64_t(s)<<(4*k);return v;}
 constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
 inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,2832}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656}},
-    {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{1600,2172}},
+    {kPit,Slots({{1,0},{2,1},{13,3},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{1600,2172}},
     {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{448,80}},
-    {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}},{},{kSubway,kLayers,{400,169,1}},{kStreet,kLayers,{333,206,.8125f}},{kBank,kLayers,{333,206,.797f}},{kRooftop,kLayers,{333,206,.797f}},{kBalcony,kLayers,{400,180,.679f}},{kBelltower,kLayers,{400,178,.6775f}},{kGraveyard,kLayers,{400,212,.8258f}},{kBridge,kLayers,{400,206,.7988f}},{kSoul,kLayers,{400,212,.8268f}},{kTemple,kLayers,{400,202,.7817f}},{kPit3,kLayers,{400,198,1}}};
+    {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}},{},{kSubway,kLayers,{400,169,1}},{kStreet,kLayers,{333,206,.8125f}},{kBank,kLayers,{333,206,.797f}},{kRooftop,kLayers,{333,206,.797f}},{kBalcony,kLayers,{400,180,.679f}},{kBelltower,kLayers,{400,178,.6775f}},{kGraveyard,kLayers,{400,212,.8258f}},{kBridge,kLayers,{400,206,.7988f}},{kSoul,kLayers,{400,212,.8268f}},{kTemple,kLayers,{400,202,.7817f}},{kPit3,kLayers,{400,198,1}},{kBalcony,kLayers,{400,180.25f,.679f}}};   // the last: Noob's Dorfen (its first row tells the shader)
 // A stage's figures, from the ROM the game gave (mk5stage::gpu_program); empty: it has none, or the game gave no ROM.
 using mk5stageart::Art;
 inline Art LoadArt(unsigned arena){return kStage[arena].art[0]&&mk5stage::gpu_program&&mk5stage::gpu_graphics?mk5stageart::Build(arena,{*mk5stage::gpu_program,*mk5stage::gpu_graphics}):Art{};}
@@ -203,7 +204,7 @@ public:
         makers_.emplace_back([this,ready]{try{
             const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(1u<<(arena-1),std::memory_order_release);ready(1u<<(arena-1));};
-            for(const unsigned k:{mk5select::kArena,mk5select::kArena2})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
+            for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
             std::atomic<unsigned> next{1};
             const auto stages=[&]{for(unsigned k;!stop_&&(k=next++)<=kStages;)if(kStage[k].source&&mk5stage::Wanted(k))try{   // a stage that fails stays the arcade's own
                 if(kStage[k].art[0]){const Art a=LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");MakePlate(k,a);}
@@ -214,7 +215,7 @@ public:
         }catch(const std::exception& e){if(!stop_)std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}});
     }
     void MakeSelect(unsigned arena){
-        constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=std::string(mk5select::kHead)+(arena==mk5select::kArena2?mk5select::kShader2:mk5select::kShader);
+        constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=std::string(mk5select::kHead)+(arena==mk5select::kArena2?mk5select::kShader2:arena==mk5select::kArena3?mk5select::kShader3:mk5select::kShader);
         select_.scene=Make(t,"Scene",{half});bake_=Make(t,"Bake",{half,half,half});select_.floor=Make(t,"Floor",{half});letters_=Make(t,"Text",{rgba});select_.post=Make(t,"Post",{rgba});
     }
     // Its sheet's parts that changed, into the upload buffer. The sheet is made the first time.
@@ -240,7 +241,7 @@ public:
         if(!rock_.width){   // the stone and the light on it as fine as the picture, to 1440 rows
             const unsigned h=std::min(out_.height,1440u),w=std::max(1u,out_.width*h/out_.height);unsigned mips=1;while(mips<9&&(std::max(w,h)>>mips))++mips;
             Target(rock_,w,h,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);for(auto& i:baked_)Target(i,w,h,1,DXGI_FORMAT_R16G16B16A16_FLOAT);}
-        const std::array<int,4> cursors{s.select.who[0],s.select.who[1],s.select.state[0]!=0,s.select.state[1]!=0};
+        const std::array<int,4> cursors{s.select.who[0],s.select.who[1],s.select.state[0],s.select.state[1]};
         if(!stone_){draw(select_.scene.Get(),rock_);Mips(c,down_hdr_.Get(),rock_);Pass(c,bake_.Get(),{&baked_[0],&baked_[1],&baked_[2]},0,{{},{},{},In(rock_),{},{},{},{},In(lat_)});stone_=true;}   // rock_ is free after it: each frame's light
         if(!lettered_||cursors!=cursors_){draw(letters_.Get(),text_);lettered_=true;cursors_=cursors;}
         draw(select_.floor.Get(),rock_);Mips(c,down_hdr_.Get(),rock_);draw(select_.post.Get(),out_);}

@@ -1,6 +1,7 @@
 #include "mk5_audio.hpp"
 #include "mk5_audio_internal.hpp"
 #include "mk5_program.hpp"
+#include "a14733_filter.hpp"
 #include "williams_resampler.hpp"
 #include "sinc_resampler.hpp"
 #include "studio_master.hpp"
@@ -8,6 +9,7 @@
 #include "mk5_remastered_music.hpp"
 #include "../mk2/mk2_state_io.hpp"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 namespace mk5audio {
@@ -17,16 +19,18 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  std::unique_ptr<RemasteredMusic> remastered;
  std::vector<int16_t> presentation_pcm;
  // Remastered presentation: band-limited reconstruction of the FM and DAC, whole (clean_*) and without the music
- // (effects_*), then the studio master. The ADPCM voices keep the reference kernel until they are auditioned on their
- // own: band-limited at 3.6 kHz they sounded darker to the user. The canonical PCM below keeps the reference kernel.
+ // (effects_*), then the studio master. The ADPCM voices keep the reference kernel: band-limited at 3.6 kHz they sounded
+ // darker to the user. The Original's PCM is the board's own filters and mixer (A14733).
  SincResampler clean_fm{3579545/64},clean_dac{48000*32},effects_fm{3579545/64},effects_dac{48000*32};
  StudioMaster studio{StudioSettings::Mk1()};
  bool dac_music=false;
  std::vector<AudioEvent> events;std::vector<AudioCommand> commands;std::vector<int16_t> pcm;
  uint8_t bank=0,latch=0,talkback=0,dac=0;bool irq=false,firq=false,reset=false,frontier=false,reset_vector_pending=true;
  uint16_t source_pc=0;uint64_t requested=0,chip_cycle=0,pcm_phase=0,bus_cycle=0,output_samples=0;
- WilliamsResampler fm_stream{3579545/64},fm_right_stream{3579545/64},oki_stream{1000000/132},dac_stream{48000*32};
- std::array<YmTime,2> timers{};YmTime timer_origin{0,0},busy_end{0,0};int32_t fm_sample=0,oki_sample=0;
+ WilliamsResampler oki_stream{1000000/132};uint64_t fm_samples=0,dac_samples=0;
+ A14733 board;double dac_sum=0;uint32_t dac_count=0;uint64_t board_phase=0;
+ std::array<YmTime,2> timers{};YmTime timer_origin{0,0},busy_end{0,0},mode_due{};   // mode_due: a direct history's mode_time
+ int32_t fm_sample=0,oki_sample=0;
  // An instruction that reaches past the horizon stops there (yielded) and is replayed from its start in the next slice;
  // its accesses before the stop are answered from completed_accesses. The rest of that execute() runs with every bus
  // access a no-op, then step() puts back the CPU state and bus cycle of the stop: what a throw from the stop left.
@@ -42,6 +46,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  // ordering when accumulated truncation puts expiry just before a CPU edge.
  static constexpr uint64_t schedule_unit=10000000000ULL;
  static constexpr uint64_t ym_attoseconds_per_clock=1000000000000000000ULL/3579545;
+ bool mode_asked=false; // a mode write in this slice: the CPU gives the slice up, as the reference's does to a new timer
  bool shared=false,direct_history=false,cpu_running=false,mode_pending=false,check_pending=false;
  uint8_t mode_data=0;ScheduleTime base_time=0,mode_time=0,check_time=0;
  ScheduleTime raster_time=ScheduleTime(6325)*schedule_unit,stream_time=ScheduleTime(2000000)*schedule_unit;
@@ -54,43 +59,62 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  uint64_t pending_quanta=0,command_sequence=0;ScheduleTime command_time=0;
  ScheduleTime clock_time(uint64_t cycles)const{return ScheduleTime(cycles)*50*schedule_unit;}
  ScheduleTime timer_time(unsigned n)const{return shared?shared_timers[n]:(timers[n].cycle==UINT64_MAX?~ScheduleTime(0):clock_time(timers[n].cycle)+ScheduleTime(timers[n].fraction)*50*schedule_unit/3579545);}
+ // The YM2151 takes a write to its timer control 8 of its clocks later: the sound program's timer restarts that much later
+ // each time, which is the music's tempo (issue 51).
+ static constexpr uint32_t kModeClocks=8;
  void ymfm_sync_mode_write(uint8_t data)override{
-  if(!shared){m_engine->engine_mode_write(data);return;}
   if(mode_pending)throw std::logic_error("YM mode callback already pending");
-  mode_pending=true;mode_data=data;mode_time=clock_time(chip_cycle);mode_sequence=++event_sequence;
+  mode_pending=true;mode_data=data;
+  if(!shared){mode_due=YmTime{chip_cycle,0}.AfterClocks(kModeClocks);return;}
+  mode_asked=true;mode_time=clock_time(chip_cycle)+kModeClocks*ScheduleTime(ym_attoseconds_per_clock);mode_sequence=++event_sequence;
  }
+ // A direct history's timers and late mode write, in the order of their times: all due by the chips' cycle, or (edge) those
+ // between this cycle and the next.
+ void direct_events(uint64_t now,bool edge){
+  while(true){
+   const YmTime* first=nullptr;const auto see=[&](const YmTime& e){if((edge?e.cycle==now && e.fraction:e.Due(now)) && (!first || e.cycle<first->cycle || (e.cycle==first->cycle && e.fraction<first->fraction)))first=&e;};
+   for(const auto& e:timers)see(e);
+   if(mode_pending)see(mode_due);
+   if(!first)return;
+   timer_origin=*first;
+   if(first==&mode_due){mode_pending=false;m_engine->engine_mode_write(mode_data);}
+   else{const auto n=unsigned(first-timers.data());timers[n]=YmTime{};m_engine->engine_timer_expired(n);}
+  }
+ }
+ bool halted()const{return shared && (mode_asked||check_pending);}
  void ymfm_sync_check_interrupts()override{
   if(!shared || !cpu_running){m_engine->engine_check_interrupts();return;}
   if(!check_pending){check_pending=true;check_time=clock_time(chip_cycle);check_sequence=++event_sequence;}
  }
  Impl(std::vector<uint8_t> a,std::vector<uint8_t> b,std::vector<uint8_t> d):u3(std::move(a)),samples(std::move(b),std::move(d)),oki(samples),ym(*this){
   if(u3.size()!=0x40000)throw std::invalid_argument("U3 size");
-  ym.reset();c.pc=r16(0xfffe);
+  ym.reset();mode_pending=false;mode_due=YmTime{};m_engine->engine_mode_write(mode_data);c.pc=r16(0xfffe);   // its reset has no clocks to wait
  }
  void ymfm_set_timer(uint32_t n,int32_t clocks)override{timers.at(n)=clocks<0?YmTime{}:timer_origin.AfterClocks(uint32_t(clocks));if(shared)shared_timers.at(n)=clocks<0?~ScheduleTime(0):shared_timer_origin+ScheduleTime(uint32_t(clocks))*ym_attoseconds_per_clock;timer_sequence.at(n)=++event_sequence;}
  void ymfm_set_busy_end(uint32_t clocks)override{busy_end=YmTime{chip_cycle,0}.AfterClocks(clocks);if(shared)shared_busy_end=clock_time(chip_cycle)+ScheduleTime(clocks)*ym_attoseconds_per_clock;}
  bool ymfm_is_busy()override{return shared?clock_time(chip_cycle)<shared_busy_end:!busy_end.Due(chip_cycle);}
  void ymfm_update_irq(bool asserted)override{firq=asserted;}
  void source_samples(){
-  while(fm_stream.Written()*2000000<=chip_cycle*(3579545/64)){ymfm::ym2151::output_data data;ym.generate(&data);fm_sample=data.data[0]+data.data[1];fm_stream.Push(float(data.data[0]));fm_right_stream.Push(float(data.data[1]));if(remastered){ymfm::ym2151::output_data fx;ym.CurrentOutput(fx,ram[0x21a]);clean_fm.Push(float(data.data[0]+data.data[1]));effects_fm.Push(float(fx.data[0]+fx.data[1]));}}
+  while(fm_samples*2000000<=chip_cycle*(3579545/64)){ymfm::ym2151::output_data data;ym.generate(&data);fm_sample=data.data[0]+data.data[1];++fm_samples;if(remastered){ymfm::ym2151::output_data fx;ym.CurrentOutput(fx,ram[0x21a]);clean_fm.Push(float(data.data[0]+data.data[1]));effects_fm.Push(float(fx.data[0]+fx.data[1]));}}
   while(oki_stream.Written()*2000000<=chip_cycle*(1000000/132)){oki_sample=oki.StepSamples(1)[0];oki_stream.Push(float(oki_sample)/2);}
-  while(dac_stream.Written()*2000000<=chip_cycle*(48000*32)){dac_stream.Push(float(int32_t(dac)*256-32768));if(remastered){clean_dac.Push(float(int32_t(dac)*256-32768));effects_dac.Push(float(dac_music?0:int32_t(dac)*256-32768));}}
+  while(dac_samples*2000000<=chip_cycle*(48000*32)){++dac_samples;dac_sum+=int32_t(dac)*256-32768;++dac_count;if(remastered){clean_dac.Push(float(int32_t(dac)*256-32768));effects_dac.Push(float(dac_music?0:int32_t(dac)*256-32768));}}
  }
  void chips(uint64_t until){
   if(!chip_cycle){source_samples();if(!output_samples){pcm.push_back(0);if(remastered){presentation_pcm.push_back(0);presentation_pcm.push_back(0);}++output_samples;}}
   while(chip_cycle<until){
    ++chip_cycle;
-   if(!shared)for(unsigned t=0;t<2;++t)if(timers[t].Due(chip_cycle)){timer_origin=timers[t];timers[t]=YmTime{};m_engine->engine_timer_expired(t);}
+   if(!shared)direct_events(chip_cycle,false);
    timer_origin={chip_cycle,0};
    source_samples();
+   board_phase+=A14733::kRate;
+   if(board_phase>=2000000){board_phase-=2000000;board.Push(fm_sample,dac_sum/dac_count,double(oki_sample)/2);dac_sum=0;dac_count=0;}
    pcm_phase+=48000;
-   if(pcm_phase>=2000000){pcm_phase-=2000000;float value=fm_stream.Sample(output_samples)*.10f;value+=fm_right_stream.Sample(output_samples)*.10f;value+=dac_stream.Sample(output_samples)*.10f;value+=oki_stream.Sample(output_samples)*.15f;
-    const auto original=int16_t(std::clamp(int32_t(value),-32768,32767));
+   if(pcm_phase>=2000000){pcm_phase-=2000000;const auto original=int16_t(std::clamp(int32_t(std::lround(board.Sample())),-32768,32767));
     if(remastered){const float voices=oki_stream.Sample(output_samples)*.15f;
      // Under the user's music only the effects are mastered; otherwise the whole board.
-     const float board=remastered->Replaces()?effects_fm.Sample(output_samples)*.10f+effects_dac.Sample(output_samples)*.10f+voices
+     const float mix=remastered->Replaces()?effects_fm.Sample(output_samples)*.10f+effects_dac.Sample(output_samples)*.10f+voices
                                              :clean_fm.Sample(output_samples)*.10f+clean_dac.Sample(output_samples)*.10f+voices;
-     const auto master=studio.Process(board/32768);
+     const auto master=studio.Process(mix/32768);
      const auto stereo=remastered->Render({master[0]*32768,master[1]*32768});presentation_pcm.insert(presentation_pcm.end(),stereo.begin(),stereo.end());}
     ++output_samples;pcm.push_back(original);}
   }
@@ -184,7 +208,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
    // A fractional timer expiry is dispatched while the CPU is waiting for
    // its next clock edge. A timer exactly on that edge remains ordered after
    // the CPU's cycle, as in the reference scheduler.
-   if(!shared)for(unsigned t=0;t<2;++t)if(timers[t].cycle==c.cycles && timers[t].fraction){timer_origin=timers[t];timers[t]=YmTime{};m_engine->engine_timer_expired(t);}
+   if(!shared)direct_events(c.cycles,true);
    timer_origin={chip_cycle,0};
    interrupt_kind=firq && !(c.cc&0x40)?2:irq && !(c.cc&0x10)?1:0;
   }
@@ -201,8 +225,8 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   // RESET enters the four-cycle vector sequence (dummy, high, low, dummy)
   // before MAIN. These are bus cycles, not a translated ROM instruction.
   if(reset_vector_pending && c.cycles<target){if(c.cycles+4>target){chips(target);return;}c.cycles+=4;chips(c.cycles);reset_vector_pending=false;}
-  while((pending_instruction || c.cycles<target) && !frontier && !(shared && (mode_pending||check_pending)))if(!step())break;
-  if(!(shared && (mode_pending||check_pending)))chips(target);
+  while((pending_instruction || c.cycles<target) && !frontier && !halted())if(!step())break;
+  if(!halted())chips(target);
  }
  void deliver(uint64_t q,uint16_t value){
   if(frontier)throw std::runtime_error("command at unresolved sound frontier");
@@ -257,11 +281,11 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   if(cycles<=chip_cycle)return false;
   cpu_running=true;
   advance(std::max(requested,cycles*50));
-  if(!(mode_pending||check_pending)){
+  if(!halted()){
    const auto end=checkpoint(cycles);
    if(end>cycles)advance(std::max(requested,end*50));
   }
-  cpu_running=false;
+  cpu_running=mode_asked=false;
   // abort_timeslice steals the unconsumed budget. It must not become a
   // minimum for the following run after a newly inserted YM callback.
   requested=chip_cycle*50;
@@ -330,8 +354,8 @@ template<class A> void Fields(A& a,YmTime& t){a(t.cycle,t.fraction);}
 template<class A,class Impl> static void AudioFields(A& a,Impl& s){
  a(s.c,s.ram,s.hidden,s.samples,s.oki,s.presentation_pcm,s.clean_fm,s.clean_dac,s.effects_fm,s.effects_dac,s.studio,s.dac_music,
    s.events,s.commands,s.pcm,s.bank,s.latch,s.talkback,s.dac,s.irq,s.firq,s.reset,s.frontier,s.reset_vector_pending,
-   s.source_pc,s.requested,s.chip_cycle,s.pcm_phase,s.bus_cycle,s.output_samples,s.fm_stream,s.fm_right_stream,s.oki_stream,
-   s.dac_stream,s.timers,s.timer_origin,s.busy_end,s.fm_sample,s.oki_sample,s.completed_accesses,s.access_count,
+   s.source_pc,s.requested,s.chip_cycle,s.pcm_phase,s.bus_cycle,s.output_samples,s.fm_samples,s.dac_samples,s.oki_stream,
+   s.board,s.dac_sum,s.dac_count,s.board_phase,s.mode_due,s.timers,s.timer_origin,s.busy_end,s.fm_sample,s.oki_sample,s.completed_accesses,s.access_count,
    s.access_cursor,s.instruction_start,s.instruction_bank,s.interrupt_kind,s.horizon,s.pending_instruction,s.replaying,
    s.shared,s.direct_history,s.cpu_running,s.mode_pending,s.check_pending,s.mode_data,s.base_time,s.mode_time,s.check_time,
    s.raster_time,s.stream_time,s.clear_time,s.boost_end,s.main_requested,s.event_sequence,s.mode_sequence,s.check_sequence,

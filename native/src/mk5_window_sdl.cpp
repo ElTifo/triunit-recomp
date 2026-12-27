@@ -29,6 +29,7 @@
 #include "mk5_large_store.hpp"
 #include "mk5_look.hpp"
 #include "mk5_look23.hpp"
+#include "mk5_pause.hpp"
 #include "mk5_pieces_8x.hpp"
 #include "mk5_sdl_input.hpp"
 #include "mk5_smaa_shader.hpp"   // SMAA's area and search tables (the upstream LUTs)
@@ -171,6 +172,7 @@ struct Mk5Window::Impl {
     uint64_t frames=0,events=0,displayed=0,coalesced=0,late_frames=0;unsigned hitch_lines=0;
     uint64_t frequency=0,interval=0,next_due=0,work_from=0;mk5timing::AheadGuard ahead_guard;
     mk5timing::Stats producer_timing,work_timing;
+    unsigned pause_presses=0;bool pause_button=false;mk5pause::Picture pause_word;   // the pause (mk5_window.cpp)
     mk5training::History history;std::vector<uint32_t> overlay;
     std::array<unsigned,4> viewport{};
     // The presentation pass (empty `shaders`: the nearest blit). The 8 textures of mk5crt::shader: the frame, then the
@@ -450,7 +452,7 @@ struct Mk5Window::Impl {
                     try{auto* made=pipeline(vs,ps,false,format,targets);SDL_ReleaseGPUShader(device,ps);return made;}catch(...){SDL_ReleaseGPUShader(device,ps);throw;}};
                 g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);
                 const auto arrived=[&](unsigned arena){g.ready.fetch_or(1u<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(1u<<(arena-1));};
-                for(const unsigned k:{mk5select::kArena,mk5select::kArena2})if(mk5stage::Wanted(k)){const std::string name=k==mk5select::kArena2?"select2-":"select-";g.select={make(name+"scene","Scene",half),make(name+"floor","Floor",half),make(name+"text","Text",rgba),make(name+"post","Post",rgba),make(name+"bake","Bake",half,3)};arrived(k);}
+                for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){const std::string name=k==mk5select::kArena2?"select2-":k==mk5select::kArena3?"select3-":"select-";g.select={make(name+"scene","Scene",half),make(name+"floor","Floor",half),make(name+"text","Text",rgba),make(name+"post","Post",rgba),make(name+"bake","Bake",half,3)};arrived(k);}
                 for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k)if(gpu::kStage[k].source&&mk5stage::Wanted(k)){
                     if(gpu::kStage[k].art[0])try{const gpu::Art a=gpu::LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");g.art[k]=picture_of(a);}
                         catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: no figures for stage %u, the arcade's own shows: %s\n",k,e.what());continue;}
@@ -528,7 +530,7 @@ struct Mk5Window::Impl {
             draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
             mk5select::Constants(constants,s.select,s.tick,w);
             const auto draw=[&](unsigned k,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* text,SDL_GPUTexture* lit){draw_into(g.select[k],{to},tw,th,{g.sheet,g.figures,text,nullptr,lit,g.baked[0],g.baked[1],g.baked[2],g.noise});};
-            const std::array<int,4> cursors{s.select.who[0],s.select.who[1],s.select.state[0]!=0,s.select.state[1]!=0};
+            const std::array<int,4> cursors{s.select.who[0],s.select.who[1],s.select.state[0],s.select.state[1]};
             if(!g.stone){draw(0,g.rock,g.rw,g.rh,nullptr,nullptr);mips(g.rock);
                 draw_into(g.select[4],{g.baked[0],g.baked[1],g.baked[2]},g.rw,g.rh,{nullptr,nullptr,nullptr,g.rock,nullptr,nullptr,nullptr,nullptr,g.noise});g.stone=true;}
             if(!g.lettered||cursors!=g.cursors){draw(2,g.text,g.ow,g.oh,nullptr,nullptr);g.lettered=true;g.cursors=cursors;}
@@ -611,6 +613,7 @@ struct Mk5Window::Impl {
                 if(e.key.repeat)break;
                 const bool pressed=e.type==SDL_EVENT_KEY_DOWN;const auto s=e.key.scancode;
                 if(pressed&&s==SDL_SCANCODE_ESCAPE){running=false;break;}
+                if(pressed&&(s==SDL_SCANCODE_PAUSE||(mk5controls::pause_key(controls)&&mk5sdl::VirtualKey(s)==mk5controls::pause_key(controls))))++pause_presses;
                 if(s==SDL_SCANCODE_F5||s==SDL_SCANCODE_F7){   // F5 saves, F7 loads (the requests wait for a state boundary)
                     if(pressed&&requests.size()<16)requests.push_back(s==SDL_SCANCODE_F5?StateRequest::Save:StateRequest::Load);
                     break;}
@@ -665,7 +668,7 @@ struct Mk5Window::Impl {
         hud_made=hud_pictures.made+screen_text.made;
         if(painted){
             draws.Resolve();mk5stagegpu::TakeShadows(stage,fighters.opaque_order,draws);
-            if(select){if(stage.arena==mk5select::kArena)mk5select::Lift(fighters,w);select_maker.Make(stage.select,mask,w,h,[&](const mk5presentation::FighterLayer& l){return large_store&&!large_stopped?large_store->Find(l):nullptr;});}
+            if(select){if(stage.arena==mk5select::kArena)mk5select::Lift(fighters,w);select_maker.Make(stage.select,mask,w,h,stage.colours,[&](const mk5presentation::FighterLayer& l){return large_store&&!large_stopped?large_store->Find(l):nullptr;});}
             if(!actors)bare=pixels;
             mk5presentation::HideBeside(stage,actors?fighters.underlay:bare,w);
             mk5presentation::SceneBase4x(stage,colours,w,h,scaled);
@@ -863,6 +866,26 @@ struct Mk5Window::Impl {
         }
         return input;
     }
+    void map_overlay(const std::vector<uint32_t>& image,unsigned w,unsigned h){
+        if(overlay_w!=w||overlay_h!=h){
+            if(overlay_texture)SDL_ReleaseGPUTexture(device,overlay_texture);
+            if(overlay_upload)SDL_ReleaseGPUTransferBuffer(device,overlay_upload);
+            overlay_texture=nullptr;overlay_upload=nullptr;
+            overlay_texture=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"overlay");overlay_upload=upload_of(size_t(w)*h*4);
+            overlay_w=w;overlay_h=h;
+        }
+        void* o=SDL_MapGPUTransferBuffer(device,overlay_upload,true);if(!o)fail("map");
+        std::memcpy(o,image.data(),image.size()*4);SDL_UnmapGPUTransferBuffer(device,overlay_upload);
+    }
+    // The pause over the last frame (render's overlay pass; the next frame draws its own). Without the shaders the picture only stands.
+    void pause_over(){
+        if(!last.valid||!main_pipeline)return;
+        map_overlay(pause_word.pixels,pause_word.width,pause_word.height);
+        SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
+        SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);copy_to(copy,overlay_upload,overlay_texture,overlay_w,overlay_h,true);SDL_EndGPUCopyPass(copy);
+        if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+        last.over=true;
+    }
     // mk5_window.cpp's draw for an SDR frame: the presentation pass over the game area, the
     // training overlay over it, then the TV frame (its rounded glass corners cover the picture's).
     void draw_shaded(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
@@ -875,17 +898,7 @@ struct Mk5Window::Impl {
         if(shown.pieces)place_pieces(w,h);
         if(shown.large||!large_boxes.empty())large_tiles(w,h);
         const bool over=overlay.size()==pixels.size();
-        if(over){
-            if(overlay_w!=w||overlay_h!=h){
-                if(overlay_texture)SDL_ReleaseGPUTexture(device,overlay_texture);
-                if(overlay_upload)SDL_ReleaseGPUTransferBuffer(device,overlay_upload);
-                overlay_texture=nullptr;overlay_upload=nullptr;
-                overlay_texture=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"overlay");overlay_upload=upload_of(size_t(w)*h*4);
-                overlay_w=w;overlay_h=h;
-            }
-            void* o=SDL_MapGPUTransferBuffer(device,overlay_upload,true);if(!o)fail("map");
-            std::memcpy(o,overlay.data(),overlay.size()*4);SDL_UnmapGPUTransferBuffer(device,overlay_upload);
-        }
+        if(over)map_overlay(overlay,w,h);
         // HDR ARCADE: the emissive bit of the scanout's mask (its bits 1..7 are the HUD's, read in prepare), per frame pixel.
         const bool lit=hdr&&look.color_mode==1&&mask.size()==size_t(w)*h;
         if(lit){
@@ -1178,13 +1191,28 @@ Mk5Window::Mk5Window(bool,unsigned across,unsigned down):impl(std::make_unique<I
     impl->open();
 }
 Mk5Window::~Mk5Window()=default;
-bool Mk5Window::Pump(){impl->pump();return impl->running;}
+bool Mk5Window::Pump(bool match){   // mk5_window.cpp's; the pictures are drawn here, a repeat of the last frame every 16 ms
+    impl->pump();
+    if(!std::exchange(impl->pause_presses,0u)||!match||!mk5pause::source.game)return impl->running;
+    const auto& from=mk5pause::source;
+    if(impl->pause_word.pixels.empty())impl->pause_word=mk5pause::Word(from.game,*from.program,*from.graphics,from.remastered);
+    const uint64_t from_here=clock_ns();if(mk5audio::hold_output)mk5audio::hold_output(true);
+    impl->pause_over();
+    const auto load=[&]{return std::find(impl->requests.begin(),impl->requests.end(),StateRequest::Load)!=impl->requests.end();};
+    while(impl->running&&!std::exchange(impl->pause_presses,0u)&&!load()){impl->repeat();SDL_Delay(16);Inputs({});impl->pump();}
+    if(mk5audio::hold_output)mk5audio::hold_output(false);
+    const uint64_t held=clock_ns()-from_here;   // no frame's: the raster clock and the measures move on by it
+    for(auto* at:{&impl->next_due,&impl->work_from,&impl->producer_timing.previous})if(*at)*at+=held;
+    return impl->running;
+}
 void Mk5Window::Mark(Section){}
 std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){return std::exchange(impl->requests,{});}
 BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     const auto keys=mk5sdl::Keys();const auto& c=impl->controls;
     std::array<uint32_t,2> held{{mk5controls::from_keys(c,0,keys),mk5controls::from_keys(c,1,keys)}};
     const auto pads=mk5sdl::Pads();impl->pads=unsigned(pads.size());
+    uint32_t buttons=0;for(const auto& pad:pads)buttons|=pad.buttons;
+    if(const bool down=buttons&mk5controls::pause_pad(c);down!=impl->pause_button){impl->pause_button=down;impl->pause_presses+=down;}
     for(unsigned p=0;p<2&&p<pads.size();++p)held[p]|=mk5controls::from_pad(c,p,pads[p].buttons,pads[p].directions);
     for(unsigned p=0;p<2;++p){held[p]=mk5controls::clean(held[p],c.socd,impl->socd[p]);mk5training::held[p]=held[p];}
     base.in01=mk5controls::shared(held[0],held[1],base.in01,true);

@@ -27,7 +27,7 @@ from .faithful import STEP, down, hold, near
 MARGIN = 8   # original pixels of empty border kept around the sprite, in which its outline may move
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
-PORTRAITS, SOFT = {(70, 55)}, .45   # rows, columns of MK2's select portraits (whole pictures: no fighter's layer is without an empty pixel)
+PORTRAITS, SOFT = {(70, 55), (59, 48)}, .45   # rows, columns of MK2's and MK3's select portraits (whole pictures: no fighter's layer is without an empty pixel)
 STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
 # A scenery block (plan 2026-11-30, F2; mk5draw::Context): PIECE, width, height, then ARGB pixels of the block's art box with
 # BORDER pixels of its list around it: alpha 255 the block's own, 128 the list's other blocks, 0 empty. Drawn whole with
@@ -115,8 +115,9 @@ def matte(rgb, alpha, large, light, strength=1.0):
 
 def portrait(rgb, large, light):
     """A select screen's portrait at 8x, as the networks paint it: nothing holds it to its pixels (matte's rules keep a
-    fighter's cut-out; here they keep the stairs of a picture seen large). Softened first, so its dithering goes."""
-    b = ndimage.gaussian_filter(np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), 'edge'), (SOFT, SOFT, 0))
+    fighter's cut-out; here they keep the stairs of a picture seen large). Softened first, so its dithering goes.
+    Its border is its own mirror: the outer pixels carried outward were drawn as stripes."""
+    b = ndimage.gaussian_filter(np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), 'symmetric'), (SOFT, SOFT, 0))
     return down(light(large(b)), 2)
 
 

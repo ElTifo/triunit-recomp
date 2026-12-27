@@ -18,7 +18,8 @@ public:
     explicit Mk5Window(bool immediate_headroom=false,unsigned across=4,unsigned down=3);~Mk5Window();
     Mk5Window(const Mk5Window&)=delete;
     Mk5Window& operator=(const Mk5Window&)=delete;
-    bool Pump();
+    // match: a fight is on, which the pause's key or button may hold: then this returns as it ends (or the window closes).
+    bool Pump(bool match=false);
     enum class StateRequest {Save,Load};
     // F5 saves and F7 loads; the requests wait here until the game loop reaches a state boundary.
     std::vector<StateRequest> TakeStateRequests();

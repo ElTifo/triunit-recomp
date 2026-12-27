@@ -38,6 +38,7 @@ class Mk5Scanout {
     uint32_t stages=0;   // the painted stages shown, one bit an arena (Arena - 1; MK1_DARK_STAGES, the launcher's darkstages; absent: none, the arcade's stages)
     // The painted stages (mk5_art.hpp), where Frame::art is on: the frame's facts and its kinds per pixel (the arcade
     // frame's; the wide layer's where only it has the pixel), the last whole frame's with its facts. Empty when off; not state.
+    mk5blood::Slots wet;   // the page's blood in the air, on a painted stage
     mk5art::Frame art,art_done;std::vector<uint8_t> art_work,art_complete,wide_art_work,wide_art;mutable std::vector<uint8_t> wide_art_mask_;mutable mk5art::Work art_cache;
     mk5select::Follow select;mutable mk5select::Screen select_done;bool select_leaving=false;   // the select screen painted by the window (mk5_select.hpp)
     void ShowSelect(mk5stage::StagePass&,const std::vector<uint32_t>&,unsigned width)const;

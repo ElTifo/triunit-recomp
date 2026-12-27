@@ -9,13 +9,13 @@
 // know of a frame of it, read from the arcade's RAM, its program and its graphics (a cache for the picture; not state, and
 // nothing goes back). The window paints it as one more stage (mk5_stage_gpu.hpp, kArena); without a GPU the arcade's own shows.
 namespace mk5select {
-inline constexpr unsigned kArena = 9, kArena2 = 20 /* MK2's (mk2_select.hpp) */, kMost = 12, kCells = 8, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
-inline constexpr bool Is(unsigned arena) { return arena == kArena || arena == kArena2; }
+inline constexpr unsigned kArena = 9, kArena2 = 20 /* MK2's (mk2_select.hpp) */, kArena3 = 8 /* MK3's (mk3_select.hpp) */, kMost = 15, kCells = 8, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
+inline constexpr bool Is(unsigned arena) { return arena == kArena || arena == kArena2 || arena == kArena3; }
 // A game's sheet (mk5_select_sheet.hpp): its portraits plain, then confirmed, a row each; three bands of letters under them.
 // stone: the part the stone is carved after (new pixels: carved again); line: their pixels a row; rows: of the frame that a band keeps.
 struct Layout { unsigned arena, cells, width, height, stone, sheet_width, sheet_height, letters, line, rows, band_top[2]; };
-inline constexpr Layout kFirst{kArena, kCells, kWidth, kHeight, kMedal, 3776, 1712, 1184, 3776, 22, {8, 232}}, kSecond{kArena2, 12, 55, 70, 2 * kMost + 1, 5280, 1648, 1120, 3328, 19, {3, 254}};
-inline constexpr const Layout& Of(unsigned arena) { return arena == kArena2 ? kSecond : kFirst; }
+inline constexpr Layout kFirst{kArena, kCells, kWidth, kHeight, kMedal, 3776, 1712, 1184, 3776, 22, {8, 232}}, kSecond{kArena2, 12, 55, 70, 2 * kMost + 1, 5280, 1648, 1120, 3328, 19, {3, 254}}, kThird{kArena3, 15, 48, 59, 2 * kMost + 1, 5760, 1472, 944, 3328, 22, {8, 229}};
+inline constexpr const Layout& Of(unsigned arena) { return arena == kArena2 ? kSecond : arena == kArena3 ? kThird : kFirst; }
 // The seven portraits by the fighter's number, then the medal: graphics bit, palette, the palette once confirmed, place in the 534-column frame.
 struct Fact { uint32_t source, palette, picked; int x, y; };
 inline constexpr Fact kFacts[kCells] = {{0x01fff088, 0xffea08e0, 0xffdb9140, 101, 46}, {0x020056dc, 0xffea0cf0, 0xffdb9550, 168, 46}, {0x020189d8, 0xffea1920, 0xffdba180, 168, 128}, {0x0200bd30, 0xffea1100, 0xffdb9960, 235, 128},

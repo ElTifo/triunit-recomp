@@ -51,6 +51,7 @@
 #include "../launcher/launcher_legal.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
+#include "mk5_pause.hpp"
 #include "mk5_window.hpp"
 #include "mk5_hitbox.hpp"
 #include "mk5_profile_presentation.hpp"
@@ -336,6 +337,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             b.o.blitter.observer = layers.get(); scanout.layers = layers.get();
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
             scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
+            scanout.look_mode = [&b] { return unsigned(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
+            scanout.look_ram = [&b](uint32_t bit) { return uint16_t(b.o.ram[(bit - 0x01000000) / 16]); }; scanout.look_graphics = &b.o.blitter.gfx;
             scanout.look_fight = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
             // The painted stages (mk3_art.hpp; MK3_DARK_STAGES, one bit an arena, from the launcher; absent: none).
             if (const char* stages = std::getenv("MK3_DARK_STAGES")) scanout.stages = uint32_t(std::strtoul(stages, nullptr, 10));
@@ -367,8 +370,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         std::vector<mk5training::Box> frame_boxes;
 
         std::unique_ptr<Mk5Window> window;
-        mk5stage::gpu_width = window_on && remastered ? widescreen ? 534 : 400 : 0; mk5stage::gpu_wanted = ((1u << (unsigned(mk3art::Stage::count) - 1)) - 1) << mk5stage::kStages3;
+        mk5stage::gpu_width = window_on && remastered ? widescreen ? 534 : 400 : 0; mk5stage::gpu_wanted = ((1u << (unsigned(mk3art::Stage::count) - 1)) - 1) << mk5stage::kStages3 | 1u << (mk5select::kArena3 - 1);   // the arenas, then the select screen
         if (window_on) {
+            mk5pause::source = {3, &program.bytes, &b.o.blitter.gfx, remastered};
             window = widescreen ? std::make_unique<Mk5Window>(false, mk5wide::kAcross, mk5wide::kDown) : std::make_unique<Mk5Window>();
             mk3host::SetTitle(GameTitle() + (remastered ? L"Remasterizada" : L"Original"));
         }
@@ -546,6 +550,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             }
             work_seen = seen;
         };
+        const auto match = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };   // the pause's (Mk5Window::Pump)
         scanout.presented = [&](const mk3::Scanout& s) {
             if (window && layer2) slow_frame(s);
             mk5hitbox::Capture(mk5hitbox::kMk3, b.o.ram); frame_boxes = mk5hitbox::Take();   // training mode (F8), read-only
@@ -554,7 +559,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 if (hashes) std::printf("{\"ahead\":%llu,\"rgb\":\"%016llx\"}\n", (unsigned long long)s.frames, (unsigned long long)HashRgb(s.frame));
                 if (window) {
                     window->Mark(Mk5Window::kGame);
-                    if (!window->Pump()) { stop = closed = true; return; }
+                    if (!window->Pump(match())) { stop = closed = true; return; }
                     show(s);
                 }
                 if (!keep()) { ahead = 3; return; }
@@ -789,7 +794,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
 
             if (window) {
                 window->Mark(Mk5Window::kOther);
-                if (!window->Pump()) { stop = closed = true; return; }
+                if (!window->Pump(match())) { stop = closed = true; return; }
                 if (!held && !kept) show(s);
                 if (!unseen) for (const auto r : window->TakeStateRequests())   // a state file holds the shown picture: after a frame without one, the next frame takes them
                     state_requests.push_back(r == Mk5Window::StateRequest::Save ? StateRequest::Save : StateRequest::Load);

@@ -3,7 +3,11 @@
 // others stay 4x bicubic. The versions are made outside the game (tools/remaster/sprites.py), never by the game.
 #include "mk5_fighter_bicubic.hpp"
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <string>
+#include <unordered_set>
 
 namespace mk5presentation {
 inline constexpr unsigned large_scale=8;
@@ -19,8 +23,25 @@ inline uint64_t LayerKey(const FighterLayer& layer){
     uint64_t hash=14695981039346656037ull;
     const auto mix=[&hash](uint32_t value){hash=(hash^value)*1099511628211ull;};
     mix(layer.width);mix(layer.height);
+    if(layer.width==55&&layer.height==70)mix(2);   // MK2's select portraits: drawn by a rule of their own since 24/12/2026 (sprites.py's portrait); the pictures of before are not theirs
     for(const auto pixel:layer.pixels)mix(pixel);
     return hash;
+}
+
+// How many layers wait in <folder>/pending for the tool. It never draws one seen in fewer than kRareFrames frames (sprites.py,
+// launcher_backend.hpp): those filled the folder up to `most` in the end, and no common pose was left any more. A folder
+// half full loses them first; one shown again is left again, and drawn once its frames add up.
+inline constexpr uint64_t kRareFrames=3;
+inline unsigned PendingLayers(const std::filesystem::path& folder,unsigned most){
+    std::error_code failed;std::vector<std::filesystem::path> layers;
+    for(std::filesystem::directory_iterator file(folder/"pending",failed),end;!failed&&file!=end;file.increment(failed))
+        if(file->path().extension()==".layer")layers.push_back(file->path());
+    if(layers.size()<most/2)return unsigned(layers.size());
+    std::unordered_set<std::string> rare;std::ifstream seen(folder/"seen.txt");std::string key;
+    for(uint64_t frames=0;seen>>key>>frames;)if(frames<kRareFrames)rare.insert(key);
+    unsigned left=0;
+    for(const auto& path:layers)if(!rare.count(path.stem().string())||!std::filesystem::remove(path,failed))++left;
+    return left;
 }
 
 // The layers drawn at 8x: the smooth ones with a version of their size, but for one that a later layer left at 4x

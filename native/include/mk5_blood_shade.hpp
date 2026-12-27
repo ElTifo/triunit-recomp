@@ -8,6 +8,7 @@
 // program draws under the stain later (fighter shadows: MK1 draws them before the blood pass); the read-only probes of
 // 19/11/2026 showed that measuring the pens under the stain each frame dims them in plain fighting.
 #pragma once
+#include <array>
 #include <cstdint>
 
 namespace mk5blood {
@@ -25,6 +26,21 @@ inline uint32_t DimExpanded(uint32_t rgb, uint64_t now, uint64_t then) {
     const auto e = [](unsigned v) { return (v << 3) | (v >> 2); };
     return (rgb & 0xff000000u) | e(c >> 10 & 31) << 16 | e(c >> 5 & 31) << 8 | e(c & 31);
 }
+// The blood in the air over a painted stage: the arcade's bright reds as the wet blood of that stage's floor (kPasses' gore(),
+// measured on it: half its pixels under 53, its brightest tenth over 107), its lights kept, fainter. An RGB555 colour in and out.
+inline uint16_t Wet(uint16_t c) {
+    const unsigned r = c >> 10 & 31, g = c >> 5 & 31, b = c & 31;
+    const auto to = [](unsigned v) { return uint16_t(v > 7936 ? 31 : (v + 128) >> 8); };
+    return uint16_t(to(r * 132 + g * 84) << 10 | to(r * 10 + g * 62) << 5 | to(r * 11 + b * 60));
+}
+// The blood's palettes in the program. MK2: a blow's burst and drops, the uppercut's, a finishing move's; MK3: of every blow and finishing move.
+inline constexpr uint32_t kMk2[] = {0xffaf2930, 0xffaf2a40, 0xffaf2b40}, kMk3 = 0xffccb020;
+// The palettes of a page's blood by slot, 256 colours each.
+struct Slots {
+    std::array<uint8_t, 128> on{};
+    static uint16_t Booked(bool blood, uint16_t c) { return blood ? Wet(c) : c; }   // a pen of the wide layer's kept palettes
+    uint16_t operator()(uint16_t pen, const uint16_t* palette) const { const uint16_t c = palette[pen & 0x7fff]; return on[pen >> 8 & 127] ? Wet(c) : c; }
+};
 inline constexpr uint16_t kTaken = 0x8000;   // a floor pen kept by a stain pixel (pen | kTaken; 0 = none yet)
 // One frame of stains: the floor pens they first covered, through the palette now and at their references.
 struct Shade {

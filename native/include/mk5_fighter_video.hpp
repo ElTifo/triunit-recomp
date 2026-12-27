@@ -162,7 +162,7 @@ public:
 
     template<class Palette>
     void Line(const FighterSurface& surface,unsigned y,size_t row,unsigned column,
-              const uint32_t* presented,const uint32_t* backdrop,Palette rgb,bool enabled=true){
+              const uint32_t* presented,const uint32_t* backdrop,Palette rgb,bool enabled=true,int reach=fighter_margin){   // reach: columns beyond the picture's sides a layer may keep
         if(!valid_)return;
         constexpr unsigned stride=FighterSurface::stride;
         if(y!=rows_ || y>=height_ || row%stride || width_>stride || row/stride>=surface.rows_.size()){
@@ -184,8 +184,8 @@ public:
         Layer* last=nullptr;uint64_t of=0;   // a draw's texels come one after another
         for(const auto& texel:layer_row.texels){
             int x=int((texel.x+stride-column)%stride);
-            if(x>=int(stride)-fighter_margin)x-=int(stride);
-            if(x>=int(width_)+fighter_margin)continue;
+            if(x>=int(stride)-reach)x-=int(stride);
+            if(x>=int(width_)+reach)continue;
             if(!last||of!=texel.order){
                 const auto [at,fresh]=layers_.try_emplace(of=texel.order);last=&at->second;
                 if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_)};

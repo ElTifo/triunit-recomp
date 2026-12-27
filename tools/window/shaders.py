@@ -42,6 +42,7 @@ STAGE = ROOT / "native/include/mk5_stage_gpu.hpp"
 STAGE_HLSL = ROOT / "native/include/mk5_stage_gpu_shader.hpp"
 SELECT = ROOT / "native/include/mk5_select_shader.hpp"
 SELECT2 = ROOT / "native/include/mk5_select2_shader.hpp"
+SELECT3 = ROOT / "native/include/mk5_select3_shader.hpp"
 OUT = ROOT / "generated/tools/game-shaders"
 STAGES = {"vertex": ("vs_6_0", "vert"), "fragment": ("ps_6_0", "frag")}
 
@@ -114,6 +115,7 @@ def sources() -> dict[str, str]:
             "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include"),
             "select": head + joined(select, "inline constexpr char kShader[] = ", {}),
             "select2": head + joined(SELECT2.read_text(encoding="utf-8"), "inline constexpr char kShader2[] = ", {}),
+            "select3": head + joined(SELECT3.read_text(encoding="utf-8"), "inline constexpr char kShader3[] = ", {}),
             "edr": edr(joined(HDR.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}))} | stage_sources()
 
 
@@ -180,8 +182,8 @@ def variants() -> list[Variant]:
     out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors")]
     out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 11 if "register(t10)" in text else 10)
             for arena, text in stage_sources().items() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
-    # MK1 and MK2 Remastered's select screens, painted as one more of them each.
-    out += [Variant(f"{name}-{entry.lower()}.fragment", name, "fragment", entry, 10) for name in ("select", "select2") for entry in ("Scene", "Bake", "Floor", "Text", "Post")]
+    # The Remastered games' select screens, painted as one more of them each.
+    out += [Variant(f"{name}-{entry.lower()}.fragment", name, "fragment", entry, 10) for name in ("select", "select2", "select3") for entry in ("Scene", "Bake", "Floor", "Text", "Post")]
     return out
 
 

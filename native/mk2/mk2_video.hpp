@@ -503,6 +503,13 @@ struct BootVideo {
                 index+=take;pens+=take;
             }
         }},[&]{prepare_fighter_surface();});
+        // The select screen: the board cuts a chosen fighter's pose at the arcade's sides. His layer keeps the rest, in the
+        // VRAM columns nobody shows, for the wide picture's margins.
+        if(fighter&&wide.Enabled()&&fighters.enabled()&&SelectScreen()){
+            auto whole=dma_registers;whole[16]=0;whole[17]=0x3ff;const int left=dma_registers[16]&0x3ff,right=dma_registers[17]&0x3ff;
+            Render(command,whole,dma_palette,graphics,[&](size_t at,uint16_t pen,bool write){
+                const int x=int(at&0x3ff);if(write&&(x<left||x>right))fighters.Write(draw,(at>>10)*512+size_t(x&511),pen);},[]{},1024);
+        }
         board.dma_command=command; board.io[18]&=uint16_t(~2);
         return pixels;
     }
@@ -569,6 +576,7 @@ struct BootVideo {
     // The main RAM, for the Remastered scanout's painted stages (the palette slots' table, mk2::wide::kPaletteTable); set with
     // wide_rom by BootOps; not state.
     const std::vector<uint16_t>* slot_ram=nullptr;
+    bool SelectScreen()const{if(!slot_ram)return false;const auto mode=(*slot_ram)[(mk2::wide::kMode-0x01000000)/16];return mode==4||mode==13;}   // choosing; leaving
     const std::vector<uint8_t>* look_graphics=nullptr;   // the graphics ROM, for the select screen (set with slot_ram)
     // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.
     void EndWideFrame(){wide.EndFrame();}

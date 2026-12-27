@@ -112,8 +112,6 @@ float4 Floor(float4 sp:SV_Position):SV_Target{float2 p=P(sp.xy),q0=sp.xy/res;boo
     [unroll]for(int q=0;q<2;++q)if(on(q)){float x=q?FX:-FX;float2 d2=(p-float2(x,FEET-.004))/float2(.085,.013);c*=1-.82*exp(-dot(d2,d2));float2 d3=(p-float2(x+.045,FEET-.016))/float2(.15,.022);if(fl)c*=1-.45*exp(-dot(d3,d3));if(!fl){float f=0;[loop]for(int j2=0;j2<5;++j2)f+=fighter(q,p-float2(.022+.004*j2,.012+.003*j2));c*=1-.42*f/5;}}
     float3 k=curs(p,id);if(any(k>0)){c+=k*2.1*pulse()*aa(abs(cd-.0022)-.0022);}
     c=torch(p,c);c+=flame(p,0)+flame(p,1);[unroll]for(int j3=0;j3<2;++j3)c+=FIRE*.10*fk(j3)*exp(-length(p-float2(j3?TX:-TX,TY-.05))/.055);
-    float2 u=p*30+float2(sin(tim+p.y*9)*.4,tim*1.4);float2 fi=floor(u),r=h22(fi);float near=exp(-pow((abs(p.x)-TX)/.10,2));
-    if(r.x<.22*near){float d=length(frac(u)-.2-.6*r.yx)/30;c+=rgb(255,140,50)*6*sat(1-d/.0016)*sm(.95,.35,p.y);}
     return float4(max(c,0),1);}
 float4 Post(float4 sp:SV_Position):SV_Target{float2 u=sp.xy/res,p=P(sp.xy);float3 c=tB.SampleLevel(S,u,0).rgb;float3 b=0;float w=0;[loop]for(int i=2;i<8;++i){float k=pow(.72,i-2);float2 o=exp2(i)/res*.5;b+=k*.25*(tB.SampleLevel(S,u+o,i).rgb+tB.SampleLevel(S,u-o,i).rgb+tB.SampleLevel(S,u+float2(o.x,-o.y),i).rgb+tB.SampleLevel(S,u+float2(-o.x,o.y),i).rgb);w+=k;}b/=w;
     float hot=max(c.r,max(c.g,c.b));c=lerp(c,b,.09);float2 v=u-.5;c*=1-dot(v,v)*.75;c=pow(aces(c*1.08),1/2.2);float3 bl=pow(aces(b),1/2.2);

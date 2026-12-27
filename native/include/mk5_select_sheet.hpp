@@ -6,7 +6,7 @@
 // the store has one (asked for as a fighter's layer, so the same tool draws it), else its own pixels made larger.
 namespace mk5select {
 inline constexpr unsigned kBandRows = 22, kBandH = kBandRows * kScale;
-static_assert(kFirst.sheet_width == kCells * kWidth * kScale && kFirst.sheet_height == kFirst.letters + 3 * kBandH && kSecond.sheet_width == 12 * 55 * kScale && kSecond.sheet_height == kSecond.letters + 3 * kBandH);
+static_assert(kFirst.sheet_width == kCells * kWidth * kScale && kFirst.sheet_height == kFirst.letters + 3 * kBandH && kSecond.sheet_width == 12 * 55 * kScale && kSecond.sheet_height == kSecond.letters + 3 * kBandH && kThird.sheet_width == 15 * 48 * kScale && kThird.letters == 2 * 59 * kScale && kThird.sheet_height == kThird.letters + 3 * kBandH);
 inline constexpr unsigned kBandLeft = 67, kDigitStep = 32;   // the frame's column the title's and the credits' bands start at
 // Catmull-Rom at 8x, an axis at a time.
 inline std::vector<uint32_t> Larger(const Picture& p) {
@@ -28,8 +28,9 @@ inline std::vector<uint32_t> Larger(const Picture& p) {
 }
 struct Maker {
     decltype(Screen::sheet) sheet; std::array<bool, 2 * kMost> large{}; std::vector<uint8_t> letters;
-    // find(layer): its 8x picture or null (LargeStore::Find). mask: the frame's letters (mk5look23::ScreenLetter).
-    template <class Find> void Make(Screen& s, const std::vector<uint8_t>& mask, unsigned width, unsigned height, Find&& find) {
+    // find(layer): its 8x picture or null (LargeStore::Find). mask: the frame's letters (mk5look23::ScreenLetter). shown: its
+    // pixels: MK3's letters keep their light, whose dark edge is their shadow.
+    template <class Find> void Make(Screen& s, const std::vector<uint8_t>& mask, unsigned width, unsigned height, const std::vector<uint32_t>& shown, Find&& find) {
         const Layout& of = *s.layout; const unsigned kLetters = 2 * of.cells;
         for (unsigned i = 0; i < 2 * of.cells; ++i) {
             const Picture& p = s.art->cell[i]; if (large[i] || !p.width) continue;   // MK1's medal has no second
@@ -53,7 +54,10 @@ struct Maker {
             const int off = (534 - int(width)) / 2; std::vector<uint8_t> now(size_t(2) * kBandRows * 400 + 8, 0);
             for (unsigned b = 0; b < 2; ++b) for (unsigned y = 0; y < kBandRows; ++y) {
                 const unsigned row = of.band_top[b] + y; if (row >= height || y >= of.rows || !(s.rows[row / 32] >> (row % 32) & 1)) continue;
-                for (unsigned x = 0; x < 400; ++x) now[(size_t(b) * kBandRows + y) * 400 + x] = mk5look23::ScreenLetter(mask[size_t(row) * width + size_t(int(x + kBandLeft) - off)]);
+                for (unsigned x = 0; x < 400; ++x) {
+                    const size_t at = size_t(row) * width + size_t(int(x + kBandLeft) - off); const uint8_t is = mk5look23::ScreenLetter(mask[at]);
+                    now[(size_t(b) * kBandRows + y) * 400 + x] = of.arena == kArena3 && shown.size() == mask.size() ? is ? uint8_t(shown[at] >> 8) : uint8_t(0) : is;
+                }
             }
             if (s.light >= 1 && now != letters) { letters = std::move(now); Write(*s.art, of); }   // the fade's letters stay as they were
         }
@@ -69,7 +73,9 @@ private:
             for (unsigned k = 1; k < kScale; k *= 2) a = mk5presentation::Scale2x(a, w * k, h * k);
             for (unsigned y = 0; y < h * kScale; ++y) for (unsigned x = 0; x < w * kScale; ++x) if (a[size_t(y) * w * kScale + x]) to->pixels[size_t(y0 + y) * kLineW + x0 + x] = 0xffffffffu;
         };
-        for (unsigned b = 0; b < 2; ++b) { std::vector<uint32_t> a(size_t(kBandRows) * 400); for (size_t i = 0; i < a.size(); ++i) a[i] = letters[size_t(b) * a.size() + i]; put(std::move(a), 400, kBandRows, 0, b * kBandH); }
+        for (unsigned b = 0; b < 2; ++b) { std::vector<uint32_t> a(size_t(kBandRows) * 400); for (size_t i = 0; i < a.size(); ++i) a[i] = letters[size_t(b) * a.size() + i];
+            if (of.arena == kArena3) { for (auto& v : a) v = v << 16 | v << 8 | v; a = Larger({400, kBandRows, std::move(a)}); for (unsigned y = 0; y < kBandH; ++y) std::copy_n(a.begin() + ptrdiff_t(size_t(y) * 3200), 3200, to->pixels.begin() + ptrdiff_t(size_t(b * kBandH + y) * kLineW)); continue; }
+            put(std::move(a), 400, kBandRows, 0, b * kBandH); }
         for (unsigned d = 0; d < 2; ++d) {   // in the middle of its square
             const Picture& p = art.digit[d]; if (p.width > 26 || p.height > 20) continue;
             std::vector<uint32_t> a(size_t(kDigitStep) * kBandRows); const unsigned x0 = (kDigitStep - p.width) / 2, y0 = (kBandRows - p.height) / 2;

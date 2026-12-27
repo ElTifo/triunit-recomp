@@ -82,7 +82,9 @@ struct WaveOutSink::Impl {
  void cleanup(){if(device){waveOutReset(device);for(auto& slot:slots)if(slot.prepared)waveOutUnprepareHeader(device,&slot.header,sizeof(WAVEHDR));waveOutClose(device);device=nullptr;}if(completion){CloseHandle(completion);completion=nullptr;}}
  ~Impl(){cleanup();}
 };
-WaveOutSink::WaveOutSink(unsigned channels,WaveOutPacket packet):impl(std::make_unique<Impl>(channels,packet)){}WaveOutSink::~WaveOutSink()=default;
+WaveOutSink::WaveOutSink(unsigned channels,WaveOutPacket packet):impl(std::make_unique<Impl>(channels,packet)){
+ hold_output=[i=impl.get()](bool on){if(i->started)i->checked(on?waveOutPause(i->device):waveOutRestart(i->device));i->last_push=0;};}
+WaveOutSink::~WaveOutSink(){hold_output=nullptr;}
 void WaveOutSink::Push(const int16_t* data,size_t count){
  LARGE_INTEGER from{},to{};QueryPerformanceCounter(&from);impl->push(data,count);QueryPerformanceCounter(&to);push_ticks+=to.QuadPart-from.QuadPart;}void WaveOutSink::Drain(){impl->drain();}
 uint64_t WaveOutSink::Submitted()const{return impl->submitted;}uint64_t WaveOutSink::Completed()const{return impl->completed;}

@@ -47,6 +47,7 @@ behaviour as a reference. Files that state a MAME origin in their header:
 | File | MAME source | Copyright holders (from MAME headers) |
 |------|-------------|----------------------------------------|
 | `native/audio/williams_resampler.hpp` | `src/emu/resampler.cpp`, tag `mame0280` | Olivier Galibert |
+| `native/audio/a14733_filter.hpp` | parts list and levels of the A-14733 board, pull request mamedev/mame 17161 (values only) | the pull request's author |
 | `native/audio/oki6295.cpp` | OKI ADPCM / OKIM6295 reference | Andrew Gardner, Aaron Giles; Mirko Buffoni, Aaron Giles |
 | `native/include/mk5_protection.hpp` | driver file `midtunit_m.cpp` (device protocol), commit `4f9dcc8` | Alex Pasadyn, Zsolt Vasvari, Ernesto Corvi, Aaron Giles |
 | `tools/mk2/generate_adsp.py`, `tools/mk3/generate_adsp.py` (ADSP-2105 semantics) | `src/devices/cpu/adsp2100/adsp2100.cpp`, `2100ops.hxx` | Aaron Giles |

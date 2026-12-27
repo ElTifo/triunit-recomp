@@ -3,18 +3,23 @@
 #include <stdexcept>
 using namespace mk5controls;
 void need(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+// A text form without its last fields: a profile from before they were.
+std::string older(std::string text,int fields){while(fields--)text.resize(text.rfind(','));return text;}
 int main(){try{
  const Config d;Config c;
  need(parse(format(d),c)&&format(c)==format(d),"format/parse round trip");
  c.keys[1][Run]=0x70;c.pad[0][Block]=1u<<20;c.socd=1;c.runAhead=1;c.training=1;Config back;
  need(parse(format(c),back)&&back.keys[1][Run]==0x70&&back.pad[0][Block]==1u<<20&&back.socd==1&&back.runAhead==1&&back.training==1,"edited controls survive the text form");
  for(const char* bad:{"","1,2","zz,"}) {Config x=d;need(!parse(bad,x)&&format(x)==format(d),"invalid text rejected without change");}
- auto text=format(d);text.back()='2';need(!parse(text,c),"training out of range rejected");
- text=format(c);text.resize(text.size()-2);need(parse(text,back)&&back.runAhead==1&&back.training==0,"a profile from before training keeps run-ahead, training off");
+ c.pauseKey=0x70;c.pausePad=1u<<20;need(parse(format(c),back)&&back.pauseKey==0x70&&back.pausePad==1u<<20,"the pause's key and button survive the text form");
+ need(pause_key(back)==0&&pause_pad(back)==0,"a fight's key or button never pauses");need(pause_key(d)=='P'&&pause_pad(d)==(0x80u|1u<<19),"default pause: P and the right stick");
+ auto text=older(format(c),2);need(parse(text,back)&&back.training==1&&back.pauseKey=='P'&&back.pausePad==d.pausePad,"a profile from before the pause gets its defaults");
+ text.back()='2';need(!parse(text,c),"training out of range rejected");
+ text=older(format(c),3);need(parse(text,back)&&back.runAhead==1&&back.training==0,"a profile from before training keeps run-ahead, training off");
  text.back()='2';need(!parse(text,c),"run-ahead out of range rejected");
- text=format(c);text.resize(text.size()-4);need(parse(text,back)&&back.socd==1&&back.runAhead==0&&back.training==0,"a profile from before run-ahead keeps SOCD, run-ahead off");
+ text=older(format(c),4);need(parse(text,back)&&back.socd==1&&back.runAhead==0&&back.training==0,"a profile from before run-ahead keeps SOCD, run-ahead off");
  text.back()='2';need(!parse(text,back),"SOCD mode out of range rejected");
- need(!parse(format(c)+",0",back),"an extra field is rejected");
+ need(!parse(older(format(c),2)+",100,0",back),"a key above 255 is rejected");need(!parse(format(c)+",0",back),"an extra field is rejected");
  // Neutral: opposite directions cancel each other, other actions pass.
  Socd s;const uint32_t lr=1u<<Left|1u<<Right|1u<<HighPunch;
  need(clean(lr,0,s)==(1u<<HighPunch),"neutral SOCD releases both directions");
