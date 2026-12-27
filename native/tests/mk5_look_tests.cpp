@@ -218,6 +218,17 @@ int main(int argc, char** argv) try {
         check(!past(207) && !past(211) && past(212) && past(218), "pit: the drop past the bridge's edge"); check(!past(250), "pit: a drop above the screen"); check(!past(256 + 218), "pit: no bridge on the other page");
         v.Hold(5, Mk5LiveVideo::kBridgePalette); check(!past(218), "pit: only blood is hidden");
     }
+    {   // the Throne Room's host off the arcade's screen: only the wide walk draws him, and his pose is told all the same (he did not clap with the fight at an end)
+        Rig v(program, graphics, true, 0); auto& video = *v.video; v.Present(); v.Hold(5, Mk5LiveVideo::kHostPalette);
+        const auto put = [&](uint32_t bit, uint32_t value) { v.memory.ram[(bit - 0x01000000) / 16] = uint16_t(value); v.memory.ram[(bit + 16 - 0x01000000) / 16] = uint16_t(value >> 16); };
+        put(v.cpu.a[15], 0xffc7a1a0); v.memory.ram[(0x01051190 - 0x01000000) / 16] = 5; video.WidePalettes(video.wide_palettes);
+        const auto draw = [&](uint32_t source, unsigned page) {
+            auto& r = video.shadow_regs; r.fill(0); source += 0x02000000; r[2] = uint16_t(source); r[3] = uint16_t(source >> 16); r[4] = 0x3c0; r[5] = uint16_t(page << 8); r[6] = r[7] = 8; r[8] = 5 << 8; r[15] = 32;
+            return video.ShadowWrite(0xffc79b40, 1, 0xe002); };
+        check(draw(Mk5LiveVideo::kHostClaps[1], 0) && video.Host(0) == 14 && video.Host(1) == -1, "crowd: the host claps in the margin");
+        check(draw(Mk5LiveVideo::kHost + 2 * Mk5LiveVideo::kHostStep, 1) && video.Host(1) == 8 && video.Host(0) == 14, "crowd: the host's head in the margin");
+        v.Hold(5, Mk5LiveVideo::kBridgePalette); video.WidePalettes(video.wide_palettes); check(draw(Mk5LiveVideo::kHostClaps[0], 0) && video.Host(0) == 14, "crowd: another palette is not the host");
+    }
     {   // under the life bars the scenery is the column's own, from above and below, each to the middle; never the neighbour's
         constexpr unsigned w = 400, h = 254; std::vector<uint32_t> shown(w * h, 0x00112233u); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kAir * 17));
         for (unsigned y = 20; y < h; ++y) for (unsigned x = 100; x < 120; ++x) { mask[y * w + x] = uint8_t(mk5art::kColumn * 17); shown[y * w + x] = 0x00445566u; }

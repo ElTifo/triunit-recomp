@@ -333,6 +333,14 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
 }
 void Mk5LiveVideo::Update(){if(pending && irq.elapsed_quanta()*10>=due){pending=false;regs[1]&=0x7fff;irq.SetExternalLine(0,true);completions.push_back(due);}}
 uint16_t Mk5LiveVideo::Read(unsigned offset)const{return regs.at(offset==0?1:offset);}
+// Which picture a page's monks and host have. The arcade's walk and the wide one both tell it: with the fight at an end of the
+// Throne Room the host sits in the margin, where only the wide walk draws him.
+void Mk5LiveVideo::Crowd(unsigned page,uint32_t source,uint32_t palette){
+    if(palette==kMonkPalette&&source>=kMonks&&source<kMonks+9*kMonkStep&&(source-kMonks)%kMonkStep==0)monks[page]=int8_t((source-kMonks)/kMonkStep);
+    if(palette!=kHostPalette||source<kHost)return;
+    const uint32_t turn=source-kHost;const auto clap=std::find(kHostClaps.begin(),kHostClaps.end(),source);
+    if(clap!=kHostClaps.end())hosts[page]=int8_t(13+(clap-kHostClaps.begin()));else if(turn<7*kHostStep&&turn%kHostStep==0)hosts[page]=int8_t(6+turn/kHostStep);
+}
 void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     unsigned index=offset;if(offset==12 || offset==13)index=(regs[15]&32)?offset:offset+4;
     if(index!=1 || !(value&0x8000)){regs.at(index)=value;if(index==1)irq.SetExternalLine(0,false);return;}
@@ -366,10 +374,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
         }
     }
     if(scenery&&!d.fill&&WidePalette((r[8]>>8)&0x7f)==kBridgePalette)bridge[r[5]>>8&1]=true;
-    if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+9*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
-    if(scenery&&!d.fill&&d.source>=kHost&&d.source<=kHostClaps[2]&&WidePalette((r[8]>>8)&0x7f)==kHostPalette){
-        const uint32_t turn=d.source-kHost;const auto clap=std::find(kHostClaps.begin(),kHostClaps.end(),d.source);
-        if(clap!=kHostClaps.end())hosts[r[5]>>8&1]=int8_t(13+(clap-kHostClaps.begin()));else if(turn<7*kHostStep&&turn%kHostStep==0)hosts[r[5]>>8&1]=int8_t(6+turn/kHostStep);}
+    if(scenery&&!d.fill)Crowd(r[5]>>8&1,d.source,WidePalette((r[8]>>8)&0x7f));
     // The buffers read once (the byte stores below would have them read again per pixel); vram.at keeps its range check.
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
     uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
@@ -420,6 +425,7 @@ bool Mk5LiveVideo::ShadowWrite(uint32_t pc,unsigned offset,uint16_t value){
     }
     const auto caller=ObjectDrawReturn(pc);
     const WideEntry e{r,cpu.a[0],wide_hud,wide_hud?-1:wide_layer,0,!wide_hud && !FighterOwner(caller) && IsBackdropDma(caller)};
+    if(e.scenery&&!d.fill){const unsigned slot=(r[8]>>8)&0x7f;Crowd(r[5]>>8&1,d.source,wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot));}
     if(wide_hud){WideStage(e);WideRing(e,wide_staged);}else{wide_plane.push_back(e);WideRing(e,wide_plane);}
     return true;
 }

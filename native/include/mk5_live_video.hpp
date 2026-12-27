@@ -54,7 +54,7 @@ class Mk5LiveVideo {
     // The Courtyard's monks: which of their nine pictures (kMonks, one each kMonkStep: six that sway, three that clap) each page's back row has;
     // hosts: the host's on his throne, 6..12 his head's turns, 13..15 his claps. -1 none (not state).
     static constexpr uint32_t kMonks=0x24fe9ba,kMonkStep=0x69d2,kMonkPalette=0xffe82db0;std::array<int8_t,2> monks{-1,-1};
-    static constexpr uint32_t kHost=0x244d17a,kHostStep=0x189c,kHostPalette=0xffea6dc0;static constexpr std::array<uint32_t,3> kHostClaps{0x24628a0,0x24670ac,0x246a1ba};std::array<int8_t,2> hosts{-1,-1};
+    static constexpr uint32_t kHost=0x244d17a,kHostStep=0x189c,kHostPalette=0xffea6dc0;static constexpr std::array<uint32_t,3> kHostClaps{0x24628a0,0x24670ac,0x246a1ba};std::array<int8_t,2> hosts{-1,-1};void Crowd(unsigned page,uint32_t source,uint32_t palette);
     void Starred(unsigned y);
     // The layer's backdrop: the last scenery drawn at each of its words, what a fighter or the HUD there hides (not state).
     std::vector<uint16_t> wide_scene;
