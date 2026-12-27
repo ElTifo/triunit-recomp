@@ -68,7 +68,7 @@ voices are the arcade's in both.
 
 ## What's new
 
-**In the source, for the next release**
+**[v0.46.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.46.0), the latest release**
 
 - **Mortal Kombat 3 has its own painted select screen (Remastered):** marble
   slabs in a steel frame, over a floor that reflects them, with the players'
@@ -80,7 +80,7 @@ voices are the arcade's in both.
 - **Mortal Kombat's sound board, down to its filters (Arcade Original):** the
   FM music, the voices and the effects go through the low-pass filters and the
   mixer of the arcade's sound board. In both editions the music chip's timing
-  is closer to the hardware's.
+  is closer to the hardware's, and so is the tempo of the music.
 - **Noob's Dorfen is painted too, and the Balcony was painted again**
   (Mortal Kombat 3).
 - **Floor blood takes the colour of each arena's floor**, in the three games.
@@ -88,7 +88,7 @@ voices are the arcade's in both.
 Save states of Mortal Kombat made by v0.45.0 or earlier do not load in this
 version. High scores and settings are kept.
 
-**Recent releases**
+**Earlier releases**
 
 | Release | Highlights |
 |---------|------------|
