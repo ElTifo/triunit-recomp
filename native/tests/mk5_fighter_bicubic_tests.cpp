@@ -100,6 +100,28 @@ static void check_capture(){
 
 // The 8x fighters (mk5_fighter_8x.hpp): a layer with a version leaves the 4x picture and comes back as a tile, behind the
 // scenery drawn in front of it; a layer under one left at 4x stays 4x; without versions the frame is the 4x one.
+// A mark no layer passes is free within the margin of a fighter's shown pixel, not farther, nor for a pixel hidden itself; an order of its own stays.
+static void check_outline(){
+    using namespace mk5presentation;constexpr unsigned W=9,H=7;constexpr uint64_t mark=UINT64_MAX;
+    FighterFrame f;f.opaque_order.assign(size_t(W)*H,mark);f.opaque_order[3*W+4]=1;f.opaque_order[3*W+5]=9;
+    f.layers={{4,3,1,1,true,{0xff808080u},5}};FreeOutline(f,W,H);
+    for(int y=0;y<int(H);++y)for(int x=0;x<int(W);++x){const auto o=f.opaque_order[size_t(y)*W+x];
+        const uint64_t want=y==3&&x==4?1:y==3&&x==5?9:std::abs(x-4)<=2&&std::abs(y-3)<=2?0:mark;if(o!=want)throw std::runtime_error("the outline's marks");}
+    f.opaque_order.assign(size_t(W)*H,mark);f.layers[0].x=-1;FreeOutline(f,W,H);f.layers[0].x=4;FreeOutline(f,W,H);   // off the frame; hidden
+    if(std::count(f.opaque_order.begin(),f.opaque_order.end(),mark)!=W*H)throw std::runtime_error("a hidden fighter's marks");
+}
+static void check_pieces(){
+    using namespace mk5presentation;constexpr unsigned W=30,H=30;constexpr uint32_t head=0xff111111,body=0xff222222;
+    const auto box=[](int x,int y,unsigned w,unsigned h,uint32_t p,uint64_t order){return FighterLayer{x,y,w,h,true,std::vector<uint32_t>(size_t(w)*h,p),order};};
+    FighterFrame f;f.opaque_order.assign(size_t(W)*H,1);f.layers={box(8,2,10,4,head,5),box(4,6,16,9,body,7),box(20,6,9,9,body,9)};
+    f.opaque_order[3*W+9]=6;f.opaque_order[8*W+9]=6;f.opaque_order[3*W+12]=4;   // drawn between the two over the head, over the body's place; before both
+    auto apart=f;JoinPieces(f,W,H);
+    if(f.layers.size()!=1||f.layers[0].x!=4||f.layers[0].y!=2||f.layers[0].width!=25||f.layers[0].height!=13||f.layers[0].order!=9)throw std::runtime_error("a pose's pieces are not one layer");
+    for(int y=0;y<13;++y)for(int x=0;x<25;++x){const uint32_t want=y>=4?body:x>=4&&x<14?head:0;if(f.layers[0].pixels[size_t(y)*25+x]!=want)throw std::runtime_error("a joined pose's pixels");}
+    if(f.opaque_order[3*W+9]<f.layers[0].order||f.opaque_order[8*W+9]>=f.layers[0].order||f.opaque_order[3*W+12]>=f.layers[0].order)throw std::runtime_error("what stands before a joined pose");
+    for(int n=0;n<3;++n){auto g=apart;g.layers.pop_back();if(n==0)g.layers[1].order=6;if(n==1)g.layers[1].y=5;if(n==2)g.layers[1].x=16;   // the next draw; over each other; 2 pixels of a cut
+        const auto before=g.opaque_order;JoinPieces(g,W,H);if(g.layers.size()!=2||g.opaque_order!=before)throw std::runtime_error("two actors were joined");}
+}
 static void check_large(){
     using namespace mk5presentation;
     const unsigned W=24,H=16;
@@ -223,6 +245,7 @@ static void hidden_scenery_test(){
 int main(int argc,char**){
     painted_stage_test();hidden_scenery_test();
     try{
+        check_outline();check_pieces();
         using namespace mk5presentation;
         const auto first=pose(0,1,7,5,3),second=pose(4,2,4,6,11);
         const auto first_scaled=ScaleFighter4x(first),second_scaled=ScaleFighter4x(second);

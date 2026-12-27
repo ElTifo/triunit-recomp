@@ -28,6 +28,11 @@ inline uint64_t LayerKey(const FighterLayer& layer){
     return hash;
 }
 
+// MK1's fighters (fighters_8x/mk1) are drawn refined since 27/12/2026: the game asks with "L8X2" and reads <key>-2.png; until the
+// tool made it, the <key>.png of before stands in and the layer is asked for all the same (tools/remaster/sprites.py's FINE).
+inline constexpr uint32_t kRefinedMagic=0x3258384c;
+inline bool Refined(const std::filesystem::path& folder){return folder.filename()=="mk1";}
+
 // How many layers wait in <folder>/pending for the tool. It never draws one seen in fewer than kRareFrames frames (sprites.py,
 // launcher_backend.hpp): those filled the folder up to `most` in the end, and no common pose was left any more. A folder
 // half full loses them first; one shown again is left again, and drawn once its frames add up.
@@ -61,6 +66,55 @@ inline std::vector<uint8_t> LargeLayers(const std::vector<FighterLayer>& layers,
         }
     }
     return chosen;
+}
+
+// The arcade draws some poses in pieces cut from one picture, and one with something drawn in between (a knife, a bolt) came as
+// a layer each: made larger alone, they met with a line across a face. Pieces touch along a cut and do not lie over each
+// other, as two fighters do: here they are one layer again. What was in front of a piece stays in front of it.
+inline constexpr size_t kPiecesMost=32;   // of a frame's layers: Test Your Might has 18, the two actors' pieces in turns
+inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
+    auto& layers=frame.layers;auto& order=frame.opaque_order;if(layers.size()<2||layers.size()>kPiecesMost||order.size()!=size_t(width)*height)return;
+    const auto solid=[](const FighterLayer& l,int x,int y){x-=l.x;y-=l.y;return x>=0&&y>=0&&x<int(l.width)&&y<int(l.height)&&l.pixels[size_t(y)*l.width+x]>>24;};
+    // Pixels of both at one place, and those of one beside the other.
+    const auto meet=[&](const FighterLayer& a,const FighterLayer& b){
+        int over=0,beside=0;
+        for(int y=std::max(a.y,b.y-1),down=std::min(a.y+int(a.height),b.y+int(b.height)+1);y<down;++y)
+            for(int x=std::max(a.x,b.x-1),right=std::min(a.x+int(a.width),b.x+int(b.width)+1);x<right;++x)if(solid(a,x,y)){
+                over+=solid(b,x,y);beside+=solid(b,x,y-1)+solid(b,x,y+1)+solid(b,x-1,y)+solid(b,x+1,y);}
+        return std::make_pair(over,beside);
+    };
+    for(size_t i=0;i+1<layers.size();++i)for(size_t j=i+1;j<layers.size();++j){
+        auto& a=layers[i];auto& b=layers[j];if(!a.smooth||!b.smooth||b.order<a.order+2)continue;   // one after the other: two actors
+        const auto [over,beside]=meet(a,b);if(beside<8||over*16>beside)continue;   // pieces of one picture have a pixel in common at most
+        bool between=false;for(size_t k=i+1;k<j;++k)between|=meet(a,layers[k]).first!=0;if(between)continue;
+        for(int y=std::max(0,a.y-fighter_margin);y<std::min(int(height),a.y+int(a.height)+fighter_margin);++y)
+            for(int x=std::max(0,a.x-fighter_margin);x<std::min(int(width),a.x+int(a.width)+fighter_margin);++x)
+                if(auto& o=order[size_t(y)*width+x];o>=a.order&&o<b.order&&!solid(b,x,y))o=b.order;
+        FighterLayer whole;whole.x=std::min(a.x,b.x);whole.y=std::min(a.y,b.y);whole.smooth=true;whole.order=b.order;
+        whole.width=unsigned(std::max(a.x+int(a.width),b.x+int(b.width))-whole.x);whole.height=unsigned(std::max(a.y+int(a.height),b.y+int(b.height))-whole.y);
+        whole.pixels.assign(size_t(whole.width)*whole.height,0);
+        for(const auto* l:{&a,&b})for(unsigned y=0;y<l->height;++y)for(unsigned x=0;x<l->width;++x)
+            if(const uint32_t p=l->pixels[size_t(y)*l->width+x])whole.pixels[size_t(l->y-whole.y+int(y))*whole.width+unsigned(l->x-whole.x)+x]=p;
+        b=std::move(whole);layers.erase(layers.begin()+ptrdiff_t(i));j=i;   // the new layer against every other again
+    }
+}
+
+// A mark that no layer passes (UINT64_MAX: a shadow of the stage's own, a wide pixel the arcade has no column for) must not cut
+// the smooth outline either: free within the margin of a fighter's shown pixel. What stands in front has an order of its own.
+inline void FreeOutline(FighterFrame& frame,unsigned width,unsigned height){
+    auto& order=frame.opaque_order;if(order.size()!=size_t(width)*height)return;
+    const int w=int(width),h=int(height);std::vector<size_t> free;   // freed at the end: a freed place is not a shown pixel
+    for(const auto& l:frame.layers){
+        const int right=std::min(w,l.x+int(l.width)),down=std::min(h,l.y+int(l.height));
+        const auto beside=[&](int x,int y){
+            for(int j=std::max({0,l.y,y-fighter_margin});j<=std::min(down-1,y+fighter_margin);++j)for(int i=std::max({0,l.x,x-fighter_margin});i<=std::min(right-1,x+fighter_margin);++i)
+                if(l.pixels[size_t(j-l.y)*l.width+unsigned(i-l.x)]>>24&&order[size_t(j)*width+unsigned(i)]<l.order)return true;
+            return false;
+        };
+        for(int y=std::max(0,l.y-fighter_margin);y<std::min(h,down+fighter_margin);++y)for(int x=std::max(0,l.x-fighter_margin);x<std::min(w,right+fighter_margin);++x)
+            if(order[size_t(y)*width+unsigned(x)]==UINT64_MAX&&beside(x,y))free.push_back(size_t(y)*width+unsigned(x));
+    }
+    for(const size_t at:free)order[at]=0;
 }
 
 // The chosen layers' 8x picture: one tile per group of layers whose rectangles of the frame meet (merged until no two

@@ -23,10 +23,13 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 from .faithful import STEP, down, hold, near
+from .refined import checks, ready
 
 MARGIN = 8   # original pixels of empty border kept around the sprite, in which its outline may move
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
+FINE = int.from_bytes(b'L8X2', 'little')   # a layer asked for refined (MK1's fighters since 27/12/2026): <key>-2.png, beside the <key>.png of before, which the game draws until this one exists
+FINE_STRENGTH = .65   # the networks' share of a refined pose's cut-out
 PORTRAITS, SOFT = {(70, 55), (59, 48)}, .45   # rows, columns of MK2's and MK3's select portraits (whole pictures: no fighter's layer is without an empty pixel)
 STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
 # A scenery block (plan 2026-11-30, F2; mk5draw::Context): PIECE, width, height, then ARGB pixels of the block's art box with
@@ -160,7 +163,7 @@ def canvases(sizes):
         of[fit & (area > h * w)] = h, w
 
 
-def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, workers=WORKERS, shown=False, pose=None):
+def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, workers=WORKERS, shown=False, pose=None, refined=None):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
     PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
@@ -169,14 +172,15 @@ def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, worke
     `workers` layers are drawn at once (threads: the rules run on the processor's cores while the GPU runs a network).
     `pose`: networks.Painter, which draws a fighter's layer whole on the GPU (portraits and blocks go through the networks),
     one canvas after another, the canvas of the pose seen the most first.
+    `refined`: makes the networks.Painter of the FINE layers, called only when there is one; it needs no DirectML.
     `shown`: see queue (the command's rule; without it every pending file is drawn, as the acceptance harness needs)."""
     if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
 
-    def draw(path, canvas=None):
+    def draw(path, canvas=None, fine=False):
         if not room(folder, reserve): return 0
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
-        kind = PIECE if path.suffix == '.piece' else MAGIC
-        if len(data) < 4 or data[0] != kind or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): return 0   # not a whole layer
+        kinds = (PIECE,) if path.suffix == '.piece' else (MAGIC, FINE); kind = int(data[0]) if len(data) else 0
+        if len(data) < 4 or kind not in kinds or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): return 0   # not a whole layer
         argb = data[3:].reshape(int(data[2]), int(data[1]))
         if kind == PIECE:
             if argb.shape[0] <= 2 * BORDER or argb.shape[1] <= 2 * BORDER: return 0
@@ -187,33 +191,39 @@ def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, worke
                 part = portrait(rgb, large, light); cover = np.ones(part.shape[:2], np.float32)
             elif canvas:
                 part = None; h, w = (8 * (n + 2 * KEEP) for n in argb.shape)
-                rgba = pose(*planes(rgb, argb >> 24 != 0, canvas))[:h, :w]
+                alpha = argb >> 24 != 0
+                if fine: rgb = checks(rgb, alpha)
+                rgba = (painters[fine](*planes(ready(rgb, alpha), alpha, canvas), raw=planes(rgb, alpha, canvas)[0]) if fine else
+                        painters[fine](*planes(rgb, alpha, canvas)))[:h, :w]
             else: part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
             if part is not None: rgba = np.rint(np.dstack([part, cover])[CUT:-CUT, CUT:-CUT] * 255).astype(np.uint8)
-        target = Path(folder) / (path.stem + '.png'); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game
+        target = Path(folder) / (path.stem + ('-2.png' if kind == FINE else '.png')); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game
         Image.fromarray(rgba).save(partial, 'PNG', compress_level=4); partial.replace(target); path.unlink()
         return 1
 
-    paths = queue(folder, shown); groups = {}
-    if pose:
-        sizes = [tuple(np.fromfile(p, '<u4', 3)[:0:-1].tolist()) for p in paths]   # height, width; a file cut short has none
-        mine = [k for k, (p, s) in enumerate(zip(paths, sizes)) if p.suffix != '.piece' and len(s) == 2 and max(s) <= 4096]
-        of = dict(zip(mine, canvases([[n + 2 * MARGIN for n in sizes[k]] for k in mine]))) if mine else {}
-        for k, path in enumerate(paths): groups.setdefault(of.get(k), []).append(path)
-    else: groups[None] = paths
-    made = 0
+    paths = queue(folder, shown); groups = {}; painters = {False: pose}
+    heads = [np.fromfile(p, '<u4', 3).tolist() for p in paths]   # magic, width, height; a file cut short has none
+    whole = [len(head) == 3 and p.suffix != '.piece' and max(head[1:]) <= 4096 for p, head in zip(paths, heads)]
+    place = {}   # path -> whether it is refined, and its canvas
+    for fine in (False, True):
+        mine = [k for k, head in enumerate(heads) if whole[k] and (head[0] == FINE) == fine]
+        if not mine or not (refined if fine else pose): continue
+        if fine: painters[True] = refined()
+        for k, canvas in zip(mine, canvases([[n + 2 * MARGIN for n in heads[k][:0:-1]] for k in mine])): place[k] = canvas, fine
+    for k, path in enumerate(paths): groups.setdefault(place.get(k, (None, False)), []).append(path)
+    made = 0; left = [sum(of == fine and canvas is not None for canvas, of in groups) for fine in (False, True)]
     with ThreadPoolExecutor(workers) as pool:
-        left = sum(map(bool, groups))
-        for canvas, some in groups.items():
-            if canvas: left -= 1; pose.start(left > 0)
-            made += sum(pool.map(draw, some, [canvas] * len(some)))
+        for (canvas, fine), some in groups.items():
+            if canvas: left[fine] -= 1; painters[fine].start(left[fine] > 0)
+            made += sum(pool.map(draw, some, [canvas] * len(some), [fine] * len(some)))
     return made
 
 
 if __name__ == '__main__':
     import sys
-    from .networks import nets, painter
+    from .networks import Painter, nets, painter
     if room(sys.argv[1]) and queue(sys.argv[1], True):   # a disk at its reserve, or nothing to draw, is told before the networks are loaded
         strength = float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH
-        print(convert(sys.argv[1], *nets(sys.argv[2]), strength, shown=True, pose=painter(sys.argv[2], strength, CUT)), 'layers')
+        print(convert(sys.argv[1], *nets(sys.argv[2]), strength, shown=True, pose=painter(sys.argv[2], strength, CUT),
+                      refined=lambda: Painter(sys.argv[2], FINE_STRENGTH, CUT, True)), 'layers')
     sys.exit(0 if room(sys.argv[1]) else 2)   # 2: the disk is at its reserve (the launcher's note says so)

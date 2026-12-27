@@ -63,6 +63,14 @@ int main(){
         }
         {std::ifstream file(folder/"seen.txt");std::string key;uint64_t frames=0;while(file>>key>>frames)seen[key]=frames;}
         verify(seen[name(mk5presentation::LayerKey(a))]==3,"a later session adds its frames to seen.txt");
+        {   // MK1's own folder: the picture of before stands in and the layer is asked for refined, until <key>-2.png is there
+            const auto mk1=folder/"mk1";fs::create_directories(mk1);const auto key=name(mk5presentation::LayerKey(a)),asked=(mk1/"pending"/(key+".layer")).string();
+            picture(mk1,a,0xff102030u);
+            {LargeStore store(mk1,read);store.Find(a);store.Settle();const auto old=store.Find(a);verify(old&&old->pixels.front()==0xff102030u,"MK1: the picture of before is drawn meanwhile");}
+            {std::ifstream file(asked,std::ios::binary);uint32_t magic=0;file.read(reinterpret_cast<char*>(&magic),4);verify(magic==0x3258384cu,"MK1: the layer is left as L8X2");}
+            fs::remove(asked);picture(mk1,a,0xff405060u);fs::rename(mk1/(key+".png"),mk1/(key+"-2.png"));picture(mk1,a,0xff102030u);
+            {LargeStore store(mk1,read);store.Find(a);store.Settle();const auto now=store.Find(a);verify(now&&now->pixels.front()==0xff405060u&&!fs::exists(asked),"MK1: the refined picture is drawn and nothing is asked");}
+        }
         {
             // A budget of one picture of a: reading c drops the least recently drawn (a), which is asked for again when drawn.
             LargeStore store(folder,read,size_t(14*8)*(24*8)*4);

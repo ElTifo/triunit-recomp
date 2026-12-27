@@ -263,10 +263,15 @@ size_t pendingPoses(const fs::path& folder){
  while(counts>>key>>frames){poses+=frames&&blocks.count(key);poses-=frames<mklauncher::rareFrames&&layers.count(key);}
  return poses;
 }
-// A game's 8x pictures: what the HI-RES ART page counts. A folder holds up to some 20 thousand files (10 ms).
+// A game's poses with an 8x picture: what the HI-RES ART page counts. A folder holds up to some 20 thousand files (10 ms). A
+// refined picture (<key>-2.png, sprites.py) beside the <key>.png of before is one pose.
 size_t drawnPoses(const fs::path& folder){
- size_t drawn=0;std::error_code failed;
- for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed)){const auto kind=file->path().extension();drawn+=!kind.empty()&&kind!=L".txt";}   // all but seen.txt and pending/
+ size_t drawn=0;std::error_code failed;std::vector<fs::path> refined;
+ for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed)){
+  const auto kind=file->path().extension();if(kind.empty()||kind==L".txt")continue;   // seen.txt and pending/
+  const auto name=file->path().stem().wstring();if(name.size()>2&&name.compare(name.size()-2,2,L"-2")==0)refined.push_back(folder/(name.substr(0,name.size()-2)+kind.wstring()));else ++drawn;
+ }
+ for(const auto& before:refined)drawn+=!fs::exists(before,failed);
  return drawn;
 }
 fs::path finishedMark(const fs::path& root,int game){return fightersFolder(root)/(std::wstring(L"complete-")+fighterGames[game]);}

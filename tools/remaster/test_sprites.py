@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy import ndimage
-from tools.remaster import faithful, networks, sprites
+from tools.remaster import faithful, networks, refined, sprites
 
 
 class Exchange(unittest.TestCase):
@@ -149,6 +149,45 @@ class Exchange(unittest.TestCase):
                 picture = np.asarray(Image.open(Path(folder) / f'{name}.png')); k = 8 * sprites.KEEP
                 self.assertEqual(picture.shape, ((h + 2 * sprites.KEEP) * 8, (w + 2 * sprites.KEEP) * 8, 4))
                 self.assertTrue((picture[k:-k, k:-k, 3] == 255).all()); self.assertFalse(picture[:k].any() or picture[-k:].any())
+
+
+class Refined(unittest.TestCase):
+    def test_a_refined_layer_is_drawn_beside_the_picture_of_before(self):
+        class Fake:   # Painter's calls: a canvas a start(), then the pose's picture on it
+            starts, raws = [], []
+            def start(self, more): self.starts.append(more)
+            def __call__(self, body, *masks, **more):
+                self.raws.append(more['raw'].shape); return np.full((8 * (body.shape[0] - 12), 8 * (body.shape[1] - 12), 4), 7, np.uint8)
+        made = []
+        def factory(): made.append(Fake()); return made[-1]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder); pending = folder / 'pending'; pending.mkdir(); w, h = 12, 20
+            (folder / 'ab.png').write_bytes(b'before')
+            for name, magic in (('ab', sprites.FINE), ('cd', sprites.MAGIC)):
+                np.array([magic, w, h, *[0xff8040c0] * (w * h)], '<u4').tofile(pending / f'{name}.layer')
+            self.assertEqual(sprites.convert(folder, refined=factory), 2)
+            self.assertEqual((folder / 'ab.png').read_bytes(), b'before'); self.assertEqual(len(made), 1)
+            with Image.open(folder / 'ab-2.png') as made_one: self.assertEqual(made_one.size, (8 * (w + 4), 8 * (h + 4)))
+            self.assertTrue((folder / 'cd.png').exists())
+            np.array([sprites.MAGIC, w, h, *[0xff8040c0] * (w * h)], '<u4').tofile(pending / 'ef.layer')
+            self.assertEqual(sprites.convert(folder, refined=factory), 1); self.assertEqual(len(made), 1)   # no refined layer: no session
+
+    def test_no_colour_leaves_the_reach_of_its_pixel(self):
+        rng = np.random.default_rng(3); alpha = np.zeros((40, 30), bool); alpha[4:36, 5:25] = True
+        rgb = (rng.integers(0, 32, (40, 30, 3)) * 8 / 255).astype(np.float32); rgb[:, :12] = rgb[:1, :1]
+        self.assertLessEqual(np.abs(refined.slopes(rgb, alpha) - rgb).max(), .0421)
+        calm = refined.specks(rgb, alpha); self.assertLessEqual(np.abs((calm - rgb) @ refined.LUMA)[(calm > 0).all(2) & (calm < 1).all(2)].max(), 1e-3)
+        kept = refined.strays(rgb, alpha); inside = ndimage.binary_erosion(alpha, np.ones((3, 3), bool))
+        self.assertTrue((kept[inside] == rgb[inside]).all()); self.assertTrue((kept[~alpha] == rgb[~alpha]).all())
+        rgb[:] = .5; rgb[20, 5] = 1; self.assertAlmostEqual(float(refined.strays(rgb, alpha)[20, 5, 0]), .5)   # a leftover on the outline
+        rgb[:, 5] = .2; rgb[20, 5] = 1; self.assertAlmostEqual(float(refined.strays(rgb, alpha)[20, 5, 0]), .2)   # the rim's colour, not the inside's
+
+    def test_a_chequer_becomes_the_colour_it_was_painted_for_and_a_line_stays(self):
+        alpha = np.zeros((20, 20), bool); alpha[1:19, 1:19] = True; rgb = np.full((20, 20, 3), .4, np.float32); y, x = np.indices(alpha.shape)
+        rgb[(y + x) % 2 == 0] = .8; flat = refined.checks(rgb, alpha)
+        self.assertLess(np.abs(flat[2:18, 2:18] - .6).max(), 1e-6); np.testing.assert_array_equal(flat[~alpha], rgb[~alpha])
+        for line in (y == x, y == 9, (y == 9) & (x == 9)):
+            rgb = np.where(line[..., None], .8, .4).astype(np.float32); np.testing.assert_array_equal(refined.checks(rgb, alpha), rgb)
 
 
 class Providers(unittest.TestCase):

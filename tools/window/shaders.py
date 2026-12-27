@@ -164,7 +164,7 @@ def variants() -> list[Variant]:
     for mode in range(5):
         for sample in range(4):
             for arcade in range(3):
-                out.append(Variant(f"crt-m{mode}-s{sample}-a{arcade}.fragment", "crt", "fragment", "ps", 8,
+                out.append(Variant(f"crt-m{mode}-s{sample}-a{arcade}.fragment", "crt", "fragment", "ps", 9,
                                    {"MK5_CRT_MODE": mode, "MK5_SAMPLE_MODE": sample, "MK5_ARCADE": arcade, "MK5_STAGE": 1}))
     out.append(Variant("bezel.fragment", "bezel", "fragment", "ps", 1))
     out.append(Variant("overlay.fragment", "overlay", "fragment", "ps", 1))
@@ -179,7 +179,7 @@ def variants() -> list[Variant]:
     out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2, "MK5_STAGE": 1})]
     # The MK1 stages painted on the GPU: ten textures, t1's sampler repeats; those with figures of the ROM's (t10), these too.
     out.append(Variant("stage.vertex", "stage", "vertex", "VS", 0))
-    out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors")]
+    out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors", "Level")]
     out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 11 if "register(t10)" in text else 10)
             for arena, text in stage_sources().items() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
     # The Remastered games' select screens, painted as one more of them each.

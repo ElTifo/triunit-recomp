@@ -50,6 +50,7 @@ public:
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
+    bool Fine()const{return refined;}   // MK1's fighters: refined pictures, of whole poses (JoinPieces)
     // Diagnostics (the log): pictures dropped for the budget; draws of a layer whose picture was still being read.
     uint64_t Evicted()const{return evicted.load();}
     uint64_t FighterWaits()const{return fighter_waits.load();}
@@ -58,7 +59,7 @@ public:
 private:
     struct Entry{Art art;uint64_t used=0;};
     struct Ask{uint64_t key;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
-    const std::filesystem::path folder;const Reader read;const size_t budget;
+    const std::filesystem::path folder;const bool refined=Refined(folder);const Reader read;const size_t budget;
     std::mutex mutex;std::condition_variable wake,idle;
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
     std::deque<Ask> asked;std::unordered_set<uint64_t> reading;
@@ -70,7 +71,11 @@ private:
     static std::string Name(uint64_t key){char name[17];std::snprintf(name,sizeof name,"%016llx",static_cast<unsigned long long>(key));return name;}
     // The picture, colour times coverage: a file with more colour than coverage is cut to it. Its size must be the layer's.
     Art Picture(const Ask& ask)const{
-        const auto path=folder/(Name(ask.key)+".png");
+        if(refined)if(auto art=Picture(ask,"-2.png"))return art;
+        return Picture(ask,".png");
+    }
+    Art Picture(const Ask& ask,const char* ending)const{
+        const auto path=folder/(Name(ask.key)+ending);
         std::error_code missing;if(!std::filesystem::exists(path,missing))return nullptr;
         auto art=read(path);
         if(!art||art->width!=ask.large_w||art->height!=ask.large_h||art->pixels.size()!=size_t(art->width)*art->height)return nullptr;
@@ -81,6 +86,7 @@ private:
         }
         return art;
     }
+    bool Made(const Ask& ask)const{std::error_code failed;return std::filesystem::exists(folder/(Name(ask.key)+"-2.png"),failed);}   // its refined picture
     // The layer as the tool reads it. Whole or absent.
     void Leave(const Ask& ask){
         if(ask.argb.empty())return;
@@ -88,7 +94,7 @@ private:
         if(pending>=kPending||std::filesystem::exists(path))return;
         std::filesystem::create_directories(directory);
         {std::ofstream file(partial,std::ios::binary);
-         const uint32_t head[3]={kLayerMagic,ask.width,ask.height};
+         const uint32_t head[3]={refined?kRefinedMagic:kLayerMagic,ask.width,ask.height};
          file.write(reinterpret_cast<const char*>(head),sizeof head);
          file.write(reinterpret_cast<const char*>(ask.argb.data()),std::streamsize(ask.argb.size()*4));
          file.close();
@@ -102,7 +108,7 @@ private:
             Ask ask=std::move(asked.front());asked.pop_front();const uint64_t key=ask.key;
             lock.unlock();
             Art art;
-            try{art=Picture(ask);if(!art)Leave(ask);}catch(...){}   // an unreadable picture or a full disk leaves the layer at 4x
+            try{art=Picture(ask);if(!art||(refined&&!Made(ask)))Leave(ask);}catch(...){}   // an unreadable picture or a full disk leaves the layer at 4x
             lock.lock();reading.erase(key);
             if(art){
                 known[key].art=art;bytes+=art->pixels.size()*4;

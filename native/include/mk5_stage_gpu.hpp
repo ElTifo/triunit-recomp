@@ -61,6 +61,13 @@ Prep Masks(float4 sp:SV_Position){float2 p=(sp.xy/res-uGrid.zw)/uGrid.xy*SZ-.5;i
 float4 Actors(float4 sp:SV_Position):SV_Target{int2 p=int2(sp.xy);float4 f=0;[unroll]for(int i=0;i<4;++i){int2 o=int2(i&1,i>>1);float4 s=tAlb.Load(int3(p*2+o,0));bool mark=s.a*255<1.5||uActors<.5;float4 l=uLarge?tFront.Load(int3(p*4+o*2,0)):0;s=mark?0:s;f+=l+s*(1-l.a);}f/=4;return float4(f.rgb/max(f.a,1e-3),f.a);}
 Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel(S,u,0);o.b=tFront.SampleLevel(S,u,0);o.c=tM0.SampleLevel(S,u,0);o.d=tM1.SampleLevel(S,u,0);return o;}
 float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res,0);}
+// For the window's MK1 fighters (mk5crt::shader), from the finished picture (tAlb) and theirs (tFront): the logarithm of the
+// light round a column, over most of the picture's height, and how much of a fighter stands just above a place.
+float4 Level(float4 sp:SV_Position):SV_Target{float2 u=sp.xy/res;float3 s=0;float n=0,under=0,m=0;
+    [loop]for(int j=0;j<10;++j)[loop]for(int i=-8;i<=8;++i){float2 q=float2(u.x+i*.021,.36+j*.064);float w=1-abs(i)/9.;if(q.x<0||q.x>1)continue;
+        float3 c=tAlb.SampleLevel(S,q,0).rgb;c=lerp(c/12.92,pow((c+.055)/1.055,2.4),step(.04045,c));s+=w*log(c+.004);n+=w;}
+    [loop]for(int y=0;y<6;++y)[loop]for(int x=-6;x<=6;++x){float w=(1-abs(x)/7.)*(1-y/6.5);under+=w*tFront.SampleLevel(S,u+float2(x*1.5,-.5-y*1.625)/SZ,1).a;m+=w;}
+    return float4(s/n,under/m);}
 )HLSL";
 inline unsigned Rung(unsigned size,float rung){return std::max(1u,unsigned(float(size)*rung+.5f));}
 // The masks' size: 4x, in whole blocks of its smallest level (the 6th), and one block more: the corner moves within it with the scenery (Constants).
@@ -70,6 +77,9 @@ inline unsigned Grid(unsigned size,float rung){return (Rung(size*4,rung)+2*kGrid
 inline constexpr unsigned kConstants=28;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
 inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
+// MK1's stages, whose fighters are shown in their light; and the row (0..1) where the shadow at their feet starts, which goes with the floor (off once it leaves).
+inline constexpr bool Matched(unsigned arena){return arena&&arena<mk5select::kArena3;}inline constexpr unsigned kLevelWide=134,kLevelHigh=64;
+inline float Ground(const mk5stage::StagePass& s){return s.fall<-8?2.f:.885f+float(s.fall)/kHeight;}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
@@ -125,13 +135,13 @@ inline void check(HRESULT hr){if(FAILED(hr))throw std::runtime_error("MK5 stage 
 class Pipeline{
     struct Image{ComPtr<ID3D12Resource> at;DXGI_FORMAT format{};unsigned width=0,height=0,mips=0,rtv=0;};
     struct Input{ID3D12Resource* at=nullptr;DXGI_FORMAT format{};unsigned mip=0,mips=1;};
-    static constexpr unsigned kSlots=11,kTables=64,kRtvs=140,kArtRtvs=kRtvs+10;
+    static constexpr unsigned kSlots=11,kTables=64,kRtvs=150,kArtRtvs=kRtvs+10;
     const unsigned width_=mk5stage::gpu_width;ComPtr<ID3D12Device> device_;ComPtr<ID3D12DescriptorHeap> srv_,rtv_;ComPtr<ID3D12RootSignature> root_;UINT srv_stride_=0,rtv_stride_=0;unsigned table_=0,rtvs_=0;
-    ComPtr<ID3D12PipelineState> lattice_,masks_,actors_,down4_,down_hdr_,down_,sheet_down_;
+    ComPtr<ID3D12PipelineState> lattice_,masks_,actors_,down4_,down_hdr_,down_,sheet_down_,level_;
     struct Shaders{ComPtr<ID3D12PipelineState> scene,floor,post;};std::array<Shaders,kStages+1> stage_;Shaders select_;ComPtr<ID3D12PipelineState> letters_,bake_;std::atomic<uint32_t> ready_{0};
     struct Plate{Image picture;ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT from{};enum{none,waiting,copied,ready} is=none;};std::array<Plate,kStages+1> plate_;
     std::vector<std::thread> makers_;std::atomic<bool> stop_{false};
-    Image lat_,prep_[4],fig_,a_,b_,out_,sheet_,text_,rock_,baked_[3];ComPtr<ID3D12Resource> sheet_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT sheet_at_{};
+    Image lat_,prep_[4],fig_,a_,b_,out_,light_,sheet_,text_,rock_,baked_[3];ComPtr<ID3D12Resource> sheet_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT sheet_at_{};
     decltype(mk5select::Screen::sheet) held_{};std::vector<unsigned> parts_;bool stone_=false,lettered_=false;std::array<int,4> cursors_{};   // the select screen: its sheet's parts, those still to be copied, whether baked_ holds its lit stone and text_ its letters
     ComPtr<ID3D12Resource> colours_,kinds_,upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT colour_at_{},kind_at_{};bool fresh_=true,pending_=false;unsigned w_=0,h_=0;float rung_=1;
     float constants_[kConstants]{},over_[kConstants]{};ComPtr<ID3D12QueryHeap> clock_;ComPtr<ID3D12Resource> clocked_;UINT64 frequency_=0;bool timed_=false;
@@ -194,7 +204,7 @@ public:
         D3D12_STATIC_SAMPLER_DESC s[2]{};for(unsigned k=0;k<2;++k){s[k].Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;s[k].AddressU=s[k].AddressV=s[k].AddressW=k?D3D12_TEXTURE_ADDRESS_MODE_WRAP:D3D12_TEXTURE_ADDRESS_MODE_CLAMP;s[k].ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;s[k].MaxLOD=D3D12_FLOAT32_MAX;s[k].ShaderRegister=k;s[k].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;}
         const D3D12_ROOT_SIGNATURE_DESC d{2,p,2,s,D3D12_ROOT_SIGNATURE_FLAG_NONE};ComPtr<ID3DBlob> blob,error;check(D3D12SerializeRootSignature(&d,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error));check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root_)));
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);for(auto& i:prep_)Target(i,Grid(width_,1),Grid(kHeight,1),6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);
+        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);for(auto& i:prep_)Target(i,Grid(width_,1),Grid(kHeight,1),6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);Target(light_,kLevelWide,kLevelHigh,1,half);
         const auto small=[&](unsigned w,unsigned h2,DXGI_FORMAT f){return Texture(Desc(w,h2,1,f,D3D12_RESOURCE_FLAG_NONE),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);};
         colours_=small(width_,kHeight,DXGI_FORMAT_B8G8R8A8_UNORM);kinds_=small(width_,kHeight,DXGI_FORMAT_R8_UINT);
         const auto cd=colours_->GetDesc(),kd=kinds_->GetDesc();UINT64 a=0,b=0;device->GetCopyableFootprints(&cd,0,1,0,&colour_at_,nullptr,nullptr,&a);a=(a+511)&~UINT64(511);device->GetCopyableFootprints(&kd,0,1,a,&kind_at_,nullptr,nullptr,&b);
@@ -202,7 +212,7 @@ public:
         const D3D12_QUERY_HEAP_DESC q{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2,0};check(device->CreateQueryHeap(&q,IID_PPV_ARGS(&clock_)));clocked_=buffer(device,16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);check(queue->GetTimestampFrequency(&frequency_));
         // A failure here leaves the arcade's scenery on, for the session.
         makers_.emplace_back([this,ready]{try{
-            const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});
+            const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});level_=Make(text,"Level",{half});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(1u<<(arena-1),std::memory_order_release);ready(1u<<(arena-1));};
             for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
             std::atomic<unsigned> next{1};
@@ -251,6 +261,7 @@ public:
     // The last painted frame's GPU time, from the scene to its Finish (its submission finished), microseconds; 0: none.
     unsigned Microseconds()const{if(!timed_)return 0;UINT64* t=nullptr;const D3D12_RANGE all{0,16},none{};check(clocked_->Map(0,&all,reinterpret_cast<void**>(&t)));const UINT64 d=t[1]>t[0]?t[1]-t[0]:0;clocked_->Unmap(0,&none);return unsigned(d*1000000/frequency_);}
     ID3D12Resource* Output()const{return out_.at.Get();}
+    ID3D12Resource* Light()const{return light_.at.Get();}   // Level's, half floats
     // The frame's scenery into the upload buffer (no submission in flight).
     void Upload(const mk5stage::StagePass& s){
         if(mk5select::Is(s.arena)){UploadSheet(s.select);return;}
@@ -285,7 +296,8 @@ public:
         for(unsigned m=1;m<prep_[0].mips;++m)Pass(c,down4_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},m,{In(prep_[0],m-1),In(prep_[1],m-1),In(prep_[2],m-1),In(prep_[3],m-1)});
         Pass(c,actors_.Get(),{&fig_},0,{{actors,bgra},{large,bgra}});Mips(c,down_.Get(),fig_);
         const auto draw=[&](ComPtr<ID3D12PipelineState> Shaders::*p,const Image& to,const Image* a,const Image* b){Pass(c,(st.*p).Get(),{&to},0,{In(prep_[0]),{colours_.Get(),bgra},In(prep_[1]),In(prep_[2]),In(prep_[3]),In(fig_),a?In(*a):Input{},b?In(*b):Input{},In(lat_),{},plate.is?In(plate.picture):Input{}},(up.*p).Get(),Above(s,to.height));};
-        draw(&Shaders::scene,a_,nullptr,nullptr);Mips(c,down_hdr_.Get(),a_);draw(&Shaders::floor,b_,&a_,nullptr);Mips(c,down_hdr_.Get(),b_);draw(&Shaders::post,out_,&a_,&b_);}
+        draw(&Shaders::scene,a_,nullptr,nullptr);Mips(c,down_hdr_.Get(),a_);draw(&Shaders::floor,b_,&a_,nullptr);Mips(c,down_hdr_.Get(),b_);draw(&Shaders::post,out_,&a_,&b_);
+        if(Matched(s.arena))Pass(c,level_.Get(),{&light_},0,{In(out_),In(fig_)});}
     void Finish(ID3D12GraphicsCommandList* c){   // the end of a list with a Draw in it
         c->EndQuery(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);c->ResolveQueryData(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,clocked_.Get(),0);timed_=true;}
 };

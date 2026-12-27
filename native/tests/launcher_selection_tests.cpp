@@ -301,7 +301,12 @@ int wmain(int argc,wchar_t** argv){
    // b has its picture; c has neither picture nor context (it can have none); z is a block no frame showed yet.
    std::ofstream(root/L"fighters_8x/mk1/seen.txt")<<"a 30\nb 10\nc 60\n";std::ofstream(root/L"fighters_8x/mk1/b.png")<<"x";std::ofstream(root/L"fighters_8x/mk1/pending/z.piece")<<"x";
    {std::ofstream(root/L"fighters_8x/mk1/pending/r.layer")<<"x";std::ofstream(root/L"fighters_8x/mk1/seen.txt",std::ios::app)<<"r "<<rareFrames-1<<"\n";recount();
-    verify(app.backend.fighterShelf(0).drawn==1&&app.backend.fighterShelf(0).left==1&&app.backend.fightersProgress().left==2,"a pose seen in a frame or two is not in the queue: the tool leaves it pending");}
+    verify(app.backend.fighterShelf(0).drawn==1&&app.backend.fighterShelf(0).left==1&&app.backend.fightersProgress().left==2,"a pose seen in a frame or two is not in the queue: the tool leaves it pending");
+    for(const auto* name:{L"b-2.png",L"d-2.png"})std::ofstream(root/L"fighters_8x/mk1"/name)<<"x";
+    recount();
+    verify(app.backend.fighterShelf(0).drawn==2,"a refined picture beside the one of before is one pose; alone, one too");
+    for(const auto* name:{L"b-2.png",L"d-2.png"})fs::remove(root/L"fighters_8x/mk1"/name);
+    recount();}
    app.backend.holdFighters(true);app.backend.drawFighters();
    {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the page offers RESUME");}
    {Backend later(root);later.drawFighters();verify(later.fightersProgress().state==P::held,"the pause outlives the launcher");}

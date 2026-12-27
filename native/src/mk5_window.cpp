@@ -71,7 +71,7 @@ void arm_pace_timer(HANDLE timer,LONGLONG ticks,LONGLONG frequency){
 }
 constexpr UINT kFrontier=WM_APP+2;
 constexpr DWORD kOccludedRetryMs=100;
-constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9,kStageGpuSrv=13,kEmitSrv=14;   // kPieceSrv..+3: writers, placements, atlas, shadow (t3..t6); kEmitSrv: the HDR pass's emissive mask (t2)
+constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9,kStageGpuSrv=13,kStageLightSrv=14,kEmitSrv=15;   // kPieceSrv..+3: writers, placements, atlas, shadow (t3..t6); then the painted stage and its light (t7, t8); kEmitSrv: the HDR pass's emissive mask (t2)
 constexpr auto kHdrSpace=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 constexpr UINT kShaderConstants=32;
 // The game's area in the TV frame: the 4:3 glass, or the Phosphor raster that fits inside it.
@@ -180,7 +180,7 @@ class LargeStore {
     static constexpr size_t kBudget=size_t(512)<<20,kBlockBudget=size_t(256)<<20;
     static constexpr unsigned kPending=4096;           // layers left for the tool at most (about 150 MB), and blocks apart
     static constexpr uint32_t kLayerMagic=0x3158384c,kPieceMagic=0x31583850;   // "L8X1", "P8X1" (tools/remaster/sprites.py)
-    const std::filesystem::path folder;
+    const std::filesystem::path folder;const bool refined=mk5presentation::Refined(folder);
     std::mutex mutex;std::condition_variable wake;
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
     // What the worker reads and, without a picture, leaves: the 32-bit words magic, width, height, then the ARGB pixels
@@ -259,7 +259,9 @@ class LargeStore {
             wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
             Art art;
             // An unreadable picture or a full disk leaves the layer at 4x.
-            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);if(!art&&!Hold(ask))Leave(name,ask);}catch(...){}
+            const bool fine=ask.magic==mk5presentation::kRefinedMagic;const auto better=folder/(std::wstring(name)+L"-2.png");std::error_code none;
+            try{if(factory&&fine)art=Read(factory.Get(),better,ask);if(factory&&!art)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);
+                if((!art||(fine&&!std::filesystem::exists(better,none)))&&!Hold(ask))Leave(name,ask);}catch(...){}
             lock.lock();reading.erase(key);
             if(!art)continue;
             const bool block=ask.magic==kPieceMagic;auto& kept=block?block_bytes:bytes;
@@ -292,6 +294,7 @@ class LargeStore {
     }
 public:
     explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
+    bool Fine()const{return refined;}   // MK1's fighters: refined pictures, of whole poses (JoinPieces)
     std::pair<uint64_t,uint64_t> Counters()const{return {evicted.load(),fighter_waits.load()};}
     ~LargeStore(){
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
@@ -303,7 +306,7 @@ public:
         const auto key=mk5presentation::LayerKey(layer);
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.push_back({key,kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
+        if(fresh){asked.push_back({key,refined?mk5presentation::kRefinedMagic:kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
         else if(!entry->second.art&&reading.count(key))++fighter_waits;
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
@@ -824,10 +827,10 @@ struct Mk5Window::Impl {
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv_heap)),"D3D12 RTV heap");rtv_stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kEmitSrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&srv_heap)),"D3D12 SRV heap");
-        set_srv(kPieceSrv,nullptr,DXGI_FORMAT_R32_UINT);set_srv(kPieceSrv+1,nullptr,DXGI_FORMAT_R32G32B32A32_SINT);set_srv(kPieceSrv+2,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kPieceSrv+3,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kStageGpuSrv,nullptr,DXGI_FORMAT_R8G8B8A8_UNORM);set_srv(kEmitSrv,nullptr,DXGI_FORMAT_R8_UNORM);
+        set_srv(kPieceSrv,nullptr,DXGI_FORMAT_R32_UINT);set_srv(kPieceSrv+1,nullptr,DXGI_FORMAT_R32G32B32A32_SINT);set_srv(kPieceSrv+2,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kPieceSrv+3,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kStageGpuSrv,nullptr,DXGI_FORMAT_R8G8B8A8_UNORM);set_srv(kStageLightSrv,nullptr,DXGI_FORMAT_R16G16B16A16_FLOAT);set_srv(kEmitSrv,nullptr,DXGI_FORMAT_R8_UNORM);
         D3D12_DESCRIPTOR_RANGE ranges[4]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
         ranges[1]=ranges[0];ranges[1].BaseShaderRegister=1;ranges[2]=ranges[0];ranges[2].BaseShaderRegister=2;
-        ranges[3]=ranges[0];ranges[3].BaseShaderRegister=3;ranges[3].NumDescriptors=5;   // t3..t6 the 8x scenery, t7 the stage painted on the GPU
+        ranges[3]=ranges[0];ranges[3].BaseShaderRegister=3;ranges[3].NumDescriptors=6;   // t3..t6 the 8x scenery, t7 the stage painted on the GPU, t8 its light
         D3D12_ROOT_PARAMETER params[5]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[0].DescriptorTable.NumDescriptorRanges=1;params[0].DescriptorTable.pDescriptorRanges=&ranges[0];params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[1].Constants.Num32BitValues=kShaderConstants;params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[2]=params[0];params[2].DescriptorTable.pDescriptorRanges=&ranges[1];
@@ -1103,6 +1106,7 @@ struct Mk5Window::Impl {
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
         if(frame.actors&&large_store&&!large_stopped){
+            if(large_store->Fine())mk5presentation::JoinPieces(frame.fighters,frame.width,frame.height);
             for(const auto& layer:frame.fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
             chosen=mk5presentation::LargeLayers(frame.fighters.layers,large);
         }
@@ -1268,6 +1272,7 @@ struct Mk5Window::Impl {
         frame.painted=painted(frame);
         if(frame.painted){
             auto& stage=frame.fighters.dressing.stage;mk5stagegpu::TakeShadows(stage,frame.fighters.opaque_order,frame.draws);
+            if(mk5stagegpu::Matched(stage.arena))mk5presentation::FreeOutline(frame.fighters,frame.width,frame.height);
             if(stage.arena==mk5select::kArena)mk5select::Lift(frame.fighters,frame.width);
             if(mk5select::Is(stage.arena))select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,stage.colours,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
             frame.scaled.clear();frame.over.resize(1);
@@ -1958,7 +1963,7 @@ struct Mk5Window::Impl {
         if(stage_gpu_shown){
             if(source_changed){stage_gpu_us=stage_gpu->Microseconds();if(stage_gpu_guarded&&stage_gpu_us)stage_ladder.Judge(stage_gpu_us);stage_gpu_rung=mk5stagegpu::kRungs[stage_ladder.rung];}
             const bool made=stage_gpu->Resize(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)),stage_gpu_rung);
-            if(made)set_srv(kStageGpuSrv,stage_gpu->Output(),DXGI_FORMAT_R8G8B8A8_UNORM);
+            if(made){set_srv(kStageGpuSrv,stage_gpu->Output(),DXGI_FORMAT_R8G8B8A8_UNORM);set_srv(kStageLightSrv,stage_gpu->Light(),DXGI_FORMAT_R16G16B16A16_FLOAT);}
             if(source_changed||made){
                 stage_painted=true;stage_gpu->Draw(commands.Get(),staged.fighters.dressing.stage,stage_texture.Get(),large_shown?large_texture.Get():nullptr);
                 commands->SetPipelineState(pipeline.Get());commands->SetGraphicsRootSignature(root.Get());commands->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
@@ -1971,7 +1976,8 @@ struct Mk5Window::Impl {
         commands->SetGraphicsRootDescriptorTable(2,srv_at(stage_scaled?kStageSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(3,srv_at(large_shown?kLargeSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(4,srv_at(kPieceSrv));
-        const float settings[kShaderConstants]={float(image_height),0,float(image_width),0,
+        const auto& pass=staged.fighters.dressing.stage;const bool matched=stage_gpu_shown&&mk5stagegpu::Matched(pass.arena);
+        const float settings[kShaderConstants]={float(image_height),float(matched),float(image_width),matched?mk5stagegpu::Ground(pass):0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
              viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled),float(stage_gpu_shown)};

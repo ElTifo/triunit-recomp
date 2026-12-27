@@ -50,6 +50,9 @@ def load(path, sha256=None):
     return next((state[k] for k in ('params_ema', 'params') if k in state), state)
 
 
+GRAIN = .5   # the share of the arcade's own light laid back inside a refined pose: without it skin looked painted
+
+
 class Builder:
     """Nodes and constants of an ONNX graph; its pictures are n x channels x h x w, float32."""
     def __init__(self): self.nodes, self.inits = [], []
@@ -98,10 +101,11 @@ def graph(p):
     g = Builder(); return g.model({'x': 3}, g.network(p, 'x'))
 
 
-def pose_graph(large, light, strength, cut):
+def pose_graph(large, light, strength, cut, refined=False):
     """sprites.matte whole in one graph, both networks and the two rules (faithful.hold): the GPU draws a pose from its small
     planes to its 8-bit picture, and the processor no longer waits on it nor it on the processor. In: `body` (the colours
-    carried outward), `alpha`, `deep`, `far` (matte's masks as 0 or 1). Out: n x 4 x h x w uint8, `cut` pixels off each side."""
+    carried outward), `alpha`, `deep`, `far` (matte's masks as 0 or 1). Out: n x 4 x h x w uint8, `cut` pixels off each side.
+    `refined`: MK1's fighters since 27/12/2026 (_refine), from refined.ready's colours in `body` and the arcade's in `raw`."""
     from .faithful import STEP
     g = Builder(); op, near = g.op, g.near
     clip = lambda x, lo, hi: op('Min', op('Max', x, lo), hi)
@@ -135,8 +139,8 @@ def pose_graph(large, light, strength, cut):
         v = clip(op('Add', v, op('Mul', r, op('Mul', some, op('Div', room, op('Max', share, 1e-6))))), lo, hi)
         return clip(op('Sub', v, rest), 0., a), a
 
-    def paint(net, part, cover):   # over black and over white in one run; the edge repeated PAD pixels, then cut off (Net)
-        both = op('Concat', part, op('Add', part, inverse(cover)), axis=0)
+    def paint(net, part, cover, *whole):   # over black and over white in one run (`whole`: a picture without a cut-out beside them); the edge repeated PAD pixels, then cut off (Net)
+        both = op('Concat', part, op('Add', part, inverse(cover)), *whole, axis=0)
         edge = g.const([0, 0, PAD, PAD, 0, 0, PAD, PAD], np.int64)
         y = g.network(net, op('Pad', both, edge, mode='edge'))
         y = op('Slice', y, g.const([PAD * 4] * 2, np.int64), g.const([-PAD * 4] * 2, np.int64), g.const([2, 3], np.int64))
@@ -144,18 +148,89 @@ def pose_graph(large, light, strength, cut):
 
     def halves(y):
         from onnx import helper
-        black, white = pair = [f's{len(g.nodes)}', f'w{len(g.nodes)}']; g.nodes.append(helper.make_node('Split', [y], pair, axis=0))
-        return black, clip(inverse(op('ReduceMean', op('Sub', white, black), axes=[1], keepdims=1)), 0., 1.)
+        black, white, *whole = names = [f'{n}{len(g.nodes)}' for n in ('sw', 'swp')[refined]]; g.nodes.append(helper.make_node('Split', [y], names, axis=0))
+        return black, clip(inverse(op('ReduceMean', op('Sub', white, black), axes=[1], keepdims=1)), 0., 1.), *whole
 
     small = op('Mul', 'body', 'alpha')
-    part, cover = settle(4, *halves(paint(large, small, 'alpha')))
-    part, cover = settle(8, *halves(down(paint(light, part, cover), 2)))
+    black, cover, *whole = halves(paint(large, small, 'alpha', *['body'] * refined))
+    black, cover, *whole = halves(down(paint(light, *settle(4, black, cover), *whole), 2))
+    part, cover = settle(8, black, cover)
     if strength < 1:
         flat = clip(cubic('alpha', 8, 1), 0., 1.); colour = clip(cubic(small, 8, 3), 0., flat)
         mix = lambda a, b: op('Add', op('Mul', a, float(strength)), op('Mul', b, float(1 - strength)))
         part, cover = settle(8, mix(part, colour), mix(cover, flat))
+    if refined:
+        flat = clip(cubic('body', 8, 3), 0., 1.); lo, hi = near(bottom, 8), near(top, 8)
+        colour = clip(op('Add', op('Mul', whole[0], .35), op('Mul', flat, .65)), lo, hi)
+        for _ in range(16): r = op('Sub', 'body', down(colour, 8)); colour = clip(op('Add', colour, cubic(op('Sub', r, clip(r, -STEP, STEP)), 8, 3)), lo, hi)
+        part, cover = _refine(g, colour, flat, clip(cubic('raw', 8, 3), 0., 1.), cover, cubic(clip(op('Div', op('Sub', op('ReduceMax', op('Sub', top, bottom), axes=[1], keepdims=1), .30), .25), 0., 1.), 8, 1))
     out = op('Slice', op('Concat', part, cover, axis=1), g.const([cut] * 2, np.int64), g.const([-cut] * 2, np.int64), g.const([2, 3], np.int64))
-    return g.model({'body': 3, 'alpha': 1, 'deep': 1, 'far': 1}, op('Cast', op('Round', op('Mul', out, 255.)), to=2), 2)
+    return g.model({'body': 3, 'alpha': 1, 'deep': 1, 'far': 1, **({'raw': 3} if refined else {})}, op('Cast', op('Round', op('Mul', out, 255.)), to=2), 2)
+
+
+def _refine(g, colour, flat, raw, cover, border):
+    """A pose's 8x colours (a whole picture, carried past the cut-out) and coverage -> colour times coverage, coverage: the
+    outline and the borders between colours smoothed along their own course and sharpened across it, the inside from the
+    arcade's own pixels, then local contrast of the light that is there. `border`: how much a place is a border."""
+    op = g.op; clip = lambda x, lo, hi: op('Min', op('Max', x, lo), hi)
+    total = lambda x: op('ReduceSum', x, g.const([1], np.int64), keepdims=1)
+    pool = lambda x, n: op('MaxPool', x, kernel_shape=[n, n], pads=[n // 2] * 4)
+    least = lambda x, n: op('Neg', pool(op('Neg', x), n))
+    part = lambda x, a, b: op('Slice', x, g.const([a], np.int64), g.const([b], np.int64), g.const([1], np.int64))
+    luma = lambda x: total(op('Mul', x, np.array([.299, .587, .114], np.float32).reshape(1, 3, 1, 1)))
+    ratio = lambda a, b, least=1e-3: op('Div', a, op('Max', b, least))
+    def smooth(x, lo, hi): t = clip(op('Div', op('Sub', x, lo), hi - lo), 0., 1.); return op('Mul', op('Mul', t, t), op('Sub', 3., op('Mul', t, 2.)))
+    def lines(x, n, rows, columns):   # a separable filter, the picture's edge repeated
+        for k, axis in ((rows, 0), (columns, 1)):
+            r = len(k) // 2; pad = [r * (axis == 0), r * (axis == 1)]; shape = (1, 1, -1, 1) if axis == 0 else (1, 1, 1, -1)
+            x = op('Conv', op('Pad', x, g.const([0, 0, *pad, 0, 0, *pad], np.int64), mode='edge'), np.tile(np.asarray(k, np.float32).reshape(shape), (n, 1, 1, 1)), group=n, kernel_shape=[len(k), 1] if axis == 0 else [1, len(k)])
+        return x
+    def blur(x, sigma, n=1): r = int(3 * sigma + .5); k = np.exp(-.5 * (np.arange(-r, r + 1) / sigma) ** 2); return lines(x, n, k / k.sum(), k / k.sum())
+    ones = op('Add', op('Mul', cover, 0.), 1.); at = [op('Sub', op('CumSum', ones, g.const(axis, np.int64)), 1.) for axis in (3, 2)]   # every pixel's column and row
+    unit = [op('Div', 2., op('ReduceMax', v, keepdims=1)) for v in at]
+    def sample(x, column, row):
+        grid = op('Concat', *(op('Sub', op('Mul', v, u), 1.) for v, u in zip((column, row), unit)), axis=1)
+        return op('GridSample', x, op('Transpose', grid, perm=[0, 2, 3, 1]), mode='bilinear', padding_mode='border', align_corners=1)
+
+    def course(p, sigma, reach, rounds, sharp):
+        lo, hi = least(p, 17), pool(p, 17)
+        for _ in range(rounds):
+            e = op('Mul', blur(p, 1.2, 4), np.array([1, 1.3, .8, 1.6], np.float32).reshape(1, 4, 1, 1))
+            dy, dx = lines(e, 4, [-1, 0, 1], [1, 2, 1]), lines(e, 4, [1, 2, 1], [-1, 0, 1])
+            xx, xy, yy = (blur(total(op('Mul', a, b)), sigma) for a, b in ((dx, dx), (dx, dy), (dy, dy)))
+            apart, twice = op('Sub', xx, yy), op('Mul', xy, 2.); size = op('Sqrt', op('Add', op('Mul', apart, apart), op('Mul', twice, twice)))
+            one = clip(op('Div', op('Sub', op('Div', size, op('Add', op('Add', xx, yy), 1e-4)), .35), .45), 0., 1.)   # how much a single edge: corners and eyes stay
+            turn = clip(ratio(apart, size, 1e-9), -1., 1.); half = lambda v: op('Sqrt', op('Mul', op('Add', 1., v), .5))
+            sign = op('Sub', op('Mul', op('Cast', op('GreaterOrEqual', twice, 0.), to=1), 2.), 1.)
+            way = op('Concat', op('Mul', op('Mul', op('Neg', sign), half(op('Neg', turn))), one), op('Mul', half(turn), one), axis=1)
+            added, weights = p, 1.
+            for side in (1., -1.):
+                (column, row), go = at, op('Mul', way, side)
+                for k in range(1, reach + 1):
+                    column, row = op('Add', column, part(go, 0, 1)), op('Add', row, part(go, 1, 2))
+                    there = sample(op('Concat', p, way, axis=1), column, row); on = part(there, 4, 6)
+                    go = op('Mul', on, op('Sub', 1., op('Mul', op('Cast', op('Less', total(op('Mul', on, go)), 0.), to=1), 2.)))
+                    w = float(np.exp(-.5 * (k / (reach * .55)) ** 2)); added = op('Add', added, op('Mul', part(there, 0, 4), w)); weights += w
+            p = op('Div', added, weights)
+            if sharp:   # across the edge, toward the side a pixel belongs to and no further than the values there: no halo; one factor for every channel: no coloured rim
+                d = op('Mul', op('Sub', p, blur(p, 2.2, 4)), sharp * 1.6); up = op('Cast', op('Greater', d, 0.), to=1)
+                room = op('Add', op('Mul', up, op('Sub', pool(p, 7), p)), op('Mul', op('Sub', 1., up), op('Sub', p, least(p, 7))))
+                p = op('Add', p, op('Mul', d, clip(op('Neg', op('ReduceMax', op('Neg', ratio(room, op('Abs', d), 1e-5)), axes=[1], keepdims=1)), 0., 1.)))
+        return clip(p, lo, hi)
+
+    edge = course(op('Concat', colour, cover, axis=1), 5., 11, 3, .7); inside = part(course(op('Concat', flat, cover, axis=1), 4., 6, 2, 0), 0, 3)
+    inside = op('Add', inside, op('Mul', op('Sub', luma(raw), luma(inside)), GRAIN))   # the photograph's own grain of light
+    border = clip(op('Mul', blur(border, 5.), 1.25), 0., 1.)
+    out = clip(op('Add', inside, op('Mul', op('Sub', part(edge, 0, 3), inside), border)), 0., 1.)
+    cover = clip(op('Add', op('Mul', op('Sub', part(edge, 3, 4), .5), 1.7), .5), 0., 1.); cover = op('Mul', cover, op('Cast', op('GreaterOrEqual', cover, .02), to=1))
+    y, a = luma(out), blur(cover, 1.); rest = None
+    for sigma, k in ((5., .6), (14., 1.)):
+        whole = op('Max', blur(a, sigma), 1e-3); mean = op('Div', blur(op('Mul', y, a), sigma), whole)
+        spread = op('Max', op('Sub', op('Div', blur(op('Mul', op('Mul', y, y), a), sigma), whole), op('Mul', mean, mean)), 0.)
+        more = op('Mul', op('Mul', op('Sub', y, mean), op('Div', .006, op('Add', spread, .006))), k); rest = op('Add', rest, more) if rest else more   # a strong border is left out
+    rest = op('Add', rest, op('Mul', op('Mul', clip(op('Sub', y, blur(y, 2.4)), -.06, .06), smooth(blur(a, 4.), .5, 1.)), 1.1))
+    out = clip(op('Mul', out, clip(op('Add', op('Div', op('Mul', rest, .95), op('Add', y, .06)), 1.), .78, 1.22)), 0., 1.)
+    return op('Mul', out, cover), cover
 
 
 # Core ML runs the graph as an ML Program on the CPU and the GPU: float32 there, within 0.003/255 of the CPU alone on an
@@ -191,9 +266,9 @@ class Painter:
     0.75 s (RTX 4070 Ti SUPER, 27/12/2026). On a canvas of its own size a pose is within 1/255 of matte's; on a larger one
     the networks see more of the colours carried outward: 0.06 to 0.3/255 on average, up to 60 on single pixels of an edge,
     not seen at 3 times the 8x picture."""
-    def __init__(self, folder, strength, cut):
+    def __init__(self, folder, strength, cut, refined=False):
         large, light = (load(Path(folder) / name, sha) for name, sha in (WEIGHTS['large'], WEIGHTS['light']))
-        self.model = pose_graph(large, light, strength, cut); self.session = None
+        self.model = pose_graph(large, light, strength, cut, refined); self.session = None
         self.maker = ThreadPoolExecutor(1); self.next = self.maker.submit(self.make)
     def make(self):
         import onnxruntime as ort
@@ -202,8 +277,8 @@ class Painter:
     def start(self, more=False):   # more: another start() follows; its session is made while this one's poses are drawn (3 s)
         self.session = None; self.session = self.next.result()   # the last one's memory first
         self.next = self.maker.submit(self.make) if more else None
-    def __call__(self, body, *masks):
-        x = dict(zip(('alpha', 'deep', 'far'), (m[None, None].astype(np.float32) for m in masks)), body=body.transpose(2, 0, 1)[None])
+    def __call__(self, body, *masks, **more):   # more: `raw` for the refined picture
+        x = dict(zip(('alpha', 'deep', 'far'), (m[None, None].astype(np.float32) for m in masks)), **{k: v.transpose(2, 0, 1)[None] for k, v in {'body': body, **more}.items()})
         with GPU: return self.session.run(None, x)[0][0].transpose(1, 2, 0)
 
 

@@ -111,7 +111,7 @@ class Sources(unittest.TestCase):
         self.assertEqual((entries["edr-a0.fragment"], entries["edr-a2.fragment"]), (("ps", 1), ("ps", 3)))
         v = next(v for v in frag if v.name == "crt-m2-s1-a0.fragment")
         self.assertEqual(v.defines, {"MK5_CRT_MODE": 2, "MK5_SAMPLE_MODE": 1, "MK5_ARCADE": 0, "MK5_STAGE": 1})
-        self.assertEqual(v.textures, 8)
+        self.assertEqual(v.textures, 9)
 
     def test_metal_bindings(self):
         msl = ("fragment main0_out ps(constant Settings& _1 [[buffer(0)]], texture2d<float> image [[texture(0)]], "
