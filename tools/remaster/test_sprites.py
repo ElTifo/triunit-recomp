@@ -106,6 +106,49 @@ class Exchange(unittest.TestCase):
             self.assertGreater(np.abs(part - full).mean(), 1e-4)                                              # and it is another picture
         with self.assertRaises(ValueError): sprites.convert('.', enlarge, enlarge, 1.5)
 
+    def test_a_pose_drawn_whole_on_the_gpu_is_mattes_picture(self):
+        try: import onnx, onnxruntime
+        except ImportError: self.skipTest('no onnx here')
+        rng = np.random.default_rng(5)   # a compact network of three layers: the graph's rules are what is compared
+        weights = {'body.0.weight': rng.normal(0, .2, (8, 3, 3, 3)), 'body.0.bias': np.zeros(8), 'body.1.weight': np.full(8, .2),
+                   'body.2.weight': rng.normal(0, .02, (48, 8, 3, 3)), 'body.2.bias': np.zeros(48)}
+        weights = {k: v.astype(np.float32) for k, v in weights.items()}
+        alpha = np.zeros((14, 18), bool); alpha[2:13, 3:16] = True; alpha[2:5, 3:8] = False
+        rgb = (np.round(rng.uniform(.2, .9, (14, 18, 3)) * 31) / 31).astype(np.float32) * alpha[:, :, None]
+        net = networks.Net(weights)
+        for strength in (.55, 1):
+            part, cover = sprites.matte(rgb, alpha, net, net, strength); cut = sprites.CUT
+            slow = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255)
+            session = onnxruntime.InferenceSession(networks.pose_graph(weights, weights, strength, cut), providers=['CPUExecutionProvider'])
+            body, *masks = sprites.planes(rgb, alpha)
+            x = dict(zip(('alpha', 'deep', 'far'), (m[None, None].astype(np.float32) for m in masks)), body=body.transpose(2, 0, 1)[None])
+            fast = session.run(None, x)[0][0].transpose(1, 2, 0)
+            self.assertEqual(fast.shape, slow.shape); self.assertLessEqual(np.abs(fast - slow).max(), 1)
+
+    def test_every_pose_fits_its_canvas_and_the_canvases_are_few(self):
+        rng = np.random.default_rng(6); sizes = np.column_stack([rng.integers(20, 160, 900), rng.integers(20, 130, 900)])
+        got = np.array(sprites.canvases(sizes))
+        self.assertTrue((got >= sizes).all()); self.assertTrue((got % 8 == 0).all())
+        self.assertLess(len({*map(tuple, got.tolist())}), 25)
+        self.assertLess(got.prod(1).mean(), sizes.prod(1).mean() * 1.5)
+        self.assertEqual({*sprites.canvases([(30, 41), (50, 20)])}, {(56, 48)})   # two poses pay for no second session
+
+    def test_a_pose_on_a_canvas_is_cut_back_to_its_own_size(self):
+        class Pose:   # networks.Painter's calls: the planes' picture, near, with the graph's cut
+            started = []
+            def start(self, more=False): self.started.append(more)
+            def __call__(self, body, alpha, deep, far):
+                c = sprites.CUT; return (np.dstack([body * alpha[:, :, None], alpha]).repeat(8, 0).repeat(8, 1)[c:-c, c:-c] * 255).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / 'pending'; pending.mkdir(); shapes = {'a': (9, 30), 'b': (24, 11)}
+            for name, (h, w) in shapes.items(): np.array([sprites.MAGIC, w, h, *[0xff8040c0] * (w * h)], '<u4').tofile(pending / f'{name}.layer')
+            (pending / 'c.layer').write_bytes(b'L8')   # cut short: left alone
+            self.assertEqual(sprites.convert(folder, pose=Pose()), 2)
+            self.assertEqual(Pose.started, [False])
+            for name, (h, w) in shapes.items():
+                picture = np.asarray(Image.open(Path(folder) / f'{name}.png')); k = 8 * sprites.KEEP
+                self.assertEqual(picture.shape, ((h + 2 * sprites.KEEP) * 8, (w + 2 * sprites.KEEP) * 8, 4))
+                self.assertTrue((picture[k:-k, k:-k, 3] == 255).all()); self.assertFalse(picture[:k].any() or picture[-k:].any())
 
 
 class Providers(unittest.TestCase):

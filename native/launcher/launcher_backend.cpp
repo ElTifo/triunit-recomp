@@ -263,33 +263,14 @@ size_t pendingPoses(const fs::path& folder){
  while(counts>>key>>frames){poses+=frames&&blocks.count(key);poses-=frames<mklauncher::rareFrames&&layers.count(key);}
  return poses;
 }
-// The share (percent) of the frames played, in every game, that already have their 8x picture, of those that can have one:
-// <game>/seen.txt (the game's frames per key) over the keys with a picture or pending. A key with neither (a block whose
-// context the game never left, or any block while the 8x scenery is off) is in neither number. -1 before any game wrote it.
-// The frames of the keys with a picture or pending stay the same while the tool draws (a key goes from one to the other),
-// so a folder's pictures (about 10 thousand a game, 10 ms) are listed again only when its seen.txt changes. Every file
-// of the folder is taken by its name as a key's picture: the others (seen.txt, pending) are no key.
-int playedShare(const fs::path& root){
- static std::map<fs::path,std::pair<fs::file_time_type,uint64_t>> drawable;
- uint64_t all=0,missing=0;
- for(const auto* name:fighterGames){
-  const auto folder=fightersFolder(root)/name;std::error_code failed;
-  const auto written=fs::last_write_time(folder/L"seen.txt",failed);if(failed)continue;
-  std::set<std::string> left,drawn;
-  const bool blocks=sceneryOn();
-  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
-   if(blocks||file->path().extension()!=L".piece")left.insert(file->path().stem().string());
-  auto& kept=drawable[folder];const bool fresh=kept.first!=written;
-  if(fresh){
-   kept={written,0};
-   for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed))drawn.insert(file->path().stem().string());
-  }
-  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0,waiting=0;
-  while(counts>>key>>frames){const bool waits=left.count(key)!=0;if(waits)waiting+=frames;if(fresh&&(waits||drawn.count(key)))kept.second+=frames;}
-  all+=kept.second;missing+=std::min(waiting,kept.second);
- }
- return all?int((all-missing)*100/all):-1;
+// A game's 8x pictures: what the HI-RES ART page counts. A folder holds up to some 20 thousand files (10 ms).
+size_t drawnPoses(const fs::path& folder){
+ size_t drawn=0;std::error_code failed;
+ for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed)){const auto kind=file->path().extension();drawn+=!kind.empty()&&kind!=L".txt";}   // all but seen.txt and pending/
+ return drawn;
 }
+fs::path finishedMark(const fs::path& root,int game){return fightersFolder(root)/(std::wstring(L"complete-")+fighterGames[game]);}
+void releaseFighters(const fs::path& mark){std::error_code failed;if(!fs::exists(mark,failed))std::ofstream(mark)<<"This game's first queue ended: its HI-RES button stays released.\n";}
 std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoConfig& v,const fs::path& music,bool modernVideo,bool validateGraphics,
                                       const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={},int darkStages=-1,const wchar_t* stages=L"MK3_DARK_STAGES"){
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
@@ -489,7 +470,7 @@ const tinyjson::Value* member(const tinyjson::Value& object,const char* key,tiny
 std::string text(const tinyjson::Value& object,const char* key){const auto* v=member(object,key,tinyjson::Value::String);return v?v->text:std::string();}
 double number(const tinyjson::Value& object,const char* key){const auto* v=member(object,key,tinyjson::Value::Number);return v?v->number:0;}
 // One setup.py run in a kill-on-close Job Object: Cancel, or closing the launcher, ends its whole process tree.
-HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,const fs::path& err,HANDLE& job){
+HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,const fs::path& err,HANDLE& job,DWORD priority=0){
  for(const auto& path:{out,err}){unlinked(path);fs::create_directories(path.parent_path());unlinked(path);}
  SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,error,input,owned;
  output.h=CreateFileW(out.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -502,7 +483,7 @@ HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,
  if(!SetInformationJobObject(owned.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits)))throw std::runtime_error("setup job limits");
  STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=input.h;si.hStdOutput=output.h;si.hStdError=errors;
  PROCESS_INFORMATION pi{};
- if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|CREATE_SUSPENDED,nullptr,root.c_str(),&si,&pi))
+ if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|CREATE_SUSPENDED|priority,nullptr,root.c_str(),&si,&pi))
   throw std::runtime_error("setup CreateProcess");
  if(!AssignProcessToJobObject(owned.h,pi.hProcess)){TerminateProcess(pi.hProcess,ERROR_CANCELLED);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
   throw std::runtime_error("setup job assignment");}
@@ -517,7 +498,7 @@ Backend::Backend(const fs::path& root):root_(mk5path::Absolute(root)),status_(L"
 }
 void Backend::holdFighters(bool hold){
  fightersHeld_=hold;const auto mark=fightersFolder(root_)/L"paused";std::error_code error;
- if(hold){stopFighters();fs::create_directories(mark.parent_path(),error);std::ofstream(mark)<<"RESUME on the launcher's Play page deletes this file.\n";}
+ if(hold){stopFighters();fs::create_directories(mark.parent_path(),error);std::ofstream(mark)<<"RESUME on the launcher's HI-RES ART page deletes this file.\n";}
  else{fs::remove(mark,error);drawFighters();}
 }
 Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHandle(setupProcess_);if(setupJob_)CloseHandle(setupJob_);stopFighters();}
@@ -530,7 +511,7 @@ std::wstring Backend::fightersNote()const{
   const auto p=fightersProgress();
   return L"Building "+std::wstring(artName)+L": "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
  }
- if(fightersHeld_)return L"Paused: RESUME on the Play page builds the "+std::to_wstring(fightersProgress().left)+L" poses left in "+artName+L".";
+ if(fightersHeld_)return L"Paused: "+std::to_wstring(fightersProgress().left)+L" poses left. RESUME builds them.";
  if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (PREPARE "+artTitle()+L" below?).";
  return fightersEnd_[size_t(gameIndex_)]==2?std::wstring(artName)+L" keeps 10 GB of this disk free: until there is more room, new poses stay at 4x.":L"";
 }
@@ -539,9 +520,9 @@ Backend::FightersProgress Backend::fightersProgress()const{
  FightersProgress p;size_t here=0;
  for(int game=0;game<3;++game){
   p.full=p.full||fightersEnd_[size_t(game)]==2;if(fightersEnd_[size_t(game)])continue;
-  const size_t poses=pendingPoses(fightersFolder(root_)/fighterGames[game]);p.left+=poses;if(game==fightersGame_)here=poses;
+  const size_t poses=shelves_[size_t(game)].left;p.left+=poses;if(game==fightersGame_)here=poses;
  }
- p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;p.shown=playedShare(root_);
+ p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;
  if(fightersProcess_){
   p.state=p.drawing;
   // The time left at the pace of this queue's runs (one per game's folder), the one going included; nothing is said before
@@ -550,7 +531,7 @@ Backend::FightersProgress Backend::fightersProgress()const{
  }else if(fightersHeld_&&p.left)p.state=p.held;
  else if(fightersFailed_)p.state=p.failed;
  else if(fightersTotal_&&p.left)p.state=process_?p.paused:p.idle;
- else if(fightersTotal_&&fightersReady_&&GetTickCount64()-fightersReady_<p.readyMs)p.state=p.ready;   // then the panel leaves
+ else if(fightersTotal_&&fightersReady_&&GetTickCount64()-fightersReady_<p.readyMs)p.state=p.ready;
  return p;
 }
 // The selected game's folder first (the one just played), then the others: one with poses pending and no run ended since a
@@ -559,18 +540,33 @@ Backend::FightersProgress Backend::fightersProgress()const{
 // shortcut: a game whose option was turned off still has its leftover poses drawn, read each game's settings if that bothers.
 void Backend::drawFighters(){
  try{
-  if(fightersProcess_||process_||fightersHeld_||(setupProcess_&&activeSetup_.game==artJob&&!activeSetup_.verify))return;
+  if(fightersProcess_||process_)return;
+  countFighters(true);
+  if(fightersHeld_||(setupProcess_&&activeSetup_.game==artJob&&!activeSetup_.verify))return;
   fightersFailed_=false;const auto python=fightersPython(root_);if(python.empty()||!fighterNetworksPresent(root_))return;
   for(int turn=0;turn<3;++turn){
    const int game=(gameIndex_+turn)%3;
-   const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:pendingPoses(folder);
+   const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:shelves_[size_t(game)].left;
    if(!poses)continue;
-   if(fightersEnd_==std::array<int,3>{}){fightersTotal_=fightersDrawn_=fightersSpent_=0;for(const auto* name:fighterGames)fightersTotal_+=pendingPoses(fightersFolder(root_)/name);}   // a new queue
+   if(fightersEnd_==std::array<int,3>{}){fightersTotal_=fightersDrawn_=fightersSpent_=0;for(const auto& shelf:shelves_)fightersTotal_+=shelf.left;}   // a new queue
    const auto log=root_/L"logs/fighters-8x.log";
-   fightersProcess_=spawnSetup(root_,python+L" -B -m tools.remaster.sprites "+quote(folder.wstring())+L" "+quote(fightersFolder(root_).wstring()),log,log,fightersJob_);
+   fightersProcess_=spawnSetup(root_,python+L" -B -m tools.remaster.sprites "+quote(folder.wstring())+L" "+quote(fightersFolder(root_).wstring()),log,log,fightersJob_,BELOW_NORMAL_PRIORITY_CLASS);
    fightersGame_=game;fightersPoses_=poses;fightersStarted_=GetTickCount64();return;
   }
  }catch(const std::exception& error){std::clog<<"8x fighters not started: "<<error.what()<<'\n';fightersFailed_=true;}
+}
+void Backend::countFighters(bool wait){
+ // Off the window's thread for the page that shows it (every 2 s), at once for what depends on it.
+ if(!counting_.valid())counting_=std::async(std::launch::async,[root=root_,ready=fighterNetworksPresent(root_)]{
+  std::array<FighterShelf,3> shelves;
+  for(int game=0;game<3;++game){auto& s=shelves[size_t(game)];const auto folder=fightersFolder(root)/fighterGames[game];std::error_code failed;
+   s.left=pendingPoses(folder);s.drawn=drawnPoses(folder);s.files=ready;const auto mark=finishedMark(root,game);
+   if(ready&&s.drawn&&!s.left)releaseFighters(mark);   // drawn before the mark existed: a new pose must not lock it again
+   s.locked=!ready||(s.left&&!fs::exists(mark,failed));}
+  return shelves;
+ });
+ else if(wait){counting_.get();countFighters(true);return;}   // begun before what changed
+ if(wait||counting_.wait_for(std::chrono::seconds(0))==std::future_status::ready)shelves_=counting_.get();
 }
 bool Backend::setupFinished(int index)const{
  if(index<0||index>=supportedGames)return false;
@@ -1028,7 +1024,7 @@ bool Backend::launchMk3(){
  try{
   const auto spec=mk3Spec(root_,true);const bool remastered=mk3Engine_==2;auto selected=config;validate(selected,2);
   // The edition's video profile (presentation only: the canonical state is the same in both), game volume and audio queue.
-  fighters_=remastered&&selected.video(remastered).fighters8x?fightersFolder(root_)/L"mk3":fs::path{};
+  fighters_=remastered&&selected.video(remastered).fighters8x&&!shelves_[2].locked?fightersFolder(root_)/L"mk3":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr,fighters_,remastered?selected.video(remastered).darkStages:-1);auto expectedPath=spec.executable;expectedPath.make_preferred();
   fs::create_directories(spec.profile);unlinked(spec.profile);
   const auto log=root_/L"logs/mk3-native/launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
@@ -1070,7 +1066,7 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
   if(!spec.modernVideo&&needsModernVideo(selected.video()))throw std::runtime_error("the native package predates the new filters and scale modes");
   const auto music=customAudio(root_,L"mk2");
   if(selected.remastered&&!spec.playable)throw std::runtime_error("native experiment supports original audio only");
-  fighters_=selected.remastered&&selected.video().fighters8x?fightersFolder(root_)/L"mk2":fs::path{};
+  fighters_=selected.remastered&&selected.video().fighters8x&&!shelves_[1].locked?fightersFolder(root_)/L"mk2":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(),music,spec.modernVideo,diagnostics||!spec.liveWithoutPixelCheck,customBezel(root_,1),loadControls(),
                                      selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_,selected.remastered?selected.video().darkStages:-1,L"MK2_DARK_STAGES");auto expectedPath=spec.executable;expectedPath.make_preferred();
   mk2::PrepareCmosProfile(spec.profile,spec.seed);
@@ -1155,7 +1151,7 @@ script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstrin
   STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;si.wShowWindow=SW_HIDE;si.hStdInput=input.h;si.hStdOutput=output.h;si.hStdError=output.h;
   PROCESS_INFORMATION pi{};
   // MK1: session.ps1 sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
-  fighters_=config.remastered&&v.fighters8x?fightersFolder(root_)/L"mk1":fs::path{};
+  fighters_=config.remastered&&v.fighters8x&&!shelves_[0].locked?fightersFolder(root_)/L"mk1":fs::path{};
   auto environment=nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
                                      config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,fighters_,config.remastered?v.darkStages:-1,L"MK1_DARK_STAGES");
   if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
@@ -1195,7 +1191,8 @@ void Backend::inspectGame(){
 void Backend::poll(){
  if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){
   DWORD code=1;GetExitCodeProcess(fightersProcess_,&code);stopFighters();
-  const size_t left=pendingPoses(fightersFolder(root_)/fighterGames[fightersGame_]);
+  if(code==0||code==2)releaseFighters(finishedMark(root_,fightersGame_));
+  countFighters(true);const size_t left=shelves_[size_t(fightersGame_)].left;
   fightersDrawn_+=fightersPoses_>left?fightersPoses_-left:0;fightersSpent_+=GetTickCount64()-fightersStarted_;   // the queue's pace
   if(code==0||code==2){fightersEnd_[size_t(fightersGame_)]=code?2:1;drawFighters();if(!fightersProcess_&&!fightersFailed_)fightersReady_=GetTickCount64();}   // then the next game's folder
   else fightersFailed_=true;

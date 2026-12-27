@@ -91,8 +91,8 @@ float4 ps(float4 position:SV_Position):SV_Target {
 }
 )HLSL";
 // Training overlay (mk5_training.hpp): source pixels over the game area, point sampled, blended by alpha.
-// Or the pause: the picture dimmed and mk5pause::Word (a texture of its own size) a little above its middle, twice the arcade's
-// size: a row of the source as 4 texels of the 8x word, as half a texel of the arcade's own.
+// Or the pause: the picture dimmed and mk5pause::Word (a texture of its own size) a little above its middle, its letters 11 of
+// the arcade's lines high in every game, whatever their own size. 16 samples a pixel: the word is always made smaller.
 // shortcut: flat over the CRT curvature (the boxes drift a few pixels near the edges), until a curved preset needs it.
 constexpr char overlay_shader[]=R"HLSL(
 Texture2D overlay : register(t0);
@@ -101,14 +101,13 @@ float4 ps(float4 position:SV_Position):SV_Target {
     const int2 size=int2(s[0].z,s[0].x);
     uint2 have;overlay.GetDimensions(have.x,have.y);
     if(int(have.x)!=size.x||int(have.y)!=size.y){
-        const bool large=have.y>64;
-        const float2 t=((position.xy-s[5].xy)/s[5].zw*float2(size)-float2(size)*float2(.5,.42))*(large?4.:.5)+float2(have)*.5;
-        const int2 at=int2(floor(large?t-.5:t));const float2 f=large?frac(t-.5):float2(0,0);
+        const float2 texels=(float(have.y)-(have.y>64?32.:4.))/11*float2(size)/s[5].zw;   // a screen pixel's; the word's border: 2 lines a side, at 8x or not
+        const float2 t=(position.xy-s[5].xy-s[5].zw*float2(.5,.42))*texels+float2(have)*.5;
         float4 word=0;
-        for(int i=0;i<4;++i){
-            const int2 q=at+int2(i&1,i>>1);if(any(q<0)||any(q>=int2(have)))continue;
+        for(int i=0;i<16;++i){
+            const int2 q=int2(floor(t+(float2(i&3,i>>2)-1.5)*.25*texels));if(any(q<0)||any(q>=int2(have)))continue;
             const float4 c=overlay.Load(int3(q,0));
-            word+=float4(c.rgb*c.a,c.a)*((i&1)?f.x:1-f.x)*((i>>1)?f.y:1-f.y);
+            word+=float4(c.rgb*c.a,c.a)/16;
         }
         const float a=word.a+(1-word.a)*.5;
         return float4(word.rgb/a,a);

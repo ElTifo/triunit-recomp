@@ -93,7 +93,9 @@ void videoMatrix(App& app,int game){
   if(app.widescreenAvailable()){   // MK1, native MK2 and MK3, Remastered profile: SCREEN is TV FRAME, 4:3, WIDE, STRETCH
    const auto actions=app.actions();app.focus=int(std::find(actions.begin(),actions.end(),209)-actions.begin());
    for(auto [bezel,wide,fill]:{std::tuple{true,false,false},{false,false,false},{false,true,false},{false,true,true}}){
-    verify(app.video().bezel==bezel&&app.video().widescreen==wide&&app.video().fill==fill,"SCREEN must walk TV FRAME, 4:3, WIDE and STRETCH");app.key(VK_RIGHT);}
+    verify(app.video().bezel==bezel&&app.video().widescreen==wide&&app.video().fill==fill,"SCREEN must walk TV FRAME, 4:3, WIDE and STRETCH");
+    {const int section=app.category;app.category=0;App::Row scale;verify(app.rowOf(videoScale,scale)&&scale.enabled!=wide,"IMAGE SCALE is off while the wide picture fills the screen");app.category=section;}
+    app.key(VK_RIGHT);}
    verify(app.video().bezel&&!app.video().widescreen&&!app.video().fill,"SCREEN must wrap to the TV frame");
   }else{
    cycleVideo(app,209,&VideoConfig::bezel,{true,false});
@@ -195,6 +197,20 @@ int wmain(int argc,wchar_t** argv){
   app.act(2);app.backend.config.video().filter=1;verify(app.backend.save(),"save MK2 custom settings");
   app.act(1);verify(app.backend.config.video().scanlines==5&&app.backend.config.remastered,"MK1 preferences isolated from MK2");
   app.act(2);verify(app.backend.config.video().filter==1&&!app.backend.config.remastered,"MK2 preferences isolated from MK1");
+  // HI-RES waits for its network files and for the game's poses to be built once; then new poses do not lock it again.
+  const auto recount=[&]{app.backend.countFighters(true);};
+  const auto networks=[&](bool there){fs::create_directories(root/L"fighters_8x");
+   for(const auto* name:{L"RealESRGAN_x4plus.pth",L"realesr-general-x4v3.pth"})if(there)std::ofstream(root/L"fighters_8x"/name)<<"fixture";else fs::remove(root/L"fighters_8x"/name);
+   recount();};
+  recount();app.act(1);verify(!enabled(App::quickId(0,5))&&app.quickText(App::quickId(0,5)).find(L"PREPARE")!=std::wstring::npos,"without its files HI-RES is locked and says so");
+  networks(true);verify(enabled(App::quickId(0,5)),"nothing drawn and nothing to draw: playing is what leaves poses");
+  {const auto pose=root/L"fighters_8x/mk1/pending/a.layer",mark=root/L"fighters_8x/complete-mk1";fs::create_directories(pose.parent_path());std::ofstream(pose)<<"x";recount();
+   verify(!enabled(App::quickId(0,5))&&app.quickText(App::quickId(0,5)).find(L"1 left")!=std::wstring::npos&&enabled(App::quickId(0,4)),"poses to build lock HI-RES alone");
+   std::ofstream(mark)<<"x";recount();verify(enabled(App::quickId(0,5)),"after a first queue that ended, new poses do not lock it");
+   const auto drawn=root/L"fighters_8x/mk1/b.png";fs::remove(mark);fs::remove(pose);std::ofstream(drawn)<<"x";recount();std::ofstream(pose)<<"x";recount();
+   verify(enabled(App::quickId(0,5)),"poses drawn before the mark existed count as a queue that ended");
+   fs::remove(drawn);fs::remove(mark);fs::remove(pose);recount();}
+  app.act(2);
   // F4: each quick toggle saves its field in the edition of the switch; WIDE / HI-RES only in Remastered; MK2 v1 has no HDR / VRR.
   app.act(App::quickId(0,2));verify(app.chosen==0&&app.backend.config.remastered,"a quick toggle selects its cabinet first");
   app.act(App::quickId(0,3));app.act(App::quickId(0,4));app.act(App::quickId(0,5));
@@ -273,37 +289,35 @@ int wmain(int argc,wchar_t** argv){
   app.openGame();app.draft.video(false).fighters8x=true;app.backend.config=app.draft;
   verify(app.backend.save()&&app.backend.load()&&app.backend.config.video(true).fighters8x&&!app.backend.config.video(false).fighters8x,
          "8x fighters are saved in the Remastered profile and refused in the Original one");
-  verify(app.backend.fightersNote().find(L"PREPARE "+artTitle())!=std::wstring::npos,"without the network files the note points to PREPARE");
-  fs::create_directories(root/L"fighters_8x");for(const auto* name:{L"RealESRGAN_x4plus.pth",L"realesr-general-x4v3.pth"})std::ofstream(root/L"fighters_8x"/name)<<"fixture";
-  verify(app.backend.fightersNote().find(L"PREPARE")==std::wstring::npos,"with both network files the note stops asking for them");
+  networks(false);verify(app.backend.fightersNote().find(L"PREPARE "+artTitle())!=std::wstring::npos,"without the network files the note points to PREPARE");
+  networks(true);verify(app.backend.fightersNote().find(L"PREPARE")==std::wstring::npos,"with both network files the note stops asking for them");
   app.act(212);
   // The poses two games left pending are drawn one folder after the other (the tool is a stand-in that empties the folder
   // and, for MK2, ends as a full folder does); closing meanwhile asks first, and a full folder is said in that game's note.
   {fs::create_directories(root/L"tools/remaster");std::ofstream(root/L"tools/__init__.py");std::ofstream(root/L"tools/remaster/__init__.py");
    std::ofstream(root/L"tools/remaster/sprites.py")<<"import sys,pathlib,time\nfolder=pathlib.Path(sys.argv[1]);time.sleep(.3)\nfor p in (folder/'pending').iterdir():p.unlink()\nsys.exit(2 if folder.name=='mk2' else 0)\n";
    for(const auto* game:{L"mk1",L"mk2"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
-   using P=Backend::FightersProgress;verify(app.backend.fightersProgress().state==P::idle,"no queue ran: the Play page shows nothing");
-   verify(app.backend.fightersProgress().shown==-1,"no game counted its frames: no share of them");
+   using P=Backend::FightersProgress;verify(app.backend.fightersProgress().state==P::idle,"no queue ran: idle");
    // b has its picture; c has neither picture nor context (it can have none); z is a block no frame showed yet.
    std::ofstream(root/L"fighters_8x/mk1/seen.txt")<<"a 30\nb 10\nc 60\n";std::ofstream(root/L"fighters_8x/mk1/b.png")<<"x";std::ofstream(root/L"fighters_8x/mk1/pending/z.piece")<<"x";
-   verify(app.backend.fightersProgress().shown==25,"a pending pose's frames are not 8x yet, a drawn one's are, and a key that can have no picture is in neither");
-   {std::ofstream(root/L"fighters_8x/mk1/pending/r.layer")<<"x";std::ofstream(root/L"fighters_8x/mk1/seen.txt",std::ios::app)<<"r "<<rareFrames-1<<"\n";
-    verify(app.backend.fightersProgress().left==2,"a pose seen in a frame or two is not in the queue: the tool leaves it pending");}
+   {std::ofstream(root/L"fighters_8x/mk1/pending/r.layer")<<"x";std::ofstream(root/L"fighters_8x/mk1/seen.txt",std::ios::app)<<"r "<<rareFrames-1<<"\n";recount();
+    verify(app.backend.fighterShelf(0).drawn==1&&app.backend.fighterShelf(0).left==1&&app.backend.fightersProgress().left==2,"a pose seen in a frame or two is not in the queue: the tool leaves it pending");}
    app.backend.holdFighters(true);app.backend.drawFighters();
-   {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the panel stays to offer RESUME");}
-   verify(Backend(root).fightersProgress().state==P::held,"the pause outlives the launcher");
-   app.act(10);app.fighters=app.backend.fightersProgress();verify(app.actions().at(5)==fightersHoldControl,"the Play page reaches RESUME from the keyboard (Tab)");
-   app.act(fightersHoldControl);verify(!app.backend.fightersHeld()&&!fs::exists(root/L"fighters_8x/paused"),"RESUME on the Play page ends the pause");
+   {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the page offers RESUME");}
+   {Backend later(root);later.drawFighters();verify(later.fightersProgress().state==P::held,"the pause outlives the launcher");}
+   app.act(1);app.openGame();app.key('5');{const auto a=app.actions();verify(std::find(a.begin(),a.end(),fightersHoldControl)!=a.end(),"HI-RES ART reaches RESUME from the keyboard");}
+   app.act(fightersHoldControl);verify(!app.backend.fightersHeld()&&!fs::exists(root/L"fighters_8x/paused"),"RESUME ends the pause");
    if(!app.backend.drawingFighters())std::cout<<"SKIP: no Python on PATH for the 8x fighter queue\n";
    else{
     verify(app.backend.fightersNote().find(L"2 left")!=std::wstring::npos,"the note counts the poses left in every game");
-    {const auto p=app.backend.fightersProgress();verify(p.state==P::drawing&&p.game==0&&p.total==2&&p.done==0&&p.left==2,"the Play page shows the first game's run of the whole queue");}
+    {const auto p=app.backend.fightersProgress();verify(p.state==P::drawing&&p.game==0&&p.total==2&&p.done==0&&p.left==2,"the first game's run of the whole queue");}
     app.close();verify(app.finishing==1,"closing while poses are drawn asks first");
     app.key(VK_RETURN);verify(app.finishing==2,"Enter chooses to finish them");app.finishing=0;
     for(int wait=0;wait<400&&app.backend.drawingFighters();++wait){Sleep(50);app.backend.poll();}
     verify(!app.backend.drawingFighters()&&fs::is_empty(root/L"fighters_8x/mk1/pending")&&fs::is_empty(root/L"fighters_8x/mk2/pending"),"both folders were drawn, one run after the other");
     verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
-    {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full&&p.shown==100,"the Play page says the poses are ready and a folder is full");}
+    {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full,"the poses are ready and a folder is full");}
+    verify(!app.backend.fighterShelf(0).locked&&fs::exists(root/L"fighters_8x/complete-mk1")&&fs::exists(root/L"fighters_8x/complete-mk2"),"a queue that ended releases HI-RES for good");
     app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"10 GB")!=std::wstring::npos,"MK2's note says the disk is at its reserve");app.backend.selectGame(0,false);
     {for(const auto* game:{L"mk1",L"mk3"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
      Backend other(root);other.selectGame(2,false);other.drawFighters();

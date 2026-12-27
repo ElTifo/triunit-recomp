@@ -35,15 +35,17 @@ STRENGTH = .55   # the command line's default: the mix the user chose by eye on 
 PIECE = int.from_bytes(b'P8X1', 'little')
 BORDER = 8               # mk5draw::kBorder
 PIECE_STRENGTH = .70     # everything but the fighters: the user's choice on 30/11/2026 (fighters stay at STRENGTH)
+CUT = (MARGIN - KEEP) * 8
 RESERVE = 10 << 30   # bytes the folder's disk keeps free (the user's choice, 05/12/2026, in place of 2 GB of pictures a game:
                      # one game's fighters alone had reached 1.7 GB). Nothing is deleted to make room, because only the game
                      # knows which pictures it draws and the oldest are the commonest poses
+SESSION = 130000   # pixels drawn in the time a session costs, most of it made beside the drawing (see canvases)
 RARE = 3   # frames (launcher_backend.hpp's rareFrames): the command draws no fighter layer seen in fewer. On 05/12/2026
            # 2,122 of the 3,781 layers pending in the user's three games had 1 or 2 frames: 0.02% of the frames counted
            # in seen.txt, and over half an hour of drawing (0.9 s a layer)
 
 
-WORKERS = max(1, min(4, (os.cpu_count() or 2) - 1))   # 4: 1.10 s a pose, 7: 1.03 s and 1.2 GB of memory (30/11/2026, RTX 4070 Ti SUPER)
+WORKERS = max(1, min(8, (os.cpu_count() or 2) - 1))   # packing the PNG takes longer than reading the layer: one GPU, many cores
 
 
 def room(folder, reserve=RESERVE):
@@ -85,15 +87,23 @@ def plain(rgb, alpha):
     return np.clip(big[:, :, :3], 0, cover[:, :, None]), cover
 
 
+def planes(rgb, alpha, canvas=None):
+    """What both ways of drawing a sprite start from, MARGIN pixels larger on every side: its colours carried outward (nothing
+    but the sprite is in its picture), its cut-out, the pixels deep inside it and the ones far outside. `canvas`: the size of
+    the result, the rest of it below and to the right."""
+    h, w = canvas or [n + 2 * MARGIN for n in alpha.shape]
+    around = (MARGIN, h - MARGIN - alpha.shape[0]), (MARGIN, w - MARGIN - alpha.shape[1])
+    rgb = np.pad(rgb, (*around, (0, 0))); alpha = np.pad(alpha, around)
+    index = ndimage.distance_transform_edt(~alpha, return_indices=True)[1]
+    return rgb[index[0], index[1]], alpha, ndimage.binary_erosion(alpha, iterations=2), ~ndimage.binary_dilation(alpha, iterations=2)
+
+
 def matte(rgb, alpha, large, light, strength=1.0):
     """rgb: h x w x 3 float32; alpha: h x w bool; large, light: 4x networks (networks.Net); strength: 1 for the networks'
     picture, less to mix it with the bicubic one (plain) before the rules are applied a last time.
     Returns (colour times coverage, coverage) at 8x, of a picture MARGIN pixels larger on every side."""
     flat = plain(rgb, alpha) if strength < 1 else None
-    rgb = np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0))); alpha = np.pad(alpha, MARGIN)
-    index = ndimage.distance_transform_edt(~alpha, return_indices=True)[1]
-    body = rgb[index[0], index[1]]   # the sprite's colours carried outward: nothing but the sprite is in its picture
-    deep, far = ndimage.binary_erosion(alpha, iterations=2), ~ndimage.binary_dilation(alpha, iterations=2)
+    body, alpha, deep, far = planes(rgb, alpha)
     tolerance = np.where(deep, STEP, 1.0)[:, :, None].astype(np.float32)
 
     def settle(s, black, a):
@@ -137,17 +147,32 @@ def piece(argb, large=None, light=None, strength=PIECE_STRENGTH):
     return np.rint(np.dstack([part, cover]) * mine[:, :, None] * 255).astype(np.uint8)
 
 
-def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, workers=WORKERS, shown=False):
+def canvases(sizes):
+    """Of `sizes` (n x 2: height, width), the canvas each is drawn on, as few as pay off. DirectML keeps its compiled programs
+    for the first size a session draws and builds them again for every pose of another: 0.43 s a pose, against 0.12 s when
+    every pose has the session's size (RTX 4070 Ti SUPER, 27/12/2026). A session costs about what SESSION more pixels do."""
+    sizes = np.asarray(sizes); offers = [np.unique(-(-sizes[:, k] // 8) * 8) for k in (0, 1)]
+    fits = [(h, w, (sizes[:, 0] <= h) & (sizes[:, 1] <= w)) for h in offers[0] for w in offers[1]]
+    of = np.tile([offers[0][-1], offers[1][-1]], (len(sizes), 1))
+    while True:
+        area = of.prod(1); gain, h, w, fit = max(((np.maximum(area[fit] - h * w, 0).sum(), h, w, fit) for h, w, fit in fits), key=lambda v: v[0])
+        if gain <= SESSION: return [tuple(v) for v in of.tolist()]
+        of[fit & (area > h * w)] = h, w
+
+
+def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, workers=WORKERS, shown=False, pose=None):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
     PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
     `strength`: see matte. Without networks the picture is plain bicubic: the stand-in of tools/remaster/acceptance.py,
     which needs no weight file. It stops, leaving the rest pending, once the disk has `reserve` bytes free or fewer.
     `workers` layers are drawn at once (threads: the rules run on the processor's cores while the GPU runs a network).
+    `pose`: networks.Painter, which draws a fighter's layer whole on the GPU (portraits and blocks go through the networks),
+    one canvas after another, the canvas of the pose seen the most first.
     `shown`: see queue (the command's rule; without it every pending file is drawn, as the acceptance harness needs)."""
     if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
 
-    def draw(path):
+    def draw(path, canvas=None):
         if not room(folder, reserve): return 0
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
         kind = PIECE if path.suffix == '.piece' else MAGIC
@@ -160,19 +185,35 @@ def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, worke
             rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
             if large and argb.shape in PORTRAITS and (argb >> 24 == 255).all():
                 part = portrait(rgb, large, light); cover = np.ones(part.shape[:2], np.float32)
+            elif canvas:
+                part = None; h, w = (8 * (n + 2 * KEEP) for n in argb.shape)
+                rgba = pose(*planes(rgb, argb >> 24 != 0, canvas))[:h, :w]
             else: part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
-            cut = (MARGIN - KEEP) * 8
-            rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
+            if part is not None: rgba = np.rint(np.dstack([part, cover])[CUT:-CUT, CUT:-CUT] * 255).astype(np.uint8)
         target = Path(folder) / (path.stem + '.png'); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game
-        Image.fromarray(rgba).save(partial, 'PNG'); partial.replace(target); path.unlink()
+        Image.fromarray(rgba).save(partial, 'PNG', compress_level=4); partial.replace(target); path.unlink()
         return 1
 
-    with ThreadPoolExecutor(workers) as pool: return sum(pool.map(draw, queue(folder, shown)))
+    paths = queue(folder, shown); groups = {}
+    if pose:
+        sizes = [tuple(np.fromfile(p, '<u4', 3)[:0:-1].tolist()) for p in paths]   # height, width; a file cut short has none
+        mine = [k for k, (p, s) in enumerate(zip(paths, sizes)) if p.suffix != '.piece' and len(s) == 2 and max(s) <= 4096]
+        of = dict(zip(mine, canvases([[n + 2 * MARGIN for n in sizes[k]] for k in mine]))) if mine else {}
+        for k, path in enumerate(paths): groups.setdefault(of.get(k), []).append(path)
+    else: groups[None] = paths
+    made = 0
+    with ThreadPoolExecutor(workers) as pool:
+        left = sum(map(bool, groups))
+        for canvas, some in groups.items():
+            if canvas: left -= 1; pose.start(left > 0)
+            made += sum(pool.map(draw, some, [canvas] * len(some)))
+    return made
 
 
 if __name__ == '__main__':
     import sys
-    from .networks import nets
+    from .networks import nets, painter
     if room(sys.argv[1]) and queue(sys.argv[1], True):   # a disk at its reserve, or nothing to draw, is told before the networks are loaded
-        print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH, shown=True), 'layers')
+        strength = float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH
+        print(convert(sys.argv[1], *nets(sys.argv[2]), strength, shown=True, pose=painter(sys.argv[2], strength, CUT)), 'layers')
     sys.exit(0 if room(sys.argv[1]) else 2)   # 2: the disk is at its reserve (the launcher's note says so)

@@ -36,14 +36,6 @@ float hash(float2 v){return frac(sin(dot(v,float2(127.1,311.7)))*43758.5453);}
 float noise(float2 p){float2 i=floor(p),f=frac(p);f=f*f*(3-2*f);return lerp(lerp(hash(i),hash(i+float2(1,0)),f.x),lerp(hash(i+float2(0,1)),hash(i+1),f.x),f.y);}
 float4 ps(V v):SV_Target {
     float t=params.z;float2 q=v.local;float4 c=image.Sample(imageSampler,v.uv)*tint;
-    if(params.w==1){
-        float x=(q.x-.5)*2;float y=q.y;
-        float wobble=.15*sin(y*16-t*4)+.10*sin(y*31+t*5);
-        float n=noise(float2(q.x*7,y*8+t*2));
-        float fire=saturate((1-abs(x+wobble))*(y+.1)*2.2-(1-y)*.9+n*.4);
-        float a=smoothstep(.25,.8,fire)*smoothstep(0,.16,y)*(1-smoothstep(.88,1,y));
-        return float4(lerp(float3(1,.09,.005),float3(1,.8,.2),fire),a*tint.a);
-    }
     if(params.w==2){float n=noise(float2(q.x*5+t*.02,q.y*3+t*.04));float a=n*n*smoothstep(0,.3,q.y)*(1-smoothstep(.5,1,q.y));return float4(tint.rgb,a*tint.a);}
     if(params.w==3){c.a*=pow(saturate(1-q.y),2)*.32;}
     if(params.w==4){c.rgb*=.78+.22*sin(q.y*320+sin(t*.4)*.5);c.a*=.14;}

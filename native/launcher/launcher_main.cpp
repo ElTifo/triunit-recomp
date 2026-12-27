@@ -158,7 +158,7 @@ constexpr int gameTabs=5,launcherTab=5,controlsTab=6,supportTab=7,tabCount=8;
 constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
 constexpr int buildAllControl=75; // Build page; 70+game are its Build buttons
 constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
-constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x fighter panel (Backend::holdFighters)
+constexpr int fightersHoldControl=298; // PAUSE / RESUME on the HI-RES ART page (Backend::holdFighters)
 // PREPARE on UTILITIES (Backend::describeArt), then a page with what will be fetched: CONFIRM (Backend::prepareArt) or CANCEL.
 constexpr int artControl=299,artConfirmControl=393,artCancelControl=394;
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
@@ -197,13 +197,12 @@ struct App {
     ~App() noexcept {
         menuMusic.reset();
         PlaySoundW(nullptr,nullptr,0);
-        // Also runs during an exception: do not release the singleton while a
-        // game/logger that we started is still writing its profile.
+        // Also runs during an exception: do not release the singleton while a game/logger that we started is still writing its
+        // profile. The game is never asked to close: it is the player's, and only their closing it ends this wait.
         if(backend.running()){
             try{eventLog(backend.root(),"exception-or-scope-shutdown");}catch(...){}
             while(backend.running()){
                 try{backend.poll();}catch(...){/* Reap an exited session independently of a discovery failure. */}
-                if(backend.running()){try{backend.requestStop();}catch(...){/* Retry graceful discovery on the next iteration. */}}
                 if(backend.running())Sleep(100);
             }
         }
@@ -291,11 +290,11 @@ struct App {
     bool cabinetRemastered(int game)const{const auto& c=cabinets[size_t(game)];return game==2?c.mk3Engine==2:c.remastered;}
     bool quickEnabled(int game,int k)const{
         if(!settingsEnabled()||!ready(game))return false;
-        return (k!=4&&k!=5)||cabinetRemastered(game);
+        return (k!=4&&k!=5)||(cabinetRemastered(game)&&(k==4||!backend.fighterShelf(game).locked));
     }
     bool quickOn(int game,int k)const{
         const auto& c=cabinets[size_t(game)];const auto& v=c.video(cabinetRemastered(game));
-        return k<2?cabinetRemastered(game)==(k==1):k==2?v.hdr!=0:k==3?v.sync==1:k==4?v.widescreen:k==5&&c.video(true).fighters8x;
+        return k<2?cabinetRemastered(game)==(k==1):k==2?v.hdr!=0:k==3?v.sync==1:k==4?v.widescreen:k==5&&c.video(true).fighters8x&&!backend.fighterShelf(game).locked;
     }
     std::wstring quickName(int game,int k)const{
         constexpr std::array<const wchar_t*,7> names{L"ORIGINAL ARCADE",L"REMASTERED",L"HDR",L"VRR",L"WIDESCREEN",L"",L"GAME SETTINGS"};
@@ -315,10 +314,15 @@ struct App {
         if(!ready(game))return name+L"  /  "+missing(game);
         if(!settingsEnabled())return name+L"  /  CLOSE THE GAME FIRST";
         if((k==4||k==5)&&!cabinetRemastered(game))return name+L"  /  REMASTERED ONLY";
+        if(k==5&&backend.fighterShelf(game).locked)return std::wstring(compatibleGames[size_t(game)].name)+L"  /  "+lockedText(game);
         if(k==2&&!hdrGameWindow)return name+L"  /  WINDOWS AND MACOS ONLY FOR NOW: the Linux game window has no HDR.";
         if(k==2&&edrGameWindow)return name+L"  /  HDR when macOS High Dynamic Range is on for this display; brightness in GAME > DISPLAY & HDR.";
         if(k==3&&!windowsGameWindow)return name+L"  /  WINDOWS ONLY FOR NOW: the macOS and Linux game window has no VRR.";
         return name+L"  /  "+help[size_t(k)];
+    }
+    std::wstring lockedText(int game)const{   // why the game's HI-RES waits
+        return backend.fighterShelf(game).files?L"HI-RES is released when its poses are built: "+std::to_wstring(backend.fighterShelf(game).left)+L" left (GAME > "+artTitle()+L")."
+            :L"HI-RES needs its files: GAME > "+artTitle()+L" > PREPARE.";
     }
     void quick(int game,int k){
         if(!quickEnabled(game,k))return;
@@ -345,7 +349,7 @@ struct App {
             eventLog(backend.root(),"quick "+std::to_string(game)+" "+std::to_string(k));
         }
         draft=backend.config;refreshCabinets();
-        notice=quickName(game,k)+(k==5&&quickOn(game,5)&&!backend.artReady()?L"  /  Files not prepared: GAME > "+artTitle()+L" > PREPARE":L"  /  SAVED");
+        notice=quickName(game,k)+L"  /  SAVED";
     }
     bool tabEnabled(int tab)const{return tab>=0&&tab<tabCount&&(tab<gameTabs)==editingGame;}
     VideoConfig& video(){return draft.video(videoRemastered);}
@@ -361,7 +365,7 @@ struct App {
         if(a.active&&a.mode=="hi-res-art"&&(a.step=="packages"||a.step=="weights"))
             return a.step=="packages"?L"Installing its Python packages (pip shows no progress; minutes)...":L"Fetching the network files: "+std::to_wstring(a.unitsDone)+L" of "+std::to_wstring(a.unitsTotal)+L"...";
         if(a.state=="failed")return backend.failureText(Backend::artJob)+L" "+backend.failureHint(Backend::artJob);
-        return backend.artReady()?L"Ready: nothing left to prepare. Its files are in fighters_8x/; CHECK verifies them again.":L"Fetches its files after you confirm: shows what, from where and the size.";
+        return backend.artReady()?L"The network files are in place (fighters_8x/). CHECK verifies them again.":L"Fetches its files after you confirm: shows what, from where and the size.";
     }
     int menuMusicLevel()const{
         const auto& preferences=settings&&category==launcherTab?draftLauncher:launcher;
@@ -388,7 +392,9 @@ struct App {
         eventLog(backend.root(),"game-select "+std::to_string(index));
     }
     void openDetails(){selectMachine(selected);}
-    void invalidate(){receivedInput=true;}
+    uint64_t awakeUntil=0;
+    void awake(){awakeUntil=frameTicks()+ticksPerSecond/2;}   // drawn at the full rate this long; with nothing moving, twice a second
+    void invalidate(){receivedInput=true;awake();}
     float layoutWidth()const{return graphics?graphics->layoutWidth():baseWidth;}
     float extraWidth()const{return layoutWidth()-baseWidth;}
     float contentRight()const{return layoutWidth()-20;}
@@ -513,7 +519,7 @@ struct App {
         if(artAsked){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
             controls.push_back({artConfirmControl,finishBox(false),artConfirmable()});controls.push_back({artCancelControl,finishBox(true),true});return;}
         if(!settings&&!details&&page==pagePlay){for(int i=0;i<gameCount;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,625},i<supportedGames&&!backend.running()});
-                for(int k=0;k<quickCount;++k)controls.push_back({quickId(i,k),quickBox(i,k),quickEnabled(i,k)});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
+                for(int k=0;k<quickCount;++k)controls.push_back({quickId(i,k),quickBox(i,k),quickEnabled(i,k)});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
         if(settings)settingsControls();
         shellControls();
@@ -528,7 +534,7 @@ struct App {
     // GAME under the chosen cabinet: its settings in five sections, on the profile of the edition its switch shows (D5).
     void openGame(){
         if(!settingsEnabled()||!gameSelected()||!backend.selectGame(selected))return;
-        backend.load();musicAvailable=backend.remasteredAvailable();fightersNote=backend.fightersNote();
+        backend.load();musicAvailable=backend.remasteredAvailable();fightersNote=backend.fightersNote();fighters=backend.fightersProgress();fightersDue=0;
         draft=backend.config;draftAdjustments=backend.adjustments;videoRemastered=selected==2?draft.mk3Engine==2:draft.remastered;
         editingGame=settings=true;category=0;capture=-1;pending=0;listOpen=-1;details=false;focus=0;notice.clear();
         eventLog(backend.root(),"game-settings-open "+std::to_string(selected));
@@ -549,7 +555,7 @@ struct App {
         act(navIds[size_t(k)]);
     }
     void close(){
-        if(backend.running()){closing=true;backend.requestStop();notice=L"Closing the game and saving the profile...";ShowWindow(window,SW_RESTORE);}
+        if(backend.running()){closing=true;ShowWindow(window,SW_MINIMIZE);}   // the game stays: the launcher leaves when it closes
         else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote();invalidate();}
         else DestroyWindow(window);
     }
@@ -566,7 +572,7 @@ struct App {
     }
     void stretched(){if(graphics)graphics->stretch(fullscreen&&launcher.stretch);}   // a window keeps the layout's proportions
     int hit(float x,float y)const{for(auto i=controls.rbegin();i!=controls.rend();++i)if(i->box.contains(x,y))return i->id;return -1;}
-    void move(POINT point){if(!graphics)return;hitTargets();graphics->mouse(point,mx,my);int next=hit(mx,my);dragSlider();if(next!=hover){hover=next;auto c=std::find_if(controls.begin(),controls.end(),[&](const Control& v){return v.id==next;});SetCursor(LoadCursorW(nullptr,c!=controls.end()&&c->enabled?IDC_HAND:IDC_ARROW));}invalidate();}
+    void move(POINT point){if(!graphics)return;hitTargets();graphics->mouse(point,mx,my);int next=hit(mx,my);dragSlider();if(next!=hover){hover=next;auto c=std::find_if(controls.begin(),controls.end(),[&](const Control& v){return v.id==next;});SetCursor(LoadCursorW(nullptr,c!=controls.end()&&c->enabled?IDC_HAND:IDC_ARROW));awake();}receivedInput=true;if(pressed>=0)awake();}
     void dragSlider(){   // a pressed bar follows the pointer; it saves when let go (release)
         Row r{};if(!settings||!rowOf(pressed,r)||r.kind!=rowSlider||!r.enabled)return;
         const int grain=r.id==208?r.step:1;   // the pointer sets any percent; brightness is saved in tens (validVideoNumber)
@@ -651,7 +657,7 @@ struct App {
         if(!settings){
             if(page==pagePlay){   // the cabinets, then PLAY (focus==supportedGames); the quick rows follow
                 std::vector<int> a;for(int i=0;i<supportedGames;++i)a.push_back(i+1);
-                a.insert(a.end(),{20,11});if(fightersHoldable())a.push_back(fightersHoldControl);
+                a.insert(a.end(),{20,11});
                 for(int i=0;i<supportedGames;++i)for(int k=0;k<quickCount;++k)a.push_back(quickId(i,k));
                 return a;}
             std::vector<int> a;for(const auto& button:pageButtons())if(button.enabled)a.push_back(button.id);
@@ -663,6 +669,7 @@ struct App {
         if(category==controlsTab)a=controlCells();
         if(editingGame&&category<2)a.push_back(videoProfile);
         for(const auto& r:rows())if(r.kind!=rowHeader&&r.enabled)a.push_back(r.id);
+        if(category==4&&fightersHoldable())a.push_back(fightersHoldControl);
         if(category!=supportTab)a.push_back(211);
         if(editingGame)a.push_back(212);
         return a;
@@ -738,6 +745,7 @@ struct App {
         const WORD edge=buttons&~gamepadButtons;gamepadButtons=buttons;return edge;
     }
     void padActions(WORD edge){
+        if(edge)awake();
         if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(artAsked)act(artCancelControl);else if(listOpen>=0)listOpen=-1;else if(pending)act(273);else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
         for(auto pair:{std::pair<WORD,int>{XINPUT_GAMEPAD_DPAD_LEFT,VK_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,VK_RIGHT},{XINPUT_GAMEPAD_DPAD_UP,VK_UP},{XINPUT_GAMEPAD_DPAD_DOWN,VK_DOWN},{WORD(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START),VK_RETURN},{XINPUT_GAMEPAD_Y,'G'}})if(edge&pair.first)key(WPARAM(pair.second));
         if(edge&(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)){const bool right=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;if(settings){const int first=editingGame?0:launcherTab,n=editingGame?gameTabs:tabCount-launcherTab;selectTab(first+(category-first+(right?1:n-1))%n);}else cyclePage(right?1:-1);}
@@ -762,13 +770,12 @@ struct App {
         const auto now=GetTickCount64();
         if(now<nextPoll)return;
         nextPoll=now+200;bool was=backend.running();backend.poll();
-        if(now>=fightersDue){   // the 8x poses left
-            fightersDue=now+2000;auto note=backend.fightersNote();const auto p=backend.fightersProgress();
-            if(note!=fightersNote||std::tie(p.state,p.game,p.done,p.total,p.minutes,p.shown)!=std::tie(fighters.state,fighters.game,fighters.done,fighters.total,fighters.minutes,fighters.shown)){fightersNote=std::move(note);fighters=p;invalidate();}
+        if((finishing||(settings&&editingGame&&category==4))&&now>=fightersDue){   // the 8x poses left, only while they are shown
+            fightersDue=now+1000;backend.countFighters(false);fightersNote=backend.fightersNote();fighters=backend.fightersProgress();
         }
         if(finishing&&!backend.drawingFighters()){DestroyWindow(window);return;}
         // Setup queue: advance it, show its status, and re-check the games once a run ends.
-        const bool busy=backend.setupRunning();refreshRecords();
+        const bool busy=backend.setupRunning();if(busy||setupBusy||(!backend.running()&&now>=availabilityDue))refreshRecords();
         if(backend.status()!=seenStatus){seenStatus=backend.status();if(busy||setupBusy)notice=seenStatus;}
         if(setupBusy&&!busy)availabilityDue=0;
         setupBusy=busy;
@@ -787,7 +794,6 @@ struct App {
         }
         if(was&&!backend.running()){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);restoring=false;notice=backend.status();eventLog(backend.root(),"game-return exit="+std::to_string(backend.exitCode()));if(closing)DestroyWindow(window);}
         if(backend.running()&&backend.gameWindow()&&!restoring&&!closing){restoring=true;ShowWindow(window,SW_MINIMIZE);SetForegroundWindow(backend.gameWindow());}
-        if(closing&&backend.running())backend.requestStop();
     }
     // ---- Drawing helpers (all art is drawn in code; no image file is read) ----
     void center(const std::wstring& text,float x,float y,float size,Color color,float tracking=0){graphics->text(text,x-graphics->textWidth(text,size,tracking)/2,y,size,color,tracking);}
@@ -1146,57 +1152,50 @@ struct App {
         g.fill({cx-26,r.y+512,52,34},tone(.018f));g.fill({cx-4,r.y+520,8,18},{hue.r*.6f,hue.g*.6f,hue.b*.6f,1});
         g.fill({r.x+r.w*.04f,r.y+614,r.w*.92f,18},tone(.03f));
     }
-    // The 8x fighter queue above the cabinets (poll refreshes it): what is drawn, how far, the time left, that PLAY pauses it,
-    // and PAUSE / RESUME while poses are left.
-    Rect fightersRect()const{return {contentLeft,132,contentRight()-contentLeft,52};}
-    bool fightersHoldable()const{using P=Backend::FightersProgress;return fighters.state==P::drawing||fighters.state==P::paused||fighters.state==P::held;}
-    Rect fightersHoldBox()const{const Rect r=fightersRect();return {r.x+r.w-132,r.y+9,120,34};}
+    // HI-RES ART, under its rows: what is being built and the time left, PAUSE / RESUME, and each game's poses with what they
+    // do to the HI-RES of its cabinet (poll refreshes it).
+    static constexpr float fightersTop=430;
+    bool fightersHoldable()const{using P=Backend::FightersProgress;return fighters.state==P::drawing||fighters.state==P::held;}
+    Rect fightersHoldBox()const{return {valueRight()-150,fightersTop,150,38};}
     void fightersPanel(){
-        using P=Backend::FightersProgress;const auto& p=fighters;if(p.state==P::idle)return;
-        auto& g=*graphics;const Rect r=fightersRect();const float button=fightersHoldable()?fightersHoldBox().w+16:0;
-        g.rounded(r,10,{.03f,.03f,.04f,.92f});g.rounded(r,10,p.state==P::drawing?red:p.state==P::failed?gold:panelEdge,1.2f);
-        const auto time=p.minutes>=60?std::to_wstring(p.minutes/60)+L" h "+std::to_wstring(p.minutes%60)+L" min":std::to_wstring(p.minutes)+L" min";
-        const std::wstring title=p.state==P::drawing?L"BUILDING "+artTitle()+L"  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name):artTitle()+(
-            p.state==P::paused?L" PAUSED WHILE A GAME RUNS":p.state==P::held?L" PAUSED":p.state==P::ready?L" READY":L" STOPPED");
-        // With the game's counts the bar is the share of the frames played that are already 8x: the most seen poses go first.
-        const std::wstring played=p.shown<0?std::wstring():std::to_wstring(p.shown)+L"% of what you played is in "+artName+L"  /  ";
-        const std::wstring line=p.state==P::drawing?(p.shown<0?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses":played+std::to_wstring(p.left)+L" poses left")
-                +L"  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+(p.shown<0?L"  /  PLAY pauses it until the game closes.":L"  /  PLAY pauses it.")
-            :p.state==P::paused?played+std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
-            :p.state==P::held?played+std::to_wstring(p.left)+L" poses left, shown at 4x until drawn  /  RESUME draws them."
-            :p.state==P::ready?std::to_wstring(p.done)+L" new poses in "+artName+L"."+(p.full?L" Less than 10 GB free on this disk: the other new poses stay at 4x.":L"")
-            :fightersNote;
-        const float split=r.w*.56f,fraction=p.shown>=0?float(p.shown)/100.f:p.total?float(p.done)/float(p.total):0;
-        g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);
-        g.text(fit(line,13,split-30),r.x+18,r.y+29,13,p.state==P::failed?gold:white,.1f);
-        const Rect bar{r.x+split,r.y+20,r.w-split-96-button,12};g.rounded(bar,6,fieldFill);g.rounded(bar,6,panelEdge,1);
-        if(fraction>0)g.rounded({bar.x,bar.y,std::max(bar.w*fraction,12.f),bar.h},6,p.state==P::paused||p.state==P::held?muted:p.state==P::failed?gold:red);
-        center(std::to_wstring(int(fraction*100))+L"%",r.x+r.w-48-button,r.y+16,17,white,.2f);
-        if(button>0)control(fightersHoldControl,fightersHoldBox(),p.state==P::held?L"RESUME":L"PAUSE",true,p.state==P::held,14);
+        using P=Backend::FightersProgress;const auto& p=fighters;auto& g=*graphics;const float right=valueRight();const Color green{.45f,.85f,.55f,1};
+        const bool building=p.state==P::drawing;
+        g.text(building?L"BUILDING ON THIS PC":p.state==P::held?L"PAUSED":p.state==P::failed?L"STOPPED":p.left?L"WAITING":L"POSES",515,fightersTop,16,building?gold:p.state==P::failed?redHot:white,.8f);
+        const std::wstring line=!fightersNote.empty()?fightersNote:p.left?std::to_wstring(p.left)+L" poses left.":L"Nothing left to build. New poses you play are built after the game closes.";
+        g.text(fit(line,13,right-190-515),515,fightersTop+24,13,p.state==P::failed?gold:muted,.1f);
+        if(fightersHoldable())face(fightersHoldControl,fightersHoldBox(),p.state==P::held?L"RESUME":L"PAUSE",true,p.state==P::held,13);
+        for(int i=0;i<supportedGames;++i){
+            const auto& s=backend.fighterShelf(i);const float y=fightersTop+72+float(i)*88;const size_t all=s.left+s.drawn;const float share=all?float(s.drawn)/float(all):0;
+            const bool now=building&&p.game==i;const Rect box{515,y,right-515,76};
+            g.rounded(box,8,fieldFill);g.rounded(box,8,now?red:panelEdge,1.2f);
+            g.text(compatibleGames[size_t(i)].name,box.x+18,y+14,18,white,.6f);
+            const std::wstring state=now?L"BUILDING":s.locked?(s.files?(p.state==P::held?L"PAUSED":building?L"NEXT IN THE QUEUE":L"WAITING"):L"FILES NEEDED"):!all?L"NO POSES YET":L"READY";
+            g.text(state,box.x+18,y+43,12,now?gold:!s.locked&&all?green:muted,1);
+            const std::wstring count=!all?L"Play the Remastered edition with HI-RES on: the poses you see are built here."
+                :std::to_wstring(s.drawn)+L" built"+(s.left?L"  /  "+std::to_wstring(s.left)+L" left":L"")+(s.locked?L"  /  HI-RES locked on its cabinet":L"  /  HI-RES released on its cabinet");
+            g.text(fit(count,13,box.w-330),box.x+220,y+16,13,white,.1f);
+            const Rect bar{box.x+220,y+46,box.w-330,10};g.rounded(bar,5,{.012f,.012f,.016f,1});g.rounded(bar,5,panelEdge,1);
+            if(share>0)g.rounded({bar.x,bar.y,std::max(bar.w*share,10.f),bar.h},5,now?red:s.locked?muted:green);
+            const std::wstring percent=all?std::to_wstring(int(share*100))+L"%":L"-";g.text(percent,box.x+box.w-22-g.textWidth(percent,18,.2f),y+27,18,all?white:muted,.2f);
+        }
     }
     void scene(float dt,bool deterministic){
         auto& g=*graphics;float t=deterministic||launcher.reducedMotion?0:float(frameTicks()-started)/ticksPerSecond;
         const float width=layoutWidth();
         backdrop(width);
-        if(!launcher.reducedMotion){
-            for(int i=1;i<gameCount;++i){const Rect& a=positions[size_t(i-1)];   // a fire in each gap between two cabinets, where it fits whole
-                const float left=a.x+a.w+cabinetShift(i-1),gap=positions[size_t(i)].x+cabinetShift(i)-left,x=left+(gap-95)/2,y=i==2?250.f:365.f;if(gap<95)continue;g.quad(0,{x-35,y+10,150,220},{0,0,1,1},{1,.24f,.02f,.12f+.025f*std::sin(t*2+x)},5,t);g.quad(0,{x,y,95,140},{0,0,1,1},{1,1,1,.38f},1,t+x);}
-            g.quad(0,{0,520,width,280},{0,0,1,1},{.17f,.18f,.45f,.18f},2,t);
-            for(int i=0;i<22;++i){float x=std::fmod(float(i*173)+t*(3+i%4),width),y=790-std::fmod(float(i*47)+t*(12+i%9),550.f);float a=.12f+.13f*std::sin(float(i)+t);g.fill({x,y,1.5f,1.5f},{1,.35f,.09f,a});}
-        }
+        g.quad(0,{0,520,width,280},{0,0,1,1},{.17f,.18f,.45f,.18f},2);
         for(int i=0;i<gameCount;++i){const bool soon=i>=supportedGames;
             float target=!soon&&!settings&&!details&&(chosen==i||hover==i+1||focus==i)?1.f:0.f;glows[size_t(i)]+=std::clamp(dt*7,0.f,1.f)*(target-glows[size_t(i)]);float glow=deterministic?0:glows[size_t(i)];
             Rect r=positions[size_t(i)];const float shift=cabinetShift(i);r.x+=shift;float lift=launcher.reducedMotion?0:glow*3;r.y-=lift;
             Color hue=i<2?red:blue;if(soon)hue={hue.r*.45f,hue.g*.45f,hue.b*.45f,1};
-            g.quad(0,{r.x-55,660,r.w+110,235},{0,0,1,1},{hue.r,hue.g,hue.b,.13f+glow*.12f},5,t);
+            g.quad(0,{r.x-55,660,r.w+110,235},{0,0,1,1},{hue.r,hue.g,hue.b,.13f+glow*.12f},5);
             // Cabinet drawn in code (no image file): body, board marquee, compatibility line, screen, panel and base.
             float shade=soon?.45f:i==0?1.f:.71f;shade+=glow*.17f;cabinet(i,r,hue,shade);
-            const Rect screen=cabinetScreen(r);g.fill(screen,{.012f,.018f,.03f,1});g.quad(0,screen,{0,0,1,1},{.5f,.7f,1,1},4,t);
+            const Rect screen=cabinetScreen(r);g.fill(screen,{.012f,.018f,.03f,1});g.quad(0,screen,{0,0,1,1},{.5f,.7f,1,1},4);
             center(ready(i)?L"READY TO PLAY":missing(i),screen.x+screen.w/2,screen.y+screen.h/2-8,9,ready(i)?gold:muted,1.4f);
             if(glow>.01f){g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,2,{hue.r,hue.g,hue.b,glow*.8f});}
             if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,625},!soon&&!backend.running()});if(chosen==i)g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,3,gold);quickRow(i);}
         }
-        fightersPanel();
         if(!deterministic&&!launcher.reducedMotion){float fade=1-t/.65f;if(fade>0&&!receivedInput)g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,std::clamp(fade,0.f,1.f)});}
         // Selected game, its edition and Play.
         const Rect bar{contentLeft,884,contentRight()-contentLeft,62};g.rounded(bar,10,{.03f,.03f,.04f,.92f});g.rounded(bar,10,panelEdge,1);
@@ -1283,24 +1282,31 @@ struct App {
             r.push_back({264,L"VIOLENCE",L"The cabinet's original violence DIP switch.",rowToggle,onOff(),draft.violence,dips});
             r.push_back({271,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,backend.rankingAvailable()});
         }else if(category==4){
-            r.push_back({fightersControl,L"FIGHTERS AT 8X",fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,
-                         rowToggle,onOff(L"ON"),draft.video(true).fighters8x,true});
+            r.push_back({fightersControl,L"FIGHTERS AT 8X",backend.fighterShelf(selected).locked?L"Released when the files and this game's poses below are ready.":L"Remastered: the fighters from 8x pictures. Not the scenery.",
+                         rowToggle,onOff(L"ON"),draft.video(true).fighters8x&&!backend.fighterShelf(selected).locked,!backend.fighterShelf(selected).locked});
             const bool prepared=backend.artReady()&&!backend.art().active;   // with its files in place the row says so, not PREPARE again
             r.push_back({artControl,prepared?artTitle()+L" FILES":L"PREPARE "+artTitle(),artLine(),rowButton,{backend.art().active?L"CANCEL":prepared?L"CHECK":L"PREPARE"},0,artPreparable()||backend.art().active});
         }else if(category==launcherTab){
             const auto& l=draftLauncher;const auto fps=fpsSteps();std::vector<std::wstring> fpsText;for(int n:fps)fpsText.push_back(std::to_wstring(n)+L" FPS");
             r.push_back({206,L"LAUNCHER WINDOW",L"How the launcher opens. Esc: window  /  F11: fullscreen.",rowSegments,{L"WINDOW",L"FULLSCREEN",L"STRETCHED"},!l.fullscreen?0:l.stretch?2:1,true});
-            r.push_back({202,L"FRAME RATE LIMIT",L"Unfocused: 2 FPS (10 while building). Minimized: paused.",rowList,fpsText,indexOf(fps,l.fps),true});
+            r.push_back({202,L"FRAME RATE LIMIT",L"While something moves. Standing still, unfocused or with a game open: 2 FPS. Minimized: none.",rowList,fpsText,indexOf(fps,l.fps),true});
             r.push_back({203,L"V-SYNC",L"Syncs the launcher with the monitor.",rowToggle,onOff(),l.vsync,true});
-            r.push_back({204,L"REDUCE MOTION",L"Turns off fire, fog, particles and the opening fade.",rowToggle,onOff(),l.reducedMotion,true});
+            r.push_back({204,L"REDUCE MOTION",L"Turns off the cabinets' lift and the opening fade.",rowToggle,onOff(),l.reducedMotion,true});
             r.push_back({0,L"MENU MUSIC"});
-            r.push_back({menuVolume,L"MUSIC VOLUME",L"Only the launcher track (custom_audio/launcher/menu.wav).",rowSlider,{},l.musicVolume,true});
+            r.push_back({menuVolume,L"MUSIC VOLUME",menuMusic?L"Only the launcher track (custom_audio/launcher/menu.wav).":L"NO TRACK: put a WAV of yours at custom_audio/launcher/menu.wav, then reopen.",rowSlider,{},l.musicVolume,true});
             r.push_back({menuMute,L"MUTE MUSIC",L"Keeps the volume for when you turn it back on.",rowToggle,onOff(),l.musicMuted,true});
         }else if(category==controlsTab){
             r.push_back({socdControl,L"OPPOSITE DIRECTIONS (SOCD)",L"An arcade lever cannot hold both: neutral is the original.",rowSegments,{L"NEUTRAL",L"LAST INPUT WINS"},draftControls.socd,true});
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
+        // What the game's picture leaves without effect: said on its row, the value kept for where it acts.
+        for(auto& row:r){
+            if(videoRemastered&&(row.id==201||row.id==255||row.id==256||row.id==videoCas||row.id==videoSmaa||row.id==videoBilateral))
+                row.text=L"ORIGINAL ARCADE only: here the art is already 4x / 8x.";
+            else if(row.id==videoScale&&widescreenAvailable()&&v.widescreen){row.text=L"4:3 only: SCREEN is on WIDE or STRETCH, which fills the height.";row.enabled=false;}
+            else if(row.id==209&&widescreenAvailable()&&v.widescreen&&v.fill&&v.scanlines==mk5video::phosphor_index)row.text=L"CRT / PHOSPHOR keeps its whole lines and its border: STRETCH waits for another CRT.";
+        }
         // What the SDL game window does not draw yet (mk5_window_sdl.cpp): the sync modes (VRR), and HDR off macOS; on macOS
         // HDR is EDR, whose paper white and peak are the system's (the values here stay for Windows).
         if(!windowsGameWindow&&category<=1)for(auto& row:r){
@@ -1433,6 +1439,7 @@ struct App {
             else controls.push_back({r.id,valueBox(r),r.enabled});
             if(r.id==listOpen)open=r;
         }
+        if(category==4&&fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});
         if(category!=supportTab)controls.push_back({211,restoreBox(),true});
         if(pending){controls.push_back({272,confirmBox(false),true});controls.push_back({273,confirmBox(true),true});}
         if(open.id)for(int k=0;k<int(open.options.size());++k)controls.push_back({part(open.id,k),partBox(open,k),true});   // last: over the rows under it
@@ -1499,7 +1506,7 @@ struct App {
             const int tab=first+k;const Rect t=tabBox(k);const bool on=category==tab;
             if(on){g.rounded(t,8,{.16f,.03f,.04f,1});g.fill({t.x,t.y+6,3,t.h-12},red);}else if(hover==220+tab)g.rounded(t,8,{.09f,.085f,.095f,1});
             icon(icons[size_t(tab)],t.x+14,t.y+13,on?white:muted);
-            const std::wstring tag=tab==4&&draft.video(true).fighters8x?L"ON":tab==controlsTab?L"ALL GAMES":L"";
+            const std::wstring tag=tab==4&&draft.video(true).fighters8x&&!backend.fighterShelf(selected).locked?L"ON":tab==controlsTab?L"ALL GAMES":L"";
             g.text(sectionName(tab),t.x+46,t.y+16,14,on?white:Color{.80f,.80f,.84f,1},1.2f);
             if(!tag.empty())g.text(tag,t.x+t.w-14-g.textWidth(tag,9,1),t.y+19,9,gold,1);
         }
@@ -1523,6 +1530,7 @@ struct App {
             g.line(511,r.y+57,right,r.y+57,1,line);
             valueFace(r);
         }
+        if(category==4)fightersPanel();
         if(category==1)g.text(L"Arcade: 54.7069 frames per second  /  XInput: "+std::to_wstring(pads.count())+L" connected.",515,867,12,muted,.2f);
         if(category==2){g.text(L"The Windows volume still controls the game output.",515,400,13,muted,.2f);
             // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
@@ -1570,7 +1578,7 @@ struct App {
         }
         titleBar();header();sidebar();footer();
         controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
-        if(closing){g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.65f});center(L"CLOSING THE GAME AND SAVING THE PROFILE...",width/2,480,22,white,1);}
+        if(closing){g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.65f});center(L"THE GAME IS STILL OPEN: THE LAUNCHER CLOSES WHEN YOU CLOSE IT",width/2,480,22,white,1);}
         if(finishing){   // over everything but the title bar's two buttons
             controls.clear();controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
             g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.8f});
@@ -1786,7 +1794,7 @@ int launcherMain(){
         if(!app.graphics->fallback().empty())eventLog(root,"renderer-fallback plain drawing: "+app.graphics->fallback());
 #endif
         if(!capture.empty()){
-            SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);if(captureGame>=0){app.selected=app.chosen=captureGame;app.page=pagePlay;app.openGame();if(!app.settings)throw std::runtime_error("game capture: that game is not set up");app.category=captureTab;}else if(captureSettings){app.openSettings();if(captureTab>=0)app.category=captureTab;}app.launcher.reducedMotion=true;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
+            SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);if(captureGame>=0){app.selected=app.chosen=captureGame;app.page=pagePlay;app.openGame();if(!app.settings)throw std::runtime_error("game capture: that game is not set up");app.category=captureTab;}else if(captureSettings){app.openSettings();if(captureTab>=0)app.category=captureTab;}app.launcher.reducedMotion=true;app.notice.clear();app.backend.countFighters(true);app.fighters=app.backend.fightersProgress();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
         }
 #ifdef _WIN32
         eventLog(root,"launcher-start DX12");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
@@ -1802,9 +1810,9 @@ int launcherMain(){
         bool quit=false,ready=false;uint64_t last=frameTicks();int gpuResets=0;
         while(!quit){
 #ifdef _WIN32
-            MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}if(quit)break;
+            MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){quit=true;break;}if(msg.message!=WM_INPUT&&msg.message!=WM_MOUSEMOVE)app.awake();TranslateMessage(&msg);DispatchMessageW(&msg);}if(quit)break;
 #else
-            SDL_Event event{};while(SDL_PollEvent(&event))app.event(event);
+            SDL_Event event{};while(SDL_PollEvent(&event)){if(event.type!=SDL_EVENT_MOUSE_MOTION)app.awake();app.event(event);}
 #endif
             app.poll();if(!IsWindow(window))break;app.pad();
             const bool minimized=IsIconic(window);
@@ -1812,14 +1820,14 @@ int launcherMain(){
             const bool fadingMusic=app.menuMusic&&app.menuMusic->update(inLauncher?app.menuMusicLevel():0);
             const auto now=frameTicks();
             if(minimized)cadence.next=0;
-            else if(frameDue(cadence,now,app.active?app.launcher.fps:app.setupBusy?10:2)){   // behind other windows: 10 fps while a build shows progress, else 2
+            else if(frameDue(cadence,now,app.active&&!app.backend.running()&&now<app.awakeUntil?app.launcher.fps:app.setupBusy?10:2)){   // nothing moves: 10 fps while a build shows progress, else 2
                 try{app.draw(std::min(.1f,float(now-last)/ticksPerSecond));}
                 catch(const DeviceLost& lost){
                     // Drawing Hi-Res Art in the background is held (PAUSE, kept across sessions) so it does not reset the GPU
                     // again at once; a reset with nothing of ours on the GPU is rebuilt a few times before giving up.
                     const bool art=app.backend.drawingFighters();
                     eventLog(root,"gpu-reset "+std::string(lost.what())+(art?" hi-res-art-held":""));
-                    if(art){app.backend.holdFighters(true);app.notice=L"The graphics card reset while "+std::wstring(artName)+L" was drawing: drawing paused. RESUME on the Play page tries again.";}
+                    if(art){app.backend.holdFighters(true);app.notice=L"The graphics card reset while "+std::wstring(artName)+L" was drawing: drawing paused. GAME > HI-RES ART > RESUME tries again.";}
                     else if(++gpuResets>3)throw;
                     renew();
                 }

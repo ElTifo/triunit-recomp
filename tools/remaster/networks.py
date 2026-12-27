@@ -11,6 +11,7 @@ the CPU alone works, about 60 times slower than DirectML.
 import hashlib, io, pickle, threading, zipfile
 from pathlib import Path
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from .provide import WEIGHTS
 PAD = 8   # original pixels of edge repeated around a picture, so that its border is not the network's border
@@ -49,37 +50,112 @@ def load(path, sha256=None):
     return next((state[k] for k in ('params_ema', 'params') if k in state), state)
 
 
-def graph(p):
-    """ONNX model bytes of a weight dictionary: the residual-dense network (`conv_first...`) or the compact one (`body.N`)."""
-    from onnx import helper as h, TensorProto as T, numpy_helper
-    nodes, inits = [], []
-    def const(value): inits.append(numpy_helper.from_array(np.asarray(value, np.float32), f'c{len(inits)}')); return inits[-1].name
-    def op(kind, inputs, **attrs): nodes.append(h.make_node(kind, inputs, [f't{len(nodes)}'], **attrs)); return nodes[-1].output[0]
-    def conv(x, name): return op('Conv', [x, const(p[name + '.weight']), const(p[name + '.bias'])], kernel_shape=[3, 3], pads=[1, 1, 1, 1])
-    def up(x, s): return op('Resize', [x, '', const([1, 1, s, s])], mode='nearest', coordinate_transformation_mode='asymmetric', nearest_mode='floor')
-    if 'conv_first.weight' in p:
-        lrelu = lambda v: op('LeakyRelu', [v], alpha=.2); fifth = const(.2)
-        feat = body = conv('x', 'conv_first')
+class Builder:
+    """Nodes and constants of an ONNX graph; its pictures are n x channels x h x w, float32."""
+    def __init__(self): self.nodes, self.inits = [], []
+    def const(self, value, kind=np.float32):
+        from onnx import numpy_helper
+        self.inits.append(numpy_helper.from_array(np.asarray(value, kind), f'c{len(self.inits)}')); return self.inits[-1].name
+    def op(self, kind, *inputs, **attrs):
+        from onnx import helper
+        inputs = [v if isinstance(v, str) else self.const(v) for v in inputs]
+        self.nodes.append(helper.make_node(kind, inputs, [f't{len(self.nodes)}'], **attrs)); return self.nodes[-1].output[0]
+    def near(self, x, s): return self.op('Resize', x, '', [1, 1, s, s], mode='nearest', coordinate_transformation_mode='asymmetric', nearest_mode='floor')
+    def model(self, inputs, out, kind=1):   # inputs: name -> channels; kind: onnx's TensorProto.FLOAT (1) or UINT8 (2)
+        from onnx import helper as h
+        g = h.make_graph(self.nodes, 'net', [h.make_tensor_value_info(k, 1, ['n', c, 'h', 'w']) for k, c in inputs.items()],
+                         [h.make_tensor_value_info(out, kind, None)], self.inits)
+        model = h.make_model(g, opset_imports=[h.make_opsetid('', 17)]); model.ir_version = 9
+        return model.SerializeToString()
+
+    def network(self, p, x):
+        """A weight dictionary's network on x: the residual-dense one (`conv_first...`) or the compact one (`body.N`)."""
+        op = self.op
+        def conv(x, name): return op('Conv', x, p[name + '.weight'], p[name + '.bias'], kernel_shape=[3, 3], pads=[1, 1, 1, 1])
+        if 'conv_first.weight' not in p:
+            y = x
+            for i in range(1 + max(int(k.split('.')[1]) for k in p)):
+                y = conv(y, f'body.{i}') if f'body.{i}.bias' in p else op('PRelu', y, p[f'body.{i}.weight'].reshape(-1, 1, 1))
+            return op('Add', op('DepthToSpace', y, blocksize=4, mode='CRD'), self.near(x, 4))
+        lrelu = lambda v: op('LeakyRelu', v, alpha=.2); fifth = self.const(.2)
+        feat = body = conv(x, 'conv_first')
         for i in range(1 + max(int(k.split('.')[1]) for k in p if k.startswith('body.'))):
             start = body
             for r in ('rdb1', 'rdb2', 'rdb3'):
                 parts = [body]
                 for k in range(1, 6):
-                    y = conv(op('Concat', parts, axis=1) if len(parts) > 1 else parts[0], f'body.{i}.{r}.conv{k}')
+                    y = conv(op('Concat', *parts, axis=1) if len(parts) > 1 else parts[0], f'body.{i}.{r}.conv{k}')
                     if k < 5: parts.append(lrelu(y))
-                body = op('Add', [op('Mul', [y, fifth]), body])
-            body = op('Add', [op('Mul', [body, fifth]), start])
-        feat = op('Add', [feat, conv(body, 'conv_body')])
-        for name in ('conv_up1', 'conv_up2'): feat = lrelu(conv(up(feat, 2), name))
-        out = conv(lrelu(conv(feat, 'conv_hr')), 'conv_last')
-    else:
-        y = 'x'
-        for i in range(1 + max(int(k.split('.')[1]) for k in p)):
-            y = conv(y, f'body.{i}') if f'body.{i}.bias' in p else op('PRelu', [y, const(p[f'body.{i}.weight'].reshape(-1, 1, 1))])
-        out = op('Add', [op('DepthToSpace', [y], blocksize=4, mode='CRD'), up('x', 4)])
-    g = h.make_graph(nodes, 'net', [h.make_tensor_value_info('x', T.FLOAT, ['n', 3, 'h', 'w'])], [h.make_tensor_value_info(out, T.FLOAT, None)], inits)
-    model = h.make_model(g, opset_imports=[h.make_opsetid('', 17)]); model.ir_version = 9
-    return model.SerializeToString()
+                body = op('Add', op('Mul', y, fifth), body)
+            body = op('Add', op('Mul', body, fifth), start)
+        feat = op('Add', feat, conv(body, 'conv_body'))
+        for name in ('conv_up1', 'conv_up2'): feat = lrelu(conv(self.near(feat, 2), name))
+        return conv(lrelu(conv(feat, 'conv_hr')), 'conv_last')
+
+
+def graph(p):
+    """ONNX model bytes of a weight dictionary."""
+    g = Builder(); return g.model({'x': 3}, g.network(p, 'x'))
+
+
+def pose_graph(large, light, strength, cut):
+    """sprites.matte whole in one graph, both networks and the two rules (faithful.hold): the GPU draws a pose from its small
+    planes to its 8-bit picture, and the processor no longer waits on it nor it on the processor. In: `body` (the colours
+    carried outward), `alpha`, `deep`, `far` (matte's masks as 0 or 1). Out: n x 4 x h x w uint8, `cut` pixels off each side."""
+    from .faithful import STEP
+    g = Builder(); op, near = g.op, g.near
+    clip = lambda x, lo, hi: op('Min', op('Max', x, lo), hi)
+    down = lambda x, s: op('AveragePool', x, kernel_shape=[s, s], strides=[s, s])
+    inverse = lambda a: op('Sub', 1., a)
+    where = lambda m, a, b: op('Add', op('Mul', m, a), op('Mul', inverse(m), b))   # m: 0 or 1
+    ones = op('Add', op('Mul', 'alpha', 0.), 1.)
+
+    def cubic(x, s, channels):
+        """Pillow's bicubic (a = -0.5, the kernel's outside left out at the borders) enlarged s times: each of the s x s
+        places in a pixel is one 5 x 5 filter of the small picture."""
+        t = np.abs((np.arange(s)[:, None] + .5) / s - .5 - np.arange(-2, 3)[None])   # place in the pixel, small pixel
+        k = np.where(t < 1, (1.5 * t - 2.5) * t * t + 1, np.where(t < 2, ((-.5 * t + 2.5) * t - 4) * t + 2, 0))
+        k = np.einsum('ay,bx->abyx', k, k).reshape(s * s, 1, 5, 5).astype(np.float32)
+        enlarge = lambda x, n: op('DepthToSpace', op('Conv', x, np.tile(k, (n, 1, 1, 1)), group=n, kernel_shape=[5, 5], pads=[2, 2, 2, 2]), blocksize=s, mode='CRD')
+        return op('Div', enlarge(x, channels), enlarge(ones, 1))
+
+    pool = lambda x: op('MaxPool', x, kernel_shape=[3, 3], pads=[1, 1, 1, 1])
+    top, bottom = pool('body'), op('Neg', pool(op('Neg', 'body')))
+    tolerance = where('deep', STEP, 1.); under = op('Neg', tolerance)
+
+    def settle(s, black, a, rounds=16):
+        a = where(near('deep', s), 1., where(near('far', s), 0., a))
+        rest = op('Mul', inverse(a), near('body', s)); lo, hi = near(bottom, s), near(top, s)
+        v = clip(op('Add', clip(black, 0., a), rest), lo, hi)
+        def excess(v): r = op('Sub', 'body', down(v, s)); return op('Sub', r, clip(r, under, tolerance))
+        for _ in range(rounds): v = clip(op('Add', v, clip(cubic(excess(v), s, 3), -1., 1.)), lo, hi)
+        r = near(excess(v), s); more = op('Cast', op('Greater', r, 0.), to=1)
+        room = where(more, op('Sub', hi, v), op('Sub', v, lo)); share = near(down(room, s), s)
+        some = op('Cast', op('Greater', share, 1e-6), to=1)
+        v = clip(op('Add', v, op('Mul', r, op('Mul', some, op('Div', room, op('Max', share, 1e-6))))), lo, hi)
+        return clip(op('Sub', v, rest), 0., a), a
+
+    def paint(net, part, cover):   # over black and over white in one run; the edge repeated PAD pixels, then cut off (Net)
+        both = op('Concat', part, op('Add', part, inverse(cover)), axis=0)
+        edge = g.const([0, 0, PAD, PAD, 0, 0, PAD, PAD], np.int64)
+        y = g.network(net, op('Pad', both, edge, mode='edge'))
+        y = op('Slice', y, g.const([PAD * 4] * 2, np.int64), g.const([-PAD * 4] * 2, np.int64), g.const([2, 3], np.int64))
+        return clip(y, 0., 1.)
+
+    def halves(y):
+        from onnx import helper
+        black, white = pair = [f's{len(g.nodes)}', f'w{len(g.nodes)}']; g.nodes.append(helper.make_node('Split', [y], pair, axis=0))
+        return black, clip(inverse(op('ReduceMean', op('Sub', white, black), axes=[1], keepdims=1)), 0., 1.)
+
+    small = op('Mul', 'body', 'alpha')
+    part, cover = settle(4, *halves(paint(large, small, 'alpha')))
+    part, cover = settle(8, *halves(down(paint(light, part, cover), 2)))
+    if strength < 1:
+        flat = clip(cubic('alpha', 8, 1), 0., 1.); colour = clip(cubic(small, 8, 3), 0., flat)
+        mix = lambda a, b: op('Add', op('Mul', a, float(strength)), op('Mul', b, float(1 - strength)))
+        part, cover = settle(8, mix(part, colour), mix(cover, flat))
+    out = op('Slice', op('Concat', part, cover, axis=1), g.const([cut] * 2, np.int64), g.const([-cut] * 2, np.int64), g.const([2, 3], np.int64))
+    return g.model({'body': 3, 'alpha': 1, 'deep': 1, 'far': 1}, op('Cast', op('Round', op('Mul', out, 255.)), to=2), 2)
 
 
 # Core ML runs the graph as an ML Program on the CPU and the GPU: float32 there, within 0.003/255 of the CPU alone on an
@@ -107,6 +183,34 @@ class Net:
         with GPU: y = self.session.run(None, {'x': x})[0].transpose(0, 2, 3, 1)
         out = [np.clip(v[PAD * 4:-PAD * 4, PAD * 4:-PAD * 4], 0, 1) for v in y]
         return out[0] if len(out) == 1 else out
+
+
+class Painter:
+    """pose_graph on DirectML: (body, alpha, deep, far) -> the pose's h x w x 4 uint8 picture. One size after each start(), and
+    the poses drawn on canvases of a few sizes (sprites.canvases): 0.12 s a pose where the networks alone on the GPU took
+    0.75 s (RTX 4070 Ti SUPER, 27/12/2026). On a canvas of its own size a pose is within 1/255 of matte's; on a larger one
+    the networks see more of the colours carried outward: 0.06 to 0.3/255 on average, up to 60 on single pixels of an edge,
+    not seen at 3 times the 8x picture."""
+    def __init__(self, folder, strength, cut):
+        large, light = (load(Path(folder) / name, sha) for name, sha in (WEIGHTS['large'], WEIGHTS['light']))
+        self.model = pose_graph(large, light, strength, cut); self.session = None
+        self.maker = ThreadPoolExecutor(1); self.next = self.maker.submit(self.make)
+    def make(self):
+        import onnxruntime as ort
+        options = ort.SessionOptions(); options.log_severity_level = 3
+        return ort.InferenceSession(self.model, options, providers=providers(ort.get_available_providers()))
+    def start(self, more=False):   # more: another start() follows; its session is made while this one's poses are drawn (3 s)
+        self.session = None; self.session = self.next.result()   # the last one's memory first
+        self.next = self.maker.submit(self.make) if more else None
+    def __call__(self, body, *masks):
+        x = dict(zip(('alpha', 'deep', 'far'), (m[None, None].astype(np.float32) for m in masks)), body=body.transpose(2, 0, 1)[None])
+        with GPU: return self.session.run(None, x)[0][0].transpose(1, 2, 0)
+
+
+def painter(folder, strength, cut):
+    """A Painter where DirectML is, else None: Core ML and the CPU keep the networks alone (nets) and the rules in numpy."""
+    import onnxruntime as ort
+    return Painter(folder, strength, cut) if 'DmlExecutionProvider' in ort.get_available_providers() else None
 
 
 def nets(folder):
