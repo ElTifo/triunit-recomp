@@ -28,10 +28,10 @@ inline uint64_t LayerKey(const FighterLayer& layer){
     return hash;
 }
 
-// MK1's fighters (fighters_8x/mk1) are drawn refined since 27/12/2026: the game asks with "L8X2" and reads <key>-2.png; until the
+// The fighters of the three games (fighters_8x/mk1, mk2, mk3) are drawn refined since 27/12/2026: the game asks with "L8X2" and reads <key>-2.png; until the
 // tool made it, the <key>.png of before stands in and the layer is asked for all the same (tools/remaster/sprites.py's FINE).
 inline constexpr uint32_t kRefinedMagic=0x3258384c;
-inline bool Refined(const std::filesystem::path& folder){return folder.filename()=="mk1";}
+inline bool Refined(const std::filesystem::path& folder){const auto game=folder.filename();return game=="mk1"||game=="mk2"||game=="mk3";}
 
 // How many layers wait in <folder>/pending for the tool. It never draws one seen in fewer than kRareFrames frames (sprites.py,
 // launcher_backend.hpp): those filled the folder up to `most` in the end, and no common pose was left any more. A folder
@@ -99,11 +99,25 @@ inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
     }
 }
 
+// A layer without a dark pixel is a light, not a body (a thrown hat's trail, the emperor's flash; the lightest body has 6% of
+// them): the light of a painted stage must not grey it, so the shader is told by its alpha (LightMark). True if there is one.
+inline bool MarkLights(FighterFrame& frame){
+    bool any=false;
+    for(auto& l:frame.layers){
+        size_t solid=0,dark=0;for(const uint32_t p:l.pixels)if(p>>24){++solid;dark+=std::max({p>>16&255,p>>8&255,p&255})<90;}
+        any|=l.light=l.smooth&&solid&&dark*50<solid;
+    }
+    return any;
+}
+
 // A mark that no layer passes (UINT64_MAX: a shadow of the stage's own, a wide pixel the arcade has no column for) must not cut
-// the smooth outline either: free within the margin of a fighter's shown pixel. What stands in front has an order of its own.
+// the smooth outline either: free within the margin of a fighter's shown pixel. Not where a fighter has a pixel himself: that
+// one is hidden, so something stands in front (the Dead Pool's chain).
 inline void FreeOutline(FighterFrame& frame,unsigned width,unsigned height){
     auto& order=frame.opaque_order;if(order.size()!=size_t(width)*height)return;
     const int w=int(width),h=int(height);std::vector<size_t> free;   // freed at the end: a freed place is not a shown pixel
+    const auto body=[&](int x,int y){return std::any_of(frame.layers.begin(),frame.layers.end(),[&](const FighterLayer& l){
+        const int i=x-l.x,j=y-l.y;return i>=0&&j>=0&&i<int(l.width)&&j<int(l.height)&&l.pixels[size_t(j)*l.width+unsigned(i)]>>24;});};
     for(const auto& l:frame.layers){
         const int right=std::min(w,l.x+int(l.width)),down=std::min(h,l.y+int(l.height));
         const auto beside=[&](int x,int y){
@@ -112,7 +126,7 @@ inline void FreeOutline(FighterFrame& frame,unsigned width,unsigned height){
             return false;
         };
         for(int y=std::max(0,l.y-fighter_margin);y<std::min(h,down+fighter_margin);++y)for(int x=std::max(0,l.x-fighter_margin);x<std::min(w,right+fighter_margin);++x)
-            if(order[size_t(y)*width+unsigned(x)]==UINT64_MAX&&beside(x,y))free.push_back(size_t(y)*width+unsigned(x));
+            if(order[size_t(y)*width+unsigned(x)]==UINT64_MAX&&beside(x,y)&&!body(x,y))free.push_back(size_t(y)*width+unsigned(x));
     }
     for(const size_t at:free)order[at]=0;
 }
@@ -144,6 +158,7 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
             p.layers.insert(p.layers.end(),q.layers.begin(),q.layers.end());boxes.erase(boxes.begin()+ptrdiff_t(b));merged=true;
         }
     }
+    const bool lit=std::any_of(frame.layers.begin(),frame.layers.end(),[](const FighterLayer& l){return l.light;});
     tiles.resize(boxes.size());
     for(size_t count=0;count<boxes.size();++count){
         auto& box=boxes[count];std::sort(box.layers.begin(),box.layers.end());
@@ -166,11 +181,12 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
                     const auto pixel=source[x-x0];const auto alpha=pixel>>24;
                     if(!alpha||order[x/scale]>=layer.order)continue;
                     auto& under=dest[x-left];
-                    if(alpha==255||!under){under=pixel;continue;}
+                    const bool light=LightHere(layer,alpha,under);
+                    if(alpha==255||!under){under=lit?LightMark(pixel,light):pixel;continue;}
                     uint32_t result=0;
                     for(unsigned shift=0;shift<32;shift+=8)
                         result|=std::min(255u,((pixel>>shift)&255)+(((under>>shift)&255)*(255-alpha)+127)/255)<<shift;
-                    under=result;
+                    under=lit?LightMark(result,light):result;
                 }
             });
         }

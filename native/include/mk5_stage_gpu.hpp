@@ -77,9 +77,14 @@ inline unsigned Grid(unsigned size,float rung){return (Rung(size*4,rung)+2*kGrid
 inline constexpr unsigned kConstants=28;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
 inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
-// MK1's stages, whose fighters are shown in their light; and the row (0..1) where the shadow at their feet starts, which goes with the floor (off once it leaves).
-inline constexpr bool Matched(unsigned arena){return arena&&arena<mk5select::kArena3;}inline constexpr unsigned kLevelWide=134,kLevelHigh=64;
-inline float Ground(const mk5stage::StagePass& s){return s.fall<-8?2.f:.885f+float(s.fall)/kHeight;}
+// The painted stages, whose fighters are shown in their light; and the row (0..1) where the shadow at their feet starts, 15 lines over the feet, which goes with the floor (off once it leaves, and in the Pit II once somebody falls).
+inline constexpr bool Matched(unsigned arena){return (arena&&arena<mk5select::kArena3)||(arena>mk5stage::kStages2&&arena<=kStages&&!mk5select::Is(arena));}inline constexpr unsigned kLevelWide=134,kLevelHigh=64;
+inline constexpr bool Lights(unsigned arena){return Matched(arena)&&arena>mk5stage::kStages2;}   // MK2's and MK3's: a light among the layers keeps its colours (mk5_fighter_8x.hpp MarkLights)
+inline constexpr float MatchedAs(bool matched,unsigned arena,bool lights){return !matched?0.f:arena<=mk5stage::kStages2?1.f:lights?3.f:2.f;}   // mk5_crt_shader.hpp's fighters_matched
+inline float Ground(const mk5stage::StagePass& s){
+    constexpr uint8_t kRows[]{217,225,239,237,238,234,234,233,220,232};const unsigned second=s.arena-mk5stage::kStages2-1;const bool mk2=second<std::size(kRows);   // MK2's floors, each its own; MK3's are one but the Pit 3's walk
+    const float row=mk2?float(kRows[second])/kHeight:s.arena==mk5stage::kStages3+11?205.f/kHeight:s.arena>mk5stage::kStages3?227.f/kHeight:.885f;
+    return s.fall<-8||(mk2&&second==8&&(s.strike!=0||s.wall!=0))?2.f:row+float(s.fall)/kHeight;}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};

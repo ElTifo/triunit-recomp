@@ -216,7 +216,7 @@ struct Mk5Window::Impl {
     mk5presentation::FighterFrame held;mk5draw::Frame held_draws;   // Present's copies: prepare takes a frame apart
     // HDR (macOS EDR): the scene (BGRA8, the output's size) the passes draw into, the EDR pass, the emissive mask (R8, the
     // frame's size, ARCADE only). hdr_state: 0 off, 1 on, 2 no HDR display (auto), 3 no extended linear swap chain.
-    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false,painted=false;};   // what prepare() made of a frame
+    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false,painted=false,lights=false;};   // what prepare() made of a frame
     // The MK1 stages painted on the GPU (mk5_stage_gpu.hpp Pipeline): each stage's three pipelines, made on a thread of their
     // own from the session's start (ready: bit arena - 1), the passes' images, and the frame's pass.
     struct StageGpu{
@@ -651,6 +651,7 @@ struct Mk5Window::Impl {
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
+        const bool lights=mk5stagegpu::Lights(fighters.dressing.stage.arena)&&mk5presentation::MarkLights(fighters);
         const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
         const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
         const auto& colours=actors?fighters.underlay:pixels;
@@ -693,7 +694,7 @@ struct Mk5Window::Impl {
             std::memcpy(to,s.colours.data(),area*4);std::memcpy(to+area*4,s.kinds.data(),area);SDL_UnmapGPUTransferBuffer(device,stage_gpu->upload);
         }
         if(frames>=60)prepare_timing.duration(clock_ns()-before,frequency);
-        Shown shown{painted&&!actors?&bare:&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty(),painted};
+        Shown shown{painted&&!actors?&bare:&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty(),painted,lights};
         if(shown.stage&&scaled.size()!=area*mk5stage::scale*mk5stage::scale)shown.stage=false;   // no stage: the 1x pass alone
         return shown;
     }
@@ -1052,7 +1053,7 @@ struct Mk5Window::Impl {
         if(shown.painted){size_stage(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)));if(stage_gpu->due)paint_stage(work,shown.large);}
         const auto& c=look.crt;
         const bool matched=shown.painted&&mk5stagegpu::Matched(stage_gpu->pass.arena);
-        const float settings[32]={float(h),float(matched),float(w),matched?mk5stagegpu::Ground(stage_gpu->pass):0,c.scanline_strength,c.beam_min,c.beam_max,c.mask_strength,
+        const float settings[32]={float(h),mk5stagegpu::MatchedAs(matched,matched?stage_gpu->pass.arena:0,shown.lights),float(w),matched?mk5stagegpu::Ground(stage_gpu->pass):0,c.scanline_strength,c.beam_min,c.beam_max,c.mask_strength,
             c.mask_scale,c.horizontal_blend,c.halation,c.gamma_in,c.gamma_out,c.gain,c.curvature,area.height/float(h),
             c.horizontal_sharpness,float(look.color_mode),float(look.brightness)/100,look.scalefx?3.f:0.f,area.x,area.y,area.width,area.height,
             float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),float(shown.large),float(shown.pieces&&shown.stage),float(shown.painted)};

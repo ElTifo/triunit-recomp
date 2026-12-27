@@ -50,7 +50,7 @@ public:
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
-    bool Fine()const{return refined;}   // MK1's fighters: refined pictures, of whole poses (JoinPieces)
+    bool Fine()const{return refined;}   // The fighters' refined pictures, of whole poses (JoinPieces)
     // Diagnostics (the log): pictures dropped for the budget; draws of a layer whose picture was still being read.
     uint64_t Evicted()const{return evicted.load();}
     uint64_t FighterWaits()const{return fighter_waits.load();}

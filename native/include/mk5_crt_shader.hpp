@@ -37,7 +37,7 @@ Texture2D shadows:register(t6);   // the shadow's colour over a block drawn at 8
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
- float sourceHeight,fighters_matched,sourceWidth,ground;   // MK1's fighters in the painted stage's light; the row (0..1) their feet's shadow starts at
+ float sourceHeight,fighters_matched,sourceWidth,ground;   // the fighters in the painted stage's light (1: MK1's, 2: MK2's and MK3's, 3: theirs with a layer that is a light itself); the row (0..1) their feet's shadow starts at
  float scanline_weight,beam_min_sigma,beam_max_sigma,mask_intensity;
  float mask_scale,horizontal_blend,halation_strength,gamma_in;
  float gamma_out,brightness_boost,curvature,vertical_scale;
@@ -125,12 +125,22 @@ float3 toned(float3 rgb,Match m){
  return encodeSrgb(saturate(k*1.06*y/(1+v*(1.06/m.white-1))));
 }
 float4 toned(float4 over,Match m){return over.a>0?float4(toned(over.rgb/over.a,m)*over.a,over.a):0;}
+bool isLight(float a){return fighters_matched>2.5&&abs(a*255-254)<.3;}   // mk5_fighter_bicubic.hpp LightMark
 // The 8x fighter at a screen pixel (four samples: its outline is finer than the screen's), toned, its edge lit by the scene beside it.
 float4 matchedFighter(float2 uv,int2 q,int2 size,Match m){
  float2 px=.25/float2(viewport_width,viewport_height);
  float4 f=(large.SampleLevel(imageSampler,uv+px*float2(-1,-1),0)+large.SampleLevel(imageSampler,uv+px*float2(1,-1),0)
           +large.SampleLevel(imageSampler,uv+px*float2(-1,1),0)+large.SampleLevel(imageSampler,uv+px,0))/4;
  if(f.a<=0)return 0;
+ if(fighters_matched>1.5&&f.a<.99){   // cut by what stands in front (a whole texel beside an empty one, no outline has that): its own colour to the cut, not the scenery behind
+  int k;bool cut=false;float own=large.Load(int3(clamp(q,int2(0,0),size*2-1),0)).a;
+  if(own>.99){[unroll]for(k=0;k<4;++k)cut=cut||large.Load(int3(clamp(q+int2(k==0?-1:k==1?1:0,k==2?-1:k==3?1:0),int2(0,0),size*2-1),0)).a<=0;}
+  if(cut)f/=f.a;
+ }
+ if(fighters_matched>2.5){   // a light, its edge too
+  bool light=false;[unroll]for(int n=0;n<5;++n)light=light||isLight(large.Load(int3(clamp(q+int2(n==1?-2:n==2?2:0,n==3?-2:n==4?2:0),int2(0,0),size*2-1),0)).a);
+  if(light)return f;
+ }
  f=toned(f,m);float inside=0;int k;float2 d;
  [loop]for(k=0;k<12;++k){sincos(k*.5236,d.y,d.x);inside+=large.Load(int3(clamp(q+int2(d*(k&1?6:3)),int2(0,0),size*2-1),0)).a;}
  float rim=1-inside/12;
@@ -155,7 +165,7 @@ float4 stagePixel(float2 uv){
   if(stage.a>0&&stage.a<1.5/255)stage.a=0;
   else{float3 back=scene.SampleLevel(imageSampler,uv,0).rgb;bool linear_view=crtMode==4&&decode_phosphor==0;
    float4 top=float4(linear_view?encodeSrgb(stage.rgb):stage.rgb,stage.a);
-   if(match){top=toned(top,light);back*=1-.62*smoothstep(0,.6,under)*smoothstep(ground,ground+.035,uv.y);}   // the feet's shadow, on the floor alone
+   if(match){if(isLight(top.a))top.a=1;else top=toned(top,light);back*=1-.62*smoothstep(0,.6,under)*smoothstep(ground,ground+.035,uv.y);}   // the feet's shadow, on the floor alone
    float3 over=top.rgb+back*(1-top.a);stage=float4(linear_view?decodeSrgb(over):over,1);}
  }
 #endif

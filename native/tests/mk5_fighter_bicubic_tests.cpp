@@ -109,6 +109,23 @@ static void check_outline(){
         const uint64_t want=y==3&&x==4?1:y==3&&x==5?9:std::abs(x-4)<=2&&std::abs(y-3)<=2?0:mark;if(o!=want)throw std::runtime_error("the outline's marks");}
     f.opaque_order.assign(size_t(W)*H,mark);f.layers[0].x=-1;FreeOutline(f,W,H);f.layers[0].x=4;FreeOutline(f,W,H);   // off the frame; hidden
     if(std::count(f.opaque_order.begin(),f.opaque_order.end(),mark)!=W*H)throw std::runtime_error("a hidden fighter's marks");
+    f.opaque_order[3*W+4]=1;f.layers={{4,3,2,1,true,{0xff808080u,0xff808080u},5}};FreeOutline(f,W,H);   // his second pixel under a chain
+    if(f.opaque_order[3*W+5]!=mark||f.opaque_order[3*W+3]||f.opaque_order[2*W+5])throw std::runtime_error("what stands in front of a fighter was freed");
+}
+// A layer without dark pixels is a light: its whole pixels are told by the alpha 254 at 4x and at 8x, a body's stay 255; without one nothing changes.
+static void check_lights(){
+    using namespace mk5presentation;constexpr unsigned W=30,H=12;
+    FighterFrame f;f.serial=1;f.underlay.assign(W*H,0x203040);f.covered.assign(W*H,0);f.opaque_order.assign(W*H,1);
+    f.layers={{2,2,10,5,true,std::vector<uint32_t>(50,0xffe0f0ffu),2},{16,2,10,5,true,std::vector<uint32_t>(50,0xffe0f0ffu),4}};
+    f.layers[1].pixels[0]=f.layers[1].pixels[1]=0xff102030u;   // 4% dark: a body
+    if(!MarkLights(f)||!f.layers[0].light||f.layers[1].light)throw std::runtime_error("a light and a body are not told apart");
+    const auto alphas=[&](bool lit){LargeFighters large;for(const auto& l:f.layers){auto a=std::make_shared<LargeFighter>();a->width=(l.width+4)*8;a->height=(l.height+4)*8;a->pixels.assign(size_t(a->width)*a->height,0xffe0f0ffu);large.push_back(a);}
+        std::vector<LargeTile> tiles;ComposeFighters8x(f,W,H,large,LargeLayers(f.layers,large),tiles);
+        if(LargePixel(tiles,6*8,4*8)!=(lit?0xfee0f0ffu:0xffe0f0ffu)||LargePixel(tiles,20*8,4*8)!=0xffe0f0ffu)throw std::runtime_error("a light's alpha at 8x");};
+    alphas(true);f.layers[0].pixels[0]=f.layers[0].pixels[1]=0xff102030u;
+    if(MarkLights(f))throw std::runtime_error("a body was taken for a light");
+    alphas(false);
+    if(LightMark(0x80102030u,true)!=0x80102030u)throw std::runtime_error("an outline's alpha changed");
 }
 static void check_pieces(){
     using namespace mk5presentation;constexpr unsigned W=30,H=30;constexpr uint32_t head=0xff111111,body=0xff222222;
@@ -245,7 +262,7 @@ static void hidden_scenery_test(){
 int main(int argc,char**){
     painted_stage_test();hidden_scenery_test();
     try{
-        check_outline();check_pieces();
+        check_outline();check_lights();check_pieces();
         using namespace mk5presentation;
         const auto first=pose(0,1,7,5,3),second=pose(4,2,4,6,11);
         const auto first_scaled=ScaleFighter4x(first),second_scaled=ScaleFighter4x(second);

@@ -8,6 +8,7 @@ struct FighterLayer {
     bool smooth=false;
     std::vector<uint32_t> pixels;
     uint64_t order=0;
+    bool light=false;   // the presenter's (mk5_fighter_8x.hpp MarkLights)
     template<class A> friend void Fields(A& a,FighterLayer& l){a(l.x,l.y,l.width,l.height,l.smooth,l.pixels,l.order);}
 };
 
@@ -81,6 +82,9 @@ inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
 }
 
 // `large`: per layer, not zero where it is drawn at 8x instead (mk5_fighter_8x.hpp) and left out here.
+// In a frame with a light, 254 is the alpha of its whole pixels and 255 of all others'. What covers half a pixel decides.
+inline bool LightHere(const FighterLayer& layer,uint32_t alpha,uint32_t under){return alpha>=128?layer.light:under>>24==254;}
+inline uint32_t LightMark(uint32_t pixel,bool light){return pixel>>24<254?pixel:(pixel&0xffffff)|(light?254u:255u)<<24;}
 inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsigned height,
                               const std::vector<FighterLayer>& layers,
                               const std::vector<uint64_t>& opaque_order={},const std::vector<uint8_t>& large={},bool scene=false){
@@ -89,6 +93,7 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
     if(!width || !height || image.size()!=size_t(w)*h ||
        (!opaque_order.empty() && opaque_order.size()!=size_t(width)*height))
         throw std::logic_error("MK5 fighter frame geometry");
+    const bool lit=scene&&std::any_of(layers.begin(),layers.end(),[](const FighterLayer& l){return l.light;});
     for(const auto& layer:layers){
         if(!layer.width || !layer.height || layer.pixels.size()!=size_t(layer.width)*layer.height)
             throw std::logic_error("MK5 fighter layer geometry");
@@ -108,14 +113,15 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
                 if(!opaque_order.empty() && opaque_order[size_t(y/scale)*width+x/scale]>=layer.order)
                     continue;
                 auto& dest=image[size_t(y)*w+x];
-                if(alpha==255){dest=source;continue;}
+                const bool light=LightHere(layer,alpha,dest);
+                if(alpha==255){dest=lit?LightMark(source,light):source;continue;}
                 // Over the GPU's scene (SceneBase4x) the coverage adds up in the alpha; over a pixel of its own (1/255) it is whole.
                 const uint32_t under=dest>>24;uint32_t result=scene&&under!=1?std::max(2u,alpha+(under*(255-alpha)+127)/255)<<24:0xff000000;
                 for(unsigned shift=0;shift<24;shift+=8){
                     const auto from=(source>>shift)&255,over=(dest>>shift)&255;
                     result|=((from*alpha+over*(255-alpha)+127)/255)<<shift;
                 }
-                dest=result;
+                dest=lit?LightMark(result,light):result;
             }
         });
     }

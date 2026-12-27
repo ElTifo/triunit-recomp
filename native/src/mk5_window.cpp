@@ -294,7 +294,7 @@ class LargeStore {
     }
 public:
     explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
-    bool Fine()const{return refined;}   // MK1's fighters: refined pictures, of whole poses (JoinPieces)
+    bool Fine()const{return refined;}   // The fighters' refined pictures, of whole poses (JoinPieces)
     std::pair<uint64_t,uint64_t> Counters()const{return {evicted.load(),fighter_waits.load()};}
     ~LargeStore(){
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
@@ -481,7 +481,7 @@ struct Mk5Window::Impl {
         std::vector<mk5presentation::LargeTile> over;   // what lies over a stage painted on the GPU: one tile, the 4x frame (mostly empty); else scaled
         mk5draw::Frame draws;mk5presentation::PieceFrame pieces;   // the scenery drawn at 8x (MK1_SCENERY_8X)
         unsigned width=0,height=0;
-        bool ready=false,scenery=false,actors=false,painted=false;   // painted: its stage is the GPU's (prepare_frame)
+        bool ready=false,scenery=false,actors=false,painted=false,lights=false;   // painted: its stage is the GPU's; lights: a layer of it is one (prepare_frame)
     } pending,prepared,staged;
     HANDLE wake=nullptr,pace_timer=nullptr,compose_wake=nullptr;
     LONGLONG frequency=0,interval=0,next_due=0;
@@ -1101,6 +1101,7 @@ struct Mk5Window::Impl {
         ++prepared_count;
         frame.draws.Resolve();   // the record's draws named here, off the game's thread (plan 2026-12-04, F5); a frame the game outran is not counted
         if(frame.draws.serial){++draw_frames;for(size_t k=0;k<frame.draws.count.size();++k)draw_pixels[k]+=frame.draws.count[k];}
+        frame.lights=mk5stagegpu::Lights(frame.fighters.dressing.stage.arena)&&mk5presentation::MarkLights(frame.fighters);
         frame.actors=!frame.fighters.layers.empty();
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
@@ -1977,7 +1978,7 @@ struct Mk5Window::Impl {
         commands->SetGraphicsRootDescriptorTable(3,srv_at(large_shown?kLargeSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(4,srv_at(kPieceSrv));
         const auto& pass=staged.fighters.dressing.stage;const bool matched=stage_gpu_shown&&mk5stagegpu::Matched(pass.arena);
-        const float settings[kShaderConstants]={float(image_height),float(matched),float(image_width),matched?mk5stagegpu::Ground(pass):0,
+        const float settings[kShaderConstants]={float(image_height),mk5stagegpu::MatchedAs(matched,pass.arena,staged.lights),float(image_width),matched?mk5stagegpu::Ground(pass):0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
              viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled),float(stage_gpu_shown)};
