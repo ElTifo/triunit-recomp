@@ -2445,12 +2445,14 @@ float3 scene(float2 p,M m){bool ft=fatal();float F=drop(ft),fd=falls(),yr=p.y-F;
     // The wide picture's left end, as the pillar leaves: the tower goes on where its art stops
     [branch]if(SZ.x>500&&fd<1&&p.x<12&&p.y<215&&abs(cam-128)<44&&m.sky+m.far+m.cloud+m.solid>.02){[loop]for(float i=0;i<11;i++){[branch]if(masks(float2(floor(p.x)+i+.5,p.y),0).trees>.98){float e=floor(p.x)+i;p.x=2*e-p.x;m=masks(p,0);if(m.trees<.98){p.x=e+.5;m=masks(p,0);}break;}}}
     // What the wide picture misses at its sides while the camera goes down: the wall goes on
-    [branch]if((m.sky+m.far+m.cloud+m.sp1+m.solid>.5&&(p.x>470||(p.x<54&&fd<=30)))||(fd>30&&p.x+cam>(p.y<390?540:486))){bool foot=yf>=176;float R=477.5,L=53.5;bool gone=(m.sky+m.solid>.5||(ft&&foot&&m.cloud>.5))&&yf>30;
-        [branch]if(fd>30&&p.x>470)own=1;
-        else if(p.x>R&&gone){p.x=2*R-p.x;m=masks(p,0);[branch]if(m.flr>.02){p.y-=10;m=masks(p,0);}}
+    [branch]if(fd<=30&&m.sky+m.far+m.cloud+m.sp1+m.solid>.5&&(p.x>470||p.x<54)){bool foot=yf>=176;float R=477.5,L=53.5;bool gone=(m.sky+m.solid>.5||(ft&&foot&&m.cloud>.5))&&yf>30;
+        [branch]if(p.x>R&&gone){p.x=2*R-p.x;m=masks(p,0);[branch]if(m.flr>.02){p.y-=10;m=masks(p,0);}}
         else if(p.x<L&&gone){M o=masks(float2(11-p.x,p.y),0);[branch]if(p.x<5.5&&o.sp2+o.temple>.5){p.x=11-p.x;m=o;}else{p.x=80-abs(80-2*L+p.x);m=masks(p,0);if(m.far+m.cloud+m.sky<.5)own=1;}}yf=p.y-F;}
-    // In the fall, on the left: the same wall, mirrored, behind the rock's end; bare rock from the row the blades reach, or they show in the mirror
-    float2 bp=p;[branch]if(fd>30){if(p.x<53.5)bp.x=80-abs(p.x-27);bare=sm(222,262,yf)*sm(96,54,at.x);}
+    // In the fall, on the left: the same wall, mirrored, behind the rock's end; bare rock from the row the blades reach and
+    // where the chain comes, or they show in the mirror. On the right the wall ends (column 480): it turns into bare rock before that, but for the rows where the fall's rock goes on to the screen's edge; past it, wherever nothing stands
+    float2 bp=p;[branch]if(fd>30){bare=sm(222,262,yf)*sm(96,54,at.x);[branch]if(SZ.x>500){if(p.x<53.5)bp.x=80-abs(p.x-27);
+        float2 e=SMP(tM1,UV(float2(515,p.y)),4).zw;float w=SMP(tM0,UV(bp),5).x+SMP(tM0,UV(bp),5).y+SMP(tM1,UV(bp),5).z;
+        bare=max(max(bare,sm(.9,.5,w)*sm(110,60,at.x)),sm(430,476,at.x)*max(sm(.7,.2,e.x+e.y),step(476,at.x)*sm(.2,.6,SMP(tM0,UV(p),1).x)));}}
     // A piece of the rock comes a frame late: its last rows go on from those above
     [branch]if(fd>30&&p.y-fd>243&&p.y<640&&m.far+m.cloud+m.sky>.02){M o=masks(p-float2(0,11),0);[branch]if(o.sp2>.5&&masks(p-float2(10,0),0).sp2<.5){p.y-=11;m=o;}}
     // So does the dark hollow beside the statues, whose end is lower
@@ -2477,7 +2479,7 @@ float3 scene(float2 p,M m){bool ft=fatal();float F=drop(ft),fd=falls(),yr=p.y-F;
         float3 b=a*q.d+q.s*.10*(.4+1.2*n0);
         b*=sm(14,86,yf+16*fbm(w/float2(26,12),3)-8)*.97+.03;b=lerp(b,dark,sk);
         float s=sat(fbm(float2(at.x/40,yf/46+tim*.05)+fbm(w/34+3,3)*1.1,4)*2.1-.75)*sm(60,190,yf);b=lerp(b,I3(196,88,30,.42),s*.34);   // the lit air of the shaft
-        b*=1-.55*own*sm(478,534,at.x);
+        b*=1-.55*bare*sm(478,534,at.x);
         [unroll]for(int j=0;j<2;++j){float x=lx[j];[branch]if(abs(at.x-x)<4)chain(float2(at.x-x,yr-110),b,1);}
         c+=b*(back+lamp);}
     // 2. what stands before it
