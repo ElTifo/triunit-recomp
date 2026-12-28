@@ -9,6 +9,7 @@ struct FighterLayer {
     std::vector<uint32_t> pixels;
     uint64_t order=0;
     bool light=false;   // the presenter's (mk5_fighter_8x.hpp MarkLights)
+    bool thrown=false;   // what a fighter throws, no part of him
     template<class A> friend void Fields(A& a,FighterLayer& l){a(l.x,l.y,l.width,l.height,l.smooth,l.pixels,l.order);}
 };
 

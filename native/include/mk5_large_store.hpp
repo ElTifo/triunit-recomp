@@ -4,7 +4,7 @@
 // PNG loader there; a stand-in in the tests). The files are the same: <folder>/<key>.png is a layer's picture, made outside
 // the game (tools/remaster/sprites.py); a layer without one is left as <folder>/pending/<key>.layer for that tool (the words
 // "L8X1", width, height, then its ARGB pixels), and <folder>/seen.txt adds up every session's frames per layer.
-// Pictures are read on a thread of their own, so that no frame waits for the disk: a layer is drawn at 4x until its
+// Pictures are read on a thread of their own, so that no frame waits for the disk: a layer is drawn from StandIn until its
 // picture is in memory. shortcut: a picture made while the game runs is seen on the next start, as on Windows.
 #include "mk5_fighter_8x.hpp"
 #include <algorithm>
@@ -39,16 +39,20 @@ public:
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
         if(!shown.empty())try{Count();}catch(...){}   // a full disk loses this session's counts, nothing else
     }
-    // The layer's picture if it is in memory. The first call for a layer asks the worker for it.
+    bool New(const FighterLayer& layer){const auto key=LayerKey(layer);std::lock_guard<std::mutex> lock(mutex);return !known.count(key);}   // no call of Find for it yet (FindAll)
+    // The layer's picture if it is in memory, else one made here (StandIn). The first call for a layer asks the worker for it.
     Art Find(const FighterLayer& layer){
         constexpr unsigned border=2*fighter_margin,scale=large_scale;
         const auto key=LayerKey(layer);
-        std::lock_guard<std::mutex> lock(mutex);
+        std::unique_lock<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
         if(fresh){asked.push_back({key,layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
-        else if(!entry->second.art&&reading.count(key))++fighter_waits;
+        else if(entry->second.made&&reading.count(key))++fighter_waits;
         entry->second.used=++clock;++shown[key];
-        return entry->second.art;
+        if(!fresh)return entry->second.art;
+        lock.unlock();auto made=StandIn(layer);lock.lock();
+        auto& mine=known[key];if(!mine.art&&made){mine.art=made;mine.made=true;bytes+=made->pixels.size()*4;Fit(key);}   // the worker may have been faster
+        return mine.art;
     }
     bool Fine()const{return refined;}   // The fighters' refined pictures, of whole poses (JoinPieces)
     // Diagnostics (the log): pictures dropped for the budget; draws of a layer whose picture was still being read.
@@ -57,7 +61,7 @@ public:
     // Until the worker has taken every request made so far (the tests).
     void Settle(){std::unique_lock<std::mutex> lock(mutex);idle.wait(lock,[&]{return asked.empty()&&reading.empty();});}
 private:
-    struct Entry{Art art;uint64_t used=0;};
+    struct Entry{Art art;uint64_t used=0;bool made=false;};   // made: StandIn's, until the worker brings the file's
     struct Ask{uint64_t key;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
     const std::filesystem::path folder;const bool refined=Refined(folder);const Reader read;const size_t budget;
     std::mutex mutex;std::condition_variable wake,idle;
@@ -84,6 +88,7 @@ private:
             for(unsigned shift=0;shift<24;shift+=8)cut|=std::min((pixel>>shift)&255,alpha)<<shift;
             pixel=cut;
         }
+        if(refined)KeepArcade(*art,ask.argb,ask.width,ask.height);
         return art;
     }
     bool Made(const Ask& ask)const{std::error_code failed;return std::filesystem::exists(folder/(Name(ask.key)+"-2.png"),failed);}   // its refined picture
@@ -101,6 +106,16 @@ private:
          if(!file){std::error_code ignored;std::filesystem::remove(partial,ignored);return;}}
         std::filesystem::rename(partial,path);++pending;
     }
+    // Back under the budget, `key` kept (`mutex` held).
+    void Fit(uint64_t key){
+        while(bytes>budget){
+            auto oldest=known.end();
+            for(auto entry=known.begin();entry!=known.end();++entry)
+                if(entry->second.art&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
+            if(oldest==known.end())break;
+            bytes-=oldest->second.art->pixels.size()*4;known.erase(oldest);++evicted;   // asked for again when drawn again
+        }
+    }
     void Work(){
         pending=PendingLayers(folder,kPending);
         std::unique_lock<std::mutex> lock(mutex);
@@ -111,14 +126,9 @@ private:
             try{art=Picture(ask);if(!art||(refined&&!Made(ask)))Leave(ask);}catch(...){}   // an unreadable picture or a full disk leaves the layer at 4x
             lock.lock();reading.erase(key);
             if(art){
-                known[key].art=art;bytes+=art->pixels.size()*4;
-                while(bytes>budget){
-                    auto oldest=known.end();
-                    for(auto entry=known.begin();entry!=known.end();++entry)
-                        if(entry->second.art&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
-                    if(oldest==known.end())break;
-                    bytes-=oldest->second.art->pixels.size()*4;known.erase(oldest);++evicted;   // asked for again when drawn again
-                }
+                auto& mine=known[key];if(mine.art)bytes-=mine.art->pixels.size()*4;
+                mine.art=art;mine.made=false;bytes+=art->pixels.size()*4;
+                Fit(key);
             }
             if(asked.empty()&&reading.empty())idle.notify_all();
         }

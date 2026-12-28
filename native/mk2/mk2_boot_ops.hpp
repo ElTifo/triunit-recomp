@@ -891,8 +891,9 @@ public:
         // The IRQ drains six dwords per object and reaches the command at this cursor.
         if(!shadow && out.video.BackdropEnabled() &&
            (s.next_pc==0xff804410 || s.next_pc==0xff805390 || s.next_pc==0xff800490)){
-            const auto owner=s.next_pc==0xff804410?FighterOwner():0;
-            out.video.StageDraw(s.a[1]-0xc0,{s.next_pc==0xff804410 && out.video.backdrop_list && !owner,owner});
+            const auto owner=s.next_pc==0xff804410?FighterOwner():0;const auto mode=out.main_ram[(0x010601d0-0x01000000)/16];
+            const bool thrown=out.video.world_object_list && !out.video.backdrop_list && !owner && (mode==2 || mode==5 || mode==6 || mode==7);
+            out.video.StageDraw(s.a[1]-0xc0,{s.next_pc==0xff804410 && out.video.backdrop_list && !owner,thrown && s.next_pc==0xff804410?BootVideo::kThrown:owner});
         }
         unsigned cost = 2;
         for (unsigned reg = 0; reg < 16; ++reg)

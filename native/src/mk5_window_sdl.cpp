@@ -652,14 +652,14 @@ struct Mk5Window::Impl {
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
-        const bool lights=mk5stagegpu::Lights(fighters.dressing.stage.arena)&&mk5presentation::MarkLights(fighters);
+        const bool lights=mk5stagegpu::Matched(fighters.dressing.stage.arena)&&mk5presentation::MarkLights(fighters,fighters.dressing.stage.arena>mk5stage::kStages2);
         const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
         const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
         const auto& colours=actors?fighters.underlay:pixels;
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
         if(actors&&large_store&&!large_stopped){
             if(large_store->Fine())mk5presentation::JoinPieces(fighters,w,h);
-            for(const auto& layer:fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
+            large=mk5presentation::FindAll(*large_store,fighters.layers);
             chosen=mk5presentation::LargeLayers(fighters.layers,large);
         }
         pieces.places.clear();pieces.writers.clear();pieces.shadow.clear();
@@ -1156,7 +1156,7 @@ struct Mk5Window::Impl {
             const bool late=next_due&&entry>next_due;late_frames+=late;
             // mk5_window.cpp's 8x guard: 8 late frames within 1200 after the first 600 draw the next 1200 at 4x; at most 2
             // late frames there keep 4x for the session, more mean the session is late for another reason and 8x stays.
-            if(large_store&&frames>=600){
+            if(static const bool few=std::thread::hardware_concurrency()<=4;few&&large_store&&frames>=600){   // more cores: never tested
                 if(guard==0&&late){late_at[late_next++%late_at.size()]=frames;
                     if(late_next>=late_at.size()&&frames-late_at[late_next%late_at.size()]<1200){guard=1;guard_late=0;guard_at=frames;large_stopped=true;}}
                 else if(guard==1&&(guard_late+=late,frames-guard_at>=1200)){guard=guard_late<=2?2:3;guard_at=frames;large_stopped=guard==2;}

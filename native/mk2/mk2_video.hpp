@@ -60,6 +60,7 @@ struct BootVideo {
     bool backdrop_list=false,world_object_list=false;
     struct DrawOwner {bool scenery=false;uint64_t fighter=0;
         template<class A> friend void Fields(A& a,DrawOwner& o){a(o.scenery,o.fighter);}};
+    static constexpr uint64_t kThrown=uint64_t(1)<<32;   // a world object of the fight no fighter owns: what one throws, unless it is blood (StartDma)
     void StageDraw(uint32_t cursor,DrawOwner owner){
         if(owner.scenery || owner.fighter)draw_queue[cursor]=owner;
         else draw_queue.erase(cursor);
@@ -440,6 +441,8 @@ struct BootVideo {
 
     unsigned StartDma(uint16_t command, BoardBootControls& board, const std::vector<uint8_t>& graphics,
                       bool scenery=false,uint64_t fighter=0) {
+        if(fighter==kThrown){const size_t i=slot_ram?(mk2::wide::kPaletteTable+((dma_palette>>8)&0x7f)*mk2::wide::kPaletteEntry-0x01000000)/16:0;
+            const uint32_t colours=slot_ram?(*slot_ram)[i]|uint32_t((*slot_ram)[i+1])<<16:0;fighter=colours&&std::find(std::begin(mk5blood::kMk2),std::end(mk5blood::kMk2),colours)==std::end(mk5blood::kMk2)?kThrown|colours:0;}
         auto draw=fighters.Draw(fighter);
         const auto prepare_fighter_surface=[&]{
             if(!fighter || !fighters_enabled || fighters.enabled())return;
@@ -504,11 +507,12 @@ struct BootVideo {
             }
         }},[&]{prepare_fighter_surface();});
         // The select screen: the board cuts a chosen fighter's pose at the arcade's sides. His layer keeps the rest, in the
-        // VRAM columns nobody shows, for the wide picture's margins.
+        // VRAM columns nobody shows, for the wide picture's margins, up to their edge, each texel with its side.
         if(fighter&&wide.Enabled()&&fighters.enabled()&&SelectScreen()){
             auto whole=dma_registers;whole[16]=0;whole[17]=0x3ff;const int left=dma_registers[16]&0x3ff,right=dma_registers[17]&0x3ff;
             Render(command,whole,dma_palette,graphics,[&](size_t at,uint16_t pen,bool write){
-                const int x=int(at&0x3ff);if(write&&(x<left||x>right))fighters.Write(draw,(at>>10)*512+size_t(x&511),pen);},[]{},1024);
+                const int x=int(at&0x3ff);if(!write||(x>=left&&x<=right))return;const bool past=x>right&&x-right<=mk5wide::kWideMargin;
+                if(past||((left-x)&0x3ff)<=mk5wide::kWideMargin)fighters.Write(draw,(at>>10)*512+size_t(x&511),pen,0,past?fighters.kRight:fighters.kLeft);},[]{},1024);
         }
         board.dma_command=command; board.io[18]&=uint16_t(~2);
         return pixels;

@@ -157,7 +157,7 @@ private:
     bool IsBackdropMode()const;
     bool IsBackdropDma(uint32_t caller)const;
     uint32_t ObjectDrawReturn(uint32_t pc)const;
-    uint64_t FighterOwner(uint32_t caller)const;
+    uint64_t FighterOwner(uint32_t caller,uint16_t palette)const;
 public:
     static constexpr uint16_t backdrop_owner=0x8000;
     mk5look::Boxes look_boxes,look_wide_boxes;   // nothing writes them any more; they hold their place in the save state

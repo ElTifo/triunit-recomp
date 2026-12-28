@@ -37,7 +37,7 @@ Texture2D shadows:register(t6);   // the shadow's colour over a block drawn at 8
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
- float sourceHeight,fighters_matched,sourceWidth,ground;   // the fighters in the painted stage's light (1: MK1's, 2: MK2's and MK3's, 3: theirs with a layer that is a light itself); the row (0..1) their feet's shadow starts at
+ float sourceHeight,fighters_matched,sourceWidth,ground;   // the fighters in the painted stage's light (1: MK1's, 2: MK2's and MK3's, 3: any with a layer that is a light itself); the row (0..1) their feet's shadow starts at
  float scanline_weight,beam_min_sigma,beam_max_sigma,mask_intensity;
  float mask_scale,horizontal_blend,halation_strength,gamma_in;
  float gamma_out,brightness_boost,curvature,vertical_scale;

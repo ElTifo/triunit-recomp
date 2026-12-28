@@ -61,7 +61,11 @@ public:
     uint16_t Under(size_t pixel) const {return enabled()?opaque_pen_[pixel]:0;}
 
     // Opaque pens use bit 15 for scenery; actor pens use the native palette index.
-    void Write(DrawToken& draw,size_t pixel,uint16_t pen,uint32_t covered_blood=0){
+    // side: a texel beyond the picture's left or right side. The columns nobody shows are fewer than both sides' together,
+    // so the column alone does not tell them apart.
+    // kThrown: of an owner past 32 bits, what a fighter throws (FighterLayer::thrown).
+    static constexpr uint16_t kLeft=stride,kRight=2*stride,kThrown=4*stride;
+    void Write(DrawToken& draw,size_t pixel,uint16_t pen,uint32_t covered_blood=0,uint16_t side=0){
         if(!enabled())return;
         if(!draw.order){
             if(!order_ || owner_!=draw.owner)++order_;
@@ -75,7 +79,7 @@ public:
         if(covered_blood)opaque_blood_[pixel]=covered_blood;
         auto& row=rows_[pixel/stride];
         if(row.texels.size()==row_limit)row.overflow=true;
-        if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride),uint16_t(pen&0x7fff)});
+        if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride|side|(draw.owner>>32?kThrown:0)),uint16_t(pen&0x7fff)});
     }
 
     // Write for `count` pixels side by side of a draw without an actor: their pens' low 15 bits | flag.
@@ -100,7 +104,7 @@ public:
             }else{
                 auto& texels=row.texels;
                 texels.erase(std::remove_if(texels.begin(),texels.end(),
-                    [from,to](const Texel& p){return p.x>=from && p.x<to;}),texels.end());
+                    [from,to](const Texel& p){const auto x=p.x%stride;return x>=from && x<to;}),texels.end());
             }
             std::fill(opaque_order_.begin()+first,opaque_order_.begin()+last,order_);
             std::fill(opaque_blood_.begin()+first,opaque_blood_.begin()+last,0u);
@@ -119,7 +123,8 @@ class FighterCapture {
         int left,right;
         unsigned top,bottom;
         std::vector<Sample> samples;
-        template<class A> friend void Fields(A& a,Layer& l){a(l.left,l.right,l.top,l.bottom,l.samples);}
+        bool thrown=false;
+        template<class A> friend void Fields(A& a,Layer& l){a(l.left,l.right,l.top,l.bottom,l.samples);if constexpr(kStateArchive<A>)if(a.snapshot)a(l.thrown);}   // a file keeps its layout: one frame without it
     };
     unsigned width_=0,height_=0,rows_=0;
     bool valid_=false;
@@ -183,12 +188,13 @@ public:
         if(!enabled)return;
         Layer* last=nullptr;uint64_t of=0;   // a draw's texels come one after another
         for(const auto& texel:layer_row.texels){
-            int x=int((texel.x+stride-column)%stride);
-            if(x>=int(stride)-reach)x-=int(stride);
-            if(x>=int(width_)+reach)continue;
+            const unsigned at_column=texel.x%stride;const auto side=(texel.x-at_column)&(FighterSurface::kLeft|FighterSurface::kRight);
+            int x=int((at_column+stride-column)%stride);
+            if(side?side==FighterSurface::kLeft:x>=int(stride)-reach)x-=int(stride);
+            if(!side&&x>=int(width_)+reach)continue;
             if(!last||of!=texel.order){
                 const auto [at,fresh]=layers_.try_emplace(of=texel.order);last=&at->second;
-                if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_)};
+                if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_),(texel.x&FighterSurface::kThrown)!=0};
             }
             auto& layer=*last;
             layer.left=std::min(layer.left,x);layer.right=std::max(layer.right,x+1);
@@ -196,7 +202,7 @@ public:
             layer.samples.push_back({x,y,0xff000000|(rgb(texel.pen)&0xffffff)});
             if(x<0 || x>=int(width_))continue;
             if(texel.order<=frame_.opaque_order[dest+x] || frame_.covered[dest+x])continue;
-            const uint32_t blood=surface.opaque_blood_[row+texel.x];const uint16_t pen=surface.opaque_pen_[row+texel.x];
+            const uint32_t blood=surface.opaque_blood_[row+at_column];const uint16_t pen=surface.opaque_pen_[row+at_column];
             const auto color=blood?blood:rgb(pen&0x7fff);
             frame_.covered[dest+x]=1;
             frame_.underlay[dest+x]=color&0xffffff;
@@ -221,7 +227,7 @@ public:
         for(const auto& [order,layer]:layers_){
             if(!CanContribute(layer,order))continue;
             const unsigned width=unsigned(layer.right-layer.left),height=layer.bottom-layer.top;
-            FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};
+            FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};pose.thrown=layer.thrown;
             pose.pixels.assign(size_t(width)*height,0);
             for(const auto& p:layer.samples)
                 pose.pixels[size_t(p.y-layer.top)*width+unsigned(p.x-layer.left)]=p.rgb;

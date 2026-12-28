@@ -1,5 +1,6 @@
 // mk5_large_store.hpp: the SDL game window's 8x fighter pictures, with a stand-in reader (no PNG, no GPU).
 #include "mk5_large_store.hpp"
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +9,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -78,6 +80,27 @@ int main(){
             store.Find(c);store.Settle();verify(bool(store.Find(c)),"c is read");
             verify(store.Evicted()==1&&!store.Find(a),"over the budget the least recently drawn picture leaves");
             store.Settle();verify(bool(store.Find(a)),"and is read again when drawn again");
+        }
+        {
+            // A body (it has an empty pixel) is never at 4x: a picture made here stands in until the file's is read, and for good without one.
+            auto body=layer(12,16,5),lone=layer(12,16,6);for(auto* l:{&body,&lone})for(unsigned k=0;k<12;++k)l->pixels[k]=0;
+            picture(folder,body,0xff0a0b0cu);
+            std::atomic<bool> looked{false};   // the file is read only once the first picture was looked at: on a busy machine it came before
+            LargeStore store(folder,[&](const fs::path& path){while(!looked)std::this_thread::yield();return read(path);},size_t(16*8)*(20*8)*4*2);
+            const auto made=store.Find(body);looked=true;verify(made&&made->width==16*8&&made->height==20*8,"a body is drawn at 8x from its first frame");
+            const auto at=[&](int x,int y){return made->pixels[size_t(y)*made->width+unsigned(x)];};
+            verify(at(8*8,12*8)>>24==255&&!(at(8*8,8)>>24)&&!(at(2,12*8)>>24),"whole inside its cut-out, nothing past it");
+            store.Settle();const auto real=store.Find(body);verify(real&&real->pixels.front()==0xff0a0b0cu,"the file's picture takes its place");
+            store.Find(lone);store.Settle();verify(bool(store.Find(lone)),"without a file it stays");
+            for(int k=7;k<12;++k){auto more=layer(12,16,k);more.pixels[0]=0;store.Find(more);store.Settle();}
+            verify(store.Evicted()==5,"and it counts in the budget");
+        }
+        {
+            // A frame's layers at once: each its own picture, the same as one at a time, the pose shown twice included.
+            std::vector<FighterLayer> all;for(int k=20;k<26;++k){auto l=layer(12,16,k);for(unsigned j=0;j<12;++j)l.pixels[j]=0;all.push_back(std::move(l));}
+            all.push_back(all[0]);all.push_back(all[1]);all[1].smooth=false;
+            LargeStore store(folder,read);const auto large=FindAll(store,all);verify(large.size()==8&&!large[1],"a layer that is no fighter has none");
+            for(size_t k=0;k<8;++k)if(k!=1){const auto one=StandIn(all[k]);verify(large[k]&&one&&large[k]->pixels==one->pixels,"every new layer has its own picture");}
         }
         {
             // A folder half full loses the layers the tool never draws (seen in fewer than kRareFrames frames), not the others.

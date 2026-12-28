@@ -87,8 +87,7 @@ inline constexpr unsigned kConstants=28;
 inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
 // The painted stages, whose fighters are shown in their light; and the row (0..1) where the shadow at their feet starts, 15 lines over the feet, which goes with the floor (off once it leaves, and in the Pit II once somebody falls).
 inline constexpr bool Matched(unsigned arena){return (arena&&arena<mk5select::kArena3)||(arena>mk5stage::kStages2&&arena<=kStages&&!mk5select::Is(arena));}inline constexpr unsigned kLevelWide=134,kLevelHigh=64;
-inline constexpr bool Lights(unsigned arena){return Matched(arena)&&arena>mk5stage::kStages2;}   // MK2's and MK3's: a light among the layers keeps its colours (mk5_fighter_8x.hpp MarkLights)
-inline constexpr float MatchedAs(bool matched,unsigned arena,bool lights){return !matched?0.f:arena<=mk5stage::kStages2?1.f:lights?3.f:2.f;}   // mk5_crt_shader.hpp's fighters_matched
+inline constexpr float MatchedAs(bool matched,unsigned arena,bool lights){return !matched?0.f:lights?3.f:arena<=mk5stage::kStages2?1.f:2.f;}   // mk5_crt_shader.hpp's fighters_matched
 inline float Ground(const mk5stage::StagePass& s){
     constexpr uint8_t kRows[]{217,225,239,237,238,234,234,233,220,232};const unsigned second=s.arena-mk5stage::kStages2-1;const bool mk2=second<std::size(kRows);   // MK2's floors, each its own; MK3's are one but the Pit 3's walk and the Hidden Portal's bridge
     const float row=mk2?float(kRows[second])/kHeight:s.arena==mk5stage::kStages3+11?205.f/kHeight:s.arena==mk5stage::kStages3+13?199.f/kHeight:s.arena>mk5stage::kStages3?227.f/kHeight:.885f;

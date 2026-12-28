@@ -1,7 +1,9 @@
 #pragma once
 // The Remastered fighters at 8x. A fighter layer whose upscaled version exists is drawn from it, over the 4x picture; the
-// others stay 4x bicubic. The versions are made outside the game (tools/remaster/sprites.py), never by the game.
+// others from StandIn, and what that leaves out stays 4x bicubic. The versions are made outside the game
+// (tools/remaster/sprites.py).
 #include "mk5_fighter_bicubic.hpp"
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -15,7 +17,8 @@ inline constexpr unsigned large_scale=8;
 struct LargeFighter {unsigned width=0,height=0;std::vector<uint32_t> pixels;};
 using LargeFighters=std::vector<std::shared_ptr<const LargeFighter>>;   // one per layer of a frame; empty: none
 struct LargeBox {int left,top,right,bottom;};   // of the 8x frame
-struct LargeTile {int x=0,y=0;unsigned width=0,height=0;std::vector<uint32_t> pixels;std::vector<LargeBox> drawn;};   // a rectangle of the 8x frame; drawn: the boxes that hold all its pixels (DrawnBoxes)
+struct LargeTile {int x=0,y=0;unsigned width=0,height=0;std::vector<uint32_t> pixels;std::vector<LargeBox> drawn;std::vector<uint8_t> cells;};   // a rectangle of the 8x frame; drawn: the boxes that hold all its pixels (DrawnBoxes); cells: a byte for each kDrawnCell square, 0 where ComposeFighters8x put none
+inline constexpr unsigned kDrawnCell=64;
 
 // What names a layer's 8x version: its size and pixels (FNV-1a), wherever it is on the screen.
 // shortcut: 64 bits and the pixels are not compared; a clash would draw another pose's picture, take a longer key if one is ever seen.
@@ -32,6 +35,202 @@ inline uint64_t LayerKey(const FighterLayer& layer){
 // tool made it, the <key>.png of before stands in and the layer is asked for all the same (tools/remaster/sprites.py's FINE).
 inline constexpr uint32_t kRefinedMagic=0x3258384c;
 inline bool Refined(const std::filesystem::path& folder){const auto game=folder.filename();return game=="mk1"||game=="mk2"||game=="mk3";}
+
+// Per place inside a pixel at 8x, four taps from the pixel two (the first half) or one before: Catmull-Rom, then a B-spline.
+inline std::array<std::array<std::array<float,4>,2>,large_scale> Taps(){
+    std::array<std::array<std::array<float,4>,2>,large_scale> taps;constexpr int scale=large_scale;
+    for(int k=0;k<scale;++k){
+        const float t=(k+.5f)/scale+(k<scale/2?.5f:-.5f),u=1-t,t2=t*t,t3=t2*t;
+        taps[k]={{{(-t3+2*t2-t)/2,(3*t3-5*t2+2)/2,(-3*t3+4*t2+t)/2,(t3-t2)/2},{u*u*u/6,(3*t3-6*t2+4)/6,(-3*t3+3*t2+3*t+1)/6,t3/6}}};
+    }
+    return taps;
+}
+
+// The arcade's palettes end in pure white, and the light on an arm or a face is drawn with it: larger, it is a white patch. A white
+// among skin takes part of that skin's hue; a shirt's and a blade's stay. argb: a layer's pixels.
+inline std::vector<uint32_t> WarmWhites(std::vector<uint32_t> argb,unsigned width,unsigned height){
+    enum{None,Dark,White,Skin,Other};std::vector<uint8_t> kind(argb.size());
+    for(size_t i=0;i<argb.size();++i)if(const uint32_t p=argb[i];p>>24){
+        const float r=float(p>>16&255),g=float(p>>8&255),b=float(p&255),hi=std::max({r,g,b}),lo=std::min({r,g,b});
+        kind[i]=lo>204&&hi-lo<30.6f?White:r>115&&r>g&&g>=b&&hi-lo>.1f*hi&&lo>.33f*hi&&g>.5f*r?Skin:hi>76.5f?Other:Dark;}
+    const auto own=argb;constexpr int reach=3;
+    for(int y=0;y<int(height);++y)for(int x=0;x<int(width);++x){
+        const size_t i=size_t(y)*width+unsigned(x);if(kind[i]!=White)continue;
+        float count[5]={},skin[3]={};
+        for(int v=std::max(0,y-reach);v<=std::min(int(height)-1,y+reach);++v)for(int u=std::max(0,x-reach);u<=std::min(int(width)-1,x+reach);++u){
+            const size_t j=size_t(v)*width+unsigned(u);count[kind[j]]+=1;if(kind[j]==Skin)for(int c=0;c<3;++c)skin[c]+=float(own[j]>>(16-8*c)&255);}
+        if(count[Skin]<4||count[Skin]<=count[Other])continue;
+        const float share=.6f*(count[Skin]-count[Other])/(count[Skin]+count[Other]+.35f*count[White]);uint32_t to=own[i]&0xff000000u;
+        for(int c=0;c<3;++c)to|=uint32_t(float(own[i]>>(16-8*c)&255)*(1-share*(1-skin[c]/skin[0]))+.5f)<<(16-8*c);
+        argb[i]=to;
+    }
+    return argb;
+}
+
+// The refined pictures (sprites.py's FINE) smooth along every edge, and a face is smaller than that reach: a scar, an eye went and
+// skin was left all but white. Here, as a picture is read, each pixel of the arcade's gets its own colour back where the picture's
+// mean is more than kKept away, spread by the cubic and never past the colours around it, the whites as WarmWhites has them. On the
+// store's thread, some 5 ms for a body. A portrait (no empty pixel) is left alone.
+inline constexpr float kKept=.05f*255;
+inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsigned width,unsigned height){
+    constexpr int margin=fighter_margin,scale=large_scale,ring=2;
+    const int w=int(width)+2*margin,h=int(height)+2*margin,W=w*scale,s=w+2*ring;
+    if(argb.size()!=size_t(width)*height||int(art.width)!=W||int(art.height)!=h*scale||
+       std::none_of(argb.begin(),argb.end(),[](uint32_t p){return !(p>>24);}))return;
+    using Colour=std::array<float,3>;const size_t area=size_t(s)*unsigned(h+2*ring);
+    std::vector<Colour> own(area),wanted,seen(area),add(area),low(area),high(area);std::vector<uint8_t> in(area),kept(area);
+    const auto at=[&](int x,int y){return size_t(y+ring)*unsigned(s)+unsigned(x+ring);};
+    const auto body=[&](auto&& each){for(int y=margin;y<h-margin;++y)for(int x=margin;x<w-margin;++x)if(const size_t i=at(x,y);in[i])each(i,x,y);};
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)if(const uint32_t p=argb[size_t(y)*width+x];p>>24){
+        const size_t i=at(int(x)+margin,int(y)+margin);in[i]=1;own[i]={float(p>>16&255),float(p>>8&255),float(p&255)};}
+    const auto apart=[](const Colour& a,const Colour& b){return std::max({std::abs(a[0]-b[0]),std::abs(a[1]-b[1]),std::abs(a[2]-b[2])});};
+    // A chequer of two colours stands for the one between them (refined.py's checks).
+    wanted=own;
+    body([&](size_t i,int,int){
+        const size_t side[4]={i-s,i+1,i+s,i-1},corner[4]={i-s-1,i-s+1,i+s+1,i+s-1};Colour middle{};bool like[4];
+        for(const size_t j:side){if(!in[j])return;for(int c=0;c<3;++c)middle[c]+=own[j][c]/4;}
+        for(const size_t j:side)if(apart(own[j],middle)>=15.3f)return;
+        if(apart(middle,own[i])<=25.5f)return;
+        for(int k=0;k<4;++k)like[k]=in[corner[k]]&&apart(own[corner[k]],own[i])<30.6f;
+        for(int k=0;k<4;++k)if(like[k]&&like[(k+1)%4]){for(int c=0;c<3;++c)wanted[i][c]=(own[i][c]+middle[c])/2;return;}
+    });
+    const auto warm=WarmWhites(argb,width,height);auto target=wanted;
+    body([&](size_t i,int x,int y){const uint32_t p=warm[size_t(y-margin)*width+unsigned(x-margin)];for(int c=0;c<3;++c)target[i][c]+=float(p>>(16-8*c)&255)-own[i][c];});
+    // What the picture shows of each pixel, where it covers more than half of it.
+    body([&](size_t i,int x,int y){
+        uint32_t sum[4]={};
+        for(int v=0;v<scale;++v)for(int u=0;u<scale;++u){const uint32_t p=art.pixels[size_t(y*scale+v)*unsigned(W)+unsigned(x*scale+u)];for(int c=0;c<4;++c)sum[c]+=p>>(24-8*c)&255;}
+        bool rim=false,alone=true;   // on the outline, a pixel like none beside it is a leftover of the studio's wall (refined.py's strays)
+        for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)if(const size_t j=at(x+u,y+v);!in[j])rim=true;else if(j!=i&&apart(own[i],own[j])<40.8f)alone=false;
+        kept[i]=sum[0]>255*scale*scale/2&&!(rim&&alone);if(kept[i])for(int c=0;c<3;++c)seen[i][c]=sum[c+1]*255.f/sum[0]+target[i][c]-wanted[i][c];
+        low[i]=high[i]=target[i];for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)if(const size_t j=at(x+u,y+v);in[j])for(int c=0;c<3;++c){
+            low[i][c]=std::min(low[i][c],target[j][c]);high[i][c]=std::max(high[i][c],target[j][c]);}
+    });
+    // What to add per pixel so that its mean at 8x comes within kKept: the cubic's own mean over a pixel and its neighbours.
+    const auto taps=Taps();float mean[5]={};for(int k=0;k<scale;++k)for(int j=0;j<4;++j)mean[j+(k<scale/2?0:1)]+=taps[k][0][j]/scale;
+    for(int round=0;round<4;++round){
+        auto next=add;
+        body([&](size_t i,int,int){if(!kept[i])return;
+            for(int c=0;c<3;++c){float now=seen[i][c];for(int v=-2;v<=2;++v)for(int u=-2;u<=2;++u)now+=add[size_t(ptrdiff_t(i)+v*s+u)][c]*mean[v+2]*mean[u+2];
+                const float off=target[i][c]-now;next[i][c]=add[i][c]+off-std::clamp(off,-kKept,kKept);}});
+        add=std::move(next);
+    }
+    body([&](size_t i,int,int){for(int c=0;c<3;++c)add[i][c]+=target[i][c]-wanted[i][c];});
+    // The cut-out's border goes with the pixels beside it.
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(const size_t i=at(x,y);!in[i]){
+        float n=0;low[i]={255,255,255};
+        for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)if(const size_t j=size_t(ptrdiff_t(i)+v*s+u);in[j]){n+=1;for(int c=0;c<3;++c){add[i][c]+=add[j][c];low[i][c]=std::min(low[i][c],low[j][c]);high[i][c]=std::max(high[i][c],high[j][c]);}}
+        if(n>0)for(auto& v:add[i])v/=n;}
+    std::vector<Colour> row(own.size()/unsigned(h+2*ring));
+    for(int y=0;y<h*scale;++y){
+        const int from=y/scale-(y%scale<scale/2?2:1);bool any=false;
+        for(int x=0;x<s;++x){Colour v{};for(int k=0;k<4;++k){const auto& a=add[size_t(from+k+ring)*unsigned(s)+unsigned(x)];for(int c=0;c<3;++c)v[c]+=a[c]*taps[y%scale][0][k];}
+            row[size_t(x)]=v;any|=v[0]!=0||v[1]!=0||v[2]!=0;}
+        if(any)for(int x=0;x<W;++x){
+            auto& p=art.pixels[size_t(y)*unsigned(W)+unsigned(x)];const float alpha=float(p>>24)/255;if(alpha<=0)continue;
+            const Colour* a=&row[size_t(x/scale-(x%scale<scale/2?2:1)+ring)];const size_t i=at(x/scale,y/scale);uint32_t out=p&0xff000000u;
+            for(int c=0;c<3;++c){
+                const float was=float(p>>(16-8*c)&255),more=(a[0][c]*taps[x%scale][0][0]+a[1][c]*taps[x%scale][0][1]+a[2][c]*taps[x%scale][0][2]+a[3][c]*taps[x%scale][0][3])*alpha;
+                const float v=more<0?std::max(was+more,std::min(was,low[i][c]*alpha)):std::min(was+more,std::max(was,high[i][c]*alpha));
+                out|=uint32_t(std::clamp(v,0.f,float(p>>24))+.5f)<<(16-8*c);}
+            p=out;
+        }
+    }
+}
+
+// The picture of a layer the tool has not drawn (a pose cut by the screen's edge has one more at every step, so there will always
+// be some): the tool's recipe without its networks, in the layer's own size. Without it the layer went back to 4x, and with
+// it every fighter it touched (LargeLayers): a hit flashed in low resolution.
+// Palette steps are averaged as slopes (refined.py), the colours carried past the cut-out, both enlarged by a cubic
+// B-spline or bicubic, and the cut-out's edge drawn where the smoothed one crosses the middle. Null for a portrait (no
+// empty pixel) and past kStandInMost pixels. On the window's thread: some 1 ms for a body.
+inline constexpr unsigned kStandInMost=32768;
+typedef float Four __attribute__((vector_size(16)));typedef int32_t FourInts __attribute__((vector_size(16)));typedef uint8_t FourBytes __attribute__((vector_size(4)));   // a pixel at a time, on any processor
+// A stand-in's memory, kept for the next once the file's picture took its place: new pages cost a fifth of the work.
+inline std::shared_ptr<LargeFighter> Reused(size_t pixels){
+    struct Spare{std::mutex mutex;std::vector<std::vector<uint32_t>> kept;};static Spare& spare=*new Spare;   // never destroyed: a picture may outlive the statics
+    std::shared_ptr<LargeFighter> art(new LargeFighter,[](LargeFighter* a){
+        {std::lock_guard<std::mutex> lock(spare.mutex);if(spare.kept.size()<4)spare.kept.push_back(std::move(a->pixels));}
+        delete a;});
+    {std::lock_guard<std::mutex> lock(spare.mutex);if(!spare.kept.empty()){art->pixels=std::move(spare.kept.back());spare.kept.pop_back();}}
+    art->pixels.assign(pixels,0);return art;
+}
+inline std::shared_ptr<const LargeFighter> StandIn(const FighterLayer& layer){
+    constexpr int margin=fighter_margin,scale=large_scale,ring=1;   // ring: the colours' own border, never read as "outside"
+    const int w=int(layer.width)+2*margin,h=int(layer.height)+2*margin,W=w*scale,H=h*scale;
+    if(!layer.width||!layer.height||layer.pixels.size()!=size_t(layer.width)*layer.height||layer.pixels.size()>kStandInMost)return nullptr;
+    const int s=w+2*ring;const size_t area=size_t(s)*(h+2*ring);
+    if(std::none_of(layer.pixels.begin(),layer.pixels.end(),[](uint32_t p){return !(p>>24);}))return nullptr;   // a portrait, not a body
+    std::vector<Four> own(area),now,next;std::vector<uint8_t> in(area);   // blue, green, red, cut-out: a pixel's bytes
+    const auto pixels=WarmWhites(layer.pixels,layer.width,layer.height);
+    for(unsigned y=0;y<layer.height;++y)for(unsigned x=0;x<layer.width;++x)if(const uint32_t p=pixels[size_t(y)*layer.width+x];p>>24){
+        const size_t i=size_t(int(y)+margin+ring)*s+unsigned(int(x)+margin+ring);in[i]=1;
+        own[i]=Four{float(p&255),float(p>>8&255),float(p>>16&255),255};}
+    const int around[8]={-s,s,-1,1,-s-1,-s+1,s-1,s+1};
+    // Neighbours a palette step apart are one slope: averaged, each kept within .42 of a step (25.5) of its own colour.
+    std::vector<float> weight(area*8),total(area,1.f);
+    const auto rows=[&](auto&& row){for(size_t i=0;i<area;++i)if(in[i])row(i);};   // on one thread: handing rows this short to others takes longer
+    rows([&](size_t i){for(int k=0;k<8;++k)if(const size_t j=size_t(ptrdiff_t(i)+around[k]);in[j]){
+        const Four d=own[i]-own[j];const float apart=std::max({std::abs(d[0]),std::abs(d[1]),std::abs(d[2])});
+        total[i]+=weight[i*8+k]=std::max(0.f,1-apart/25.5f)*(k<4?1.f:.7f);}});
+    now=own;next=own;
+    for(int round=0;round<6;++round){
+        rows([&](size_t i){
+            Four sum=now[i];for(int k=0;k<8;++k)sum+=now[size_t(ptrdiff_t(i)+around[k])]*weight[i*8+k];
+            sum/=total[i];const Four low=own[i]-10.7f,high=own[i]+10.7f;sum=sum<low?low:sum;next[i]=sum>high?high:sum;});
+        std::swap(now,next);
+    }
+    // The colours three pixels past the cut-out, so that its edge mixes with none.
+    for(int round=1;round<=3;++round)for(int y=ring;y<h+ring;++y)for(int x=ring;x<w+ring;++x){
+        const size_t i=size_t(y)*s+unsigned(x);if(in[i])continue;
+        Four sum{};float n=0;for(int k=0;k<8;++k)if(const size_t j=size_t(ptrdiff_t(i)+around[k]);in[j]&&in[j]<=round){n+=1;sum+=now[j];}
+        if(n>0){in[i]=uint8_t(round+1);now[i]=sum/n;}
+    }
+    // The cut-out half smoothed before it is enlarged: its stairs go, a line one pixel wide stays. shown: where any of it can be seen.
+    std::vector<uint8_t> shown(area);
+    for(int y=ring;y<h+ring;++y)for(int x=ring;x<w+ring;++x){
+        const size_t i=size_t(y)*s+unsigned(x);float sum=own[i][3]*4;
+        for(int k=0;k<8;++k)sum+=own[size_t(ptrdiff_t(i)+around[k])][3]*(k<4?2.f:1.f);
+        now[i][3]=(own[i][3]+sum/16)/2;
+        if(sum>0)for(int v=std::max(0,y-2);v<=std::min(h+ring,y+2);++v)std::memset(&shown[size_t(v)*s+unsigned(std::max(0,x-2))],1,size_t(std::min(s-1,x+2)-std::max(0,x-2)+1));}
+    // Per place inside a pixel, four taps: Catmull-Rom for the colours, a B-spline for the cut-out.
+    std::array<std::array<Four,4>,scale> taps;const auto both=Taps();
+    for(int k=0;k<scale;++k)for(int j=0;j<4;++j)taps[k][j]=Four{both[k][0][j],both[k][0][j],both[k][0][j],both[k][1][j]};
+    const auto tap=[](int at,int size,int k){return std::clamp(at/scale-(at%scale<scale/2?2:1)+k,0,size-1);};
+    static thread_local std::vector<Four> wide;wide.resize(std::max(wide.size(),size_t(W)*h));Four* const across=wide.data();   // kept: its pages cost as much as the work
+    for(int y=0;y<h;++y){
+        const Four* row=now.data()+size_t(y+ring)*s+ring;
+        for(int x=0;x<w;++x)for(int half=0;half<2;++half){
+            const int at=x*scale+half*scale/2;const Four a=row[tap(at,w,0)],b=row[tap(at,w,1)],c=row[tap(at,w,2)],d=row[tap(at,w,3)];
+            for(int k=0;k<scale/2;++k){const auto& t=taps[half*scale/2+k];across[size_t(y)*W+unsigned(at+k)]=a*t[0]+b*t[1]+c*t[2]+d*t[3];}}
+    }
+    auto art=Reused(size_t(W)*H);art->width=unsigned(W);art->height=unsigned(H);
+    mk5stage::ForRows(unsigned(H),[&](unsigned y){
+        const Four* row[4];for(int k=0;k<4;++k)row[k]=across+size_t(tap(int(y),h,k))*W;
+        const auto& t=taps[y%scale];uint32_t* to=art->pixels.data()+size_t(y)*W;const uint8_t* cells=shown.data()+size_t(int(y)/scale+ring)*s+ring;
+        for(int x=0;x<W;++x){
+            if(!cells[x/scale]){x+=scale-1;continue;}
+            Four v=row[0][x]*t[0]+row[1][x]*t[1]+row[2][x]*t[2]+row[3][x]*t[3];const float edge=v[3];
+            if(edge<.34f*255)continue;
+            const float cover=edge>.54f*255?1.f:std::max(0.f,(edge/255-.44f)*5+.5f);
+            v[3]=255;const Four none{},full=none+255;v=v<none?none:v;v=v>full?full:v;
+            const FourBytes c=__builtin_convertvector(__builtin_convertvector(v*cover+.5f,FourInts),FourBytes);std::memcpy(&to[x],&c,4);
+        }
+    });
+    return art;
+}
+
+// A frame's layers from a store. A knock-down brings two or three new ones at once: each on a thread, which takes hardly longer
+// than one of them.
+template<class Store> LargeFighters FindAll(Store& store,const std::vector<FighterLayer>& layers){
+    LargeFighters large(layers.size());const unsigned count=unsigned(layers.size());unsigned fresh=0;
+    const auto find=[&](unsigned i){if(layers[i].smooth)large[i]=store.Find(layers[i]);};
+    for(const auto& l:layers)fresh+=l.smooth&&store.New(l);
+    if(fresh<2){for(unsigned i=0;i<count;++i)find(i);return large;}
+    mk5stage::ForRows(count,find,1);
+    for(unsigned i=0;i<count;++i)if(!large[i])find(i);   // the same picture twice: the other thread's was not ready
+    return large;
+}
 
 // How many layers wait in <folder>/pending for the tool. It never draws one seen in fewer than kRareFrames frames (sprites.py,
 // launcher_backend.hpp): those filled the folder up to `most` in the end, and no common pose was left any more. A folder
@@ -84,9 +283,11 @@ inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
         return std::make_pair(over,beside);
     };
     for(size_t i=0;i+1<layers.size();++i)for(size_t j=i+1;j<layers.size();++j){
-        auto& a=layers[i];auto& b=layers[j];if(!a.smooth||!b.smooth||b.order<a.order+2)continue;   // one after the other: two actors
+        auto& a=layers[i];auto& b=layers[j];if(!a.smooth||!b.smooth||a.thrown||b.thrown||b.order<a.order+2)continue;   // one after the other: two actors
         const auto [over,beside]=meet(a,b);if(beside<8||over*16>beside)continue;   // pieces of one picture have a pixel in common at most
-        bool between=false;for(size_t k=i+1;k<j;++k)between|=meet(a,layers[k]).first!=0;if(between)continue;
+        bool between=false;std::vector<size_t> over_a;   // thrown over the first piece alone: it goes in front of the whole
+        for(size_t k=i+1;k<j;++k)if(meet(a,layers[k]).first){if(layers[k].thrown&&!meet(b,layers[k]).first)over_a.push_back(k);else between=true;}
+        if(between)continue;
         for(int y=std::max(0,a.y-fighter_margin);y<std::min(int(height),a.y+int(a.height)+fighter_margin);++y)
             for(int x=std::max(0,a.x-fighter_margin);x<std::min(int(width),a.x+int(a.width)+fighter_margin);++x)
                 if(auto& o=order[size_t(y)*width+x];o>=a.order&&o<b.order&&!solid(b,x,y))o=b.order;
@@ -95,17 +296,20 @@ inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
         whole.pixels.assign(size_t(whole.width)*whole.height,0);
         for(const auto* l:{&a,&b})for(unsigned y=0;y<l->height;++y)for(unsigned x=0;x<l->width;++x)
             if(const uint32_t p=l->pixels[size_t(y)*l->width+x])whole.pixels[size_t(l->y-whole.y+int(y))*whole.width+unsigned(l->x-whole.x)+x]=p;
-        b=std::move(whole);layers.erase(layers.begin()+ptrdiff_t(i));j=i;   // the new layer against every other again
+        for(const size_t k:over_a)layers[k].order=whole.order+1;
+        const uint64_t top=whole.order;b=std::move(whole);std::stable_partition(layers.begin()+ptrdiff_t(i)+1,layers.begin()+ptrdiff_t(j)+1,[&](const FighterLayer& l){return l.order<=top;});
+        layers.erase(layers.begin()+ptrdiff_t(i));j=i;   // the new layer against every other again
     }
 }
 
 // A layer without a dark pixel is a light, not a body (a thrown hat's trail, the emperor's flash; the lightest body has 6% of
-// them): the light of a painted stage must not grey it, so the shader is told by its alpha (LightMark). True if there is one.
-inline bool MarkLights(FighterFrame& frame){
+// them): the light of a painted stage must not grey it, so the shader is told by its alpha (LightMark). guess: by that rule (MK2, MK3);
+// MK1 knows what is thrown. True if there is one.
+inline bool MarkLights(FighterFrame& frame,bool guess){
     bool any=false;
     for(auto& l:frame.layers){
         size_t solid=0,dark=0;for(const uint32_t p:l.pixels)if(p>>24){++solid;dark+=std::max({p>>16&255,p>>8&255,p&255})<90;}
-        any|=l.light=l.smooth&&solid&&dark*50<solid;
+        any|=l.light=l.smooth&&(l.thrown||(guess&&solid&&dark*50<solid));
     }
     return any;
 }
@@ -165,39 +369,41 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
         const int left=box.left,top=box.top,right=box.right,bottom=box.bottom;
         auto& tile=tiles[count];
         tile.x=left;tile.y=top;tile.width=unsigned(right-left);tile.height=unsigned(bottom-top);
-        tile.pixels.assign(size_t(tile.width)*tile.height,0);
-        for(const size_t j:box.layers){
-            const auto& layer=frame.layers[j];const auto& art=*large[j];
-            const int x0=(layer.x-margin)*scale,y0=(layer.y-margin)*scale;
-            const int from=std::max(left,x0),to=std::min(right,x0+int(art.width));
-            const int first=std::max(top,y0),last=std::min(bottom,y0+int(art.height));
-            if(from>=to||first>=last)continue;
-            mk5stage::ForRows(unsigned(last-first),[&](unsigned row){
-                const int y=first+int(row);
+        tile.pixels.resize(size_t(tile.width)*tile.height);
+        constexpr int cell=kDrawnCell;const int across=(right-left+cell-1)/cell,down=(bottom-top+cell-1)/cell;tile.cells.assign(size_t(across)*unsigned(down),0);
+        mk5stage::ForRows(unsigned(down),[&](unsigned band){for(int y=top+int(band)*cell,end=std::min(bottom,y+cell);y<end;++y){
+            auto* dest=tile.pixels.data()+size_t(y-top)*tile.width;std::fill_n(dest,tile.width,0u);
+            const auto* order=frame.opaque_order.data()+size_t(y/scale)*width;
+            for(const size_t j:box.layers){
+                const auto& layer=frame.layers[j];const auto& art=*large[j];
+                const int x0=(layer.x-margin)*scale,y0=(layer.y-margin)*scale;if(y<y0||y>=y0+int(art.height))continue;
                 const auto* source=art.pixels.data()+size_t(y-y0)*art.width;
-                const auto* order=frame.opaque_order.data()+size_t(y/scale)*width;
-                auto* dest=tile.pixels.data()+size_t(y-top)*tile.width;
-                for(int x=from;x<to;++x){
-                    const auto pixel=source[x-x0];const auto alpha=pixel>>24;
-                    if(!alpha||order[x/scale]>=layer.order)continue;
-                    auto& under=dest[x-left];
-                    const bool light=LightHere(layer,alpha,under);
-                    if(alpha==255||!under){under=lit?LightMark(pixel,light):pixel;continue;}
-                    uint32_t result=0;
-                    for(unsigned shift=0;shift<32;shift+=8)
-                        result|=std::min(255u,((pixel>>shift)&255)+(((under>>shift)&255)*(255-alpha)+127)/255)<<shift;
-                    under=lit?LightMark(result,light):result;
+                for(int x=std::max(left,x0),to=std::min(right,x0+int(art.width));x<to;x+=scale){   // an original pixel's width: all of them empty, solid or behind, most times
+                    if(order[x/scale]>=layer.order)continue;
+                    const auto* from=source+(x-x0);uint32_t any=0,all=~0u;for(int k=0;k<scale;++k){any|=from[k];all&=from[k];}
+                    if(!any)continue;
+                    tile.cells[size_t(band)*unsigned(across)+unsigned((x-left)/cell)]=1;auto* into=dest+(x-left);
+                    if(all>>24==255&&!layer.light){std::memcpy(into,from,scale*sizeof(uint32_t));continue;}
+                    for(int k=0;k<scale;++k){
+                        const auto pixel=from[k];const auto alpha=pixel>>24;if(!alpha)continue;
+                        auto& under=into[k];
+                        const bool light=LightHere(layer,alpha,under);
+                        if(alpha==255||!under){under=lit?LightMark(pixel,light):pixel;continue;}
+                        uint32_t result=0;
+                        for(unsigned shift=0;shift<32;shift+=8)
+                            result|=std::min(255u,((pixel>>shift)&255)+(((under>>shift)&255)*(255-alpha)+127)/255)<<shift;
+                        under=lit?LightMark(result,light):result;
+                    }
                 }
-            });
-        }
+            }
+        }},2);
     }
 }
 
 // The parts of a tile with a pixel: runs of cells of 64, a run the row above has too made one box with it. An ice burst's
 // tile is 4 million pixels, nearly all empty; sent whole it took the memory from the game's thread (20/12/2026: 18.4 ms a
 // frame against 15.3 without the 8x fighters). maybe: a byte a cell, 0 for one known to be empty; none: every cell is looked at.
-inline constexpr unsigned kDrawnCell=64;
-inline void DrawnBoxes(LargeTile& tile,const std::vector<uint8_t>& maybe={}){
+inline void DrawnBoxes(LargeTile& tile,const std::vector<uint8_t>& maybe){
     constexpr unsigned cell=kDrawnCell;const unsigned across=(tile.width+cell-1)/cell;
     tile.drawn.clear();
     for(unsigned top=0;top<tile.height;top+=cell){
@@ -217,6 +423,8 @@ inline void DrawnBoxes(LargeTile& tile,const std::vector<uint8_t>& maybe={}){
         }
     }
 }
+
+inline void DrawnBoxes(LargeTile& tile){DrawnBoxes(tile,tile.cells);}
 
 // SceneBase4x and the fighters over it, into a tile kept from frame to frame: only the cells drawn last time are emptied and only
 // those with something in them written and looked at (the whole 4x frame is 8.7 MB, nearly all of it empty).

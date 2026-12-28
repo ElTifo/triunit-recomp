@@ -118,13 +118,14 @@ static void check_lights(){
     FighterFrame f;f.serial=1;f.underlay.assign(W*H,0x203040);f.covered.assign(W*H,0);f.opaque_order.assign(W*H,1);
     f.layers={{2,2,10,5,true,std::vector<uint32_t>(50,0xffe0f0ffu),2},{16,2,10,5,true,std::vector<uint32_t>(50,0xffe0f0ffu),4}};
     f.layers[1].pixels[0]=f.layers[1].pixels[1]=0xff102030u;   // 4% dark: a body
-    if(!MarkLights(f)||!f.layers[0].light||f.layers[1].light)throw std::runtime_error("a light and a body are not told apart");
+    if(!MarkLights(f,true)||!f.layers[0].light||f.layers[1].light)throw std::runtime_error("a light and a body are not told apart");
     const auto alphas=[&](bool lit){LargeFighters large;for(const auto& l:f.layers){auto a=std::make_shared<LargeFighter>();a->width=(l.width+4)*8;a->height=(l.height+4)*8;a->pixels.assign(size_t(a->width)*a->height,0xffe0f0ffu);large.push_back(a);}
         std::vector<LargeTile> tiles;ComposeFighters8x(f,W,H,large,LargeLayers(f.layers,large),tiles);
         if(LargePixel(tiles,6*8,4*8)!=(lit?0xfee0f0ffu:0xffe0f0ffu)||LargePixel(tiles,20*8,4*8)!=0xffe0f0ffu)throw std::runtime_error("a light's alpha at 8x");};
     alphas(true);f.layers[0].pixels[0]=f.layers[0].pixels[1]=0xff102030u;
-    if(MarkLights(f))throw std::runtime_error("a body was taken for a light");
+    if(MarkLights(f,true))throw std::runtime_error("a body was taken for a light");
     alphas(false);
+    f.layers[1].thrown=true;if(!MarkLights(f,false)||f.layers[0].light||!f.layers[1].light)throw std::runtime_error("what is thrown is no light");
     if(LightMark(0x80102030u,true)!=0x80102030u)throw std::runtime_error("an outline's alpha changed");
 }
 static void check_pieces(){
@@ -138,6 +139,8 @@ static void check_pieces(){
     if(f.opaque_order[3*W+9]<f.layers[0].order||f.opaque_order[8*W+9]>=f.layers[0].order||f.opaque_order[3*W+12]>=f.layers[0].order)throw std::runtime_error("what stands before a joined pose");
     for(int n=0;n<3;++n){auto g=apart;g.layers.pop_back();if(n==0)g.layers[1].order=6;if(n==1)g.layers[1].y=5;if(n==2)g.layers[1].x=16;   // the next draw; over each other; 2 pixels of a cut
         const auto before=g.opaque_order;JoinPieces(g,W,H);if(g.layers.size()!=2||g.opaque_order!=before)throw std::runtime_error("two actors were joined");}
+    auto g=apart;g.layers.pop_back();g.layers.insert(g.layers.begin()+1,box(10,3,4,2,0xfff0f0ffu,6));g.layers[1].thrown=true;JoinPieces(g,W,H);   // a knife over the head alone
+    if(g.layers.size()!=2||g.layers[0].thrown||g.layers[0].order!=7||!g.layers[1].thrown||g.layers[1].order!=8)throw std::runtime_error("a knife kept a pose apart");
 }
 static void check_large(){
     using namespace mk5presentation;
@@ -193,6 +196,7 @@ static void check_large(){
              auto a=std::make_shared<LargeFighter>();a->width=(l.width+4)*8;a->height=(l.height+4)*8;a->pixels.resize(size_t(a->width)*a->height);
              for(auto& p:a->pixels){const uint32_t v=next(),al=v%3==0?0:v%3==1?255:v>>16&255;p=al<<24|((v&0xff)*al/255)<<16|((v>>4&0xff)*al/255)<<8|((v>>2&0xff)*al/255);}
              if(trial%2)for(size_t k=0;k<a->pixels.size();++k)if((k%a->width/48+k/a->width/48+i)%3)a->pixels[k]=0;   // shards: most of the tile is empty
+             if(trial%3==0)for(size_t k=0;k<a->pixels.size();++k)if((k%a->width/8+k/a->width/8+i)%2)a->pixels[k]|=0xff000000u;   // whole pixels of a body
              f.layers.push_back(std::move(l));big.push_back(a);
          }
          const std::vector<uint8_t> all(f.layers.size(),1);ComposeFighters8x(f,W,H,big,all,tiles);
@@ -259,7 +263,30 @@ static void hidden_scenery_test(){
     if(c[1]!=7)throw std::runtime_error("Between two pixels over the stage, the hidden one took the colour below, not the one on its left");
 }
 
+// The refined picture lost a scar (all skin): it comes back, the skin round it stays, and white light on skin is no longer white.
+void check_keep(){
+    using namespace mk5presentation;
+    constexpr uint32_t skin=0xffc69c7b,red=0xffb50000,white=0xffffffff,cloth=0xffb5b5b5;constexpr unsigned n=16,wide=(n+4)*8;
+    std::vector<uint32_t> own(n*n,skin);own[0]=0;own[8*n+8]=red;
+    LargeFighter art;art.width=art.height=wide;art.pixels.assign(size_t(wide)*wide,skin);
+    KeepArcade(art,own,n,n);
+    const auto green=[&](unsigned x,unsigned y){unsigned sum=0;for(unsigned v=0;v<8;++v)for(unsigned u=0;u<8;++u)sum+=art.pixels[size_t((y+2)*8+v)*wide+(x+2)*8+u]>>8&255;return sum/64;};
+    if(green(8,8)>40||green(3,3)!=0x9c||(art.pixels[0]!=skin))throw std::runtime_error("a refined picture did not get the arcade's pixel back");
+    auto lit=own;lit[4*n+4]=white;const auto warm=WarmWhites(lit,n,n)[4*n+4];
+    std::vector<uint32_t> shirt(n*n,cloth);shirt[0]=0;shirt[4*n+4]=white;
+    if((warm&255)>240||(warm>>16&255)!=255||WarmWhites(shirt,n,n)!=shirt)throw std::runtime_error("the whites among skin");
+    const auto before=art.pixels;own[0]=skin;KeepArcade(art,own,n,n);if(art.pixels!=before)throw std::runtime_error("a portrait was touched");
+}
+
 int main(int argc,char**){
+    {   // a pose of MK2's select screen past the picture's sides, 67 columns each: each texel stays on its own side
+        using namespace mk5presentation;using S=FighterSurface;S wide(1024);auto left=wide.Draw(1);wide.Write(left,512-67,5,0,S::kLeft);wide.Write(left,512-60,5,0,S::kLeft);
+        auto right=wide.Draw(2);wide.Write(right,400,6,0,S::kRight);wide.Write(right,466,6,0,S::kRight);
+        FighterCapture c;c.Begin(400,1);const std::vector<uint32_t> line(400);FighterFrame f;
+        c.Line(wide,0,0,0,line.data(),nullptr,[](uint16_t pen){return uint32_t(pen);},true,56);c.Complete(1,f);
+        if(f.layers.size()!=2||f.layers[0].x!=-67||f.layers[0].width!=8||f.layers[1].x!=400||f.layers[1].width!=67)
+            throw std::runtime_error("A pose past the picture's side came out on the other");
+    }
     painted_stage_test();hidden_scenery_test();
     try{
         check_outline();check_lights();check_pieces();
@@ -288,7 +315,7 @@ int main(int argc,char**){
         ComposeFighters4x(composed,10,8,{first,between,second,front});
         check(0xdfd0b849637f1b32ull,composed);
         check_capture();
-        check_large();
+        check_large();check_keep();
         if(argc>1){
             std::cout<<std::hex;
             for(const auto* pixels:{&first_scaled,&second_scaled,&std::as_const(composed)}){

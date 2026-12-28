@@ -162,7 +162,7 @@ int Mk5LiveVideo::FighterColumn(uint32_t pointer)const{
     const auto picture=ram_pointer(m,object+0x180);const int stands=int16_t(RomWord(picture+0x20));
     return int(int16_t(word(object+0x90)))+(word(object+0xe0)&0x10?int(RomWord(picture))-stands:stands);
 }
-uint64_t Mk5LiveVideo::FighterOwner(uint32_t caller)const{
+uint64_t Mk5LiveVideo::FighterOwner(uint32_t caller,uint16_t palette)const{
     const auto object=cpu.a[0];
     if(caller!=0xffc7a720 || !actor_slot(object))return 0;
     if(object==held_prop){
@@ -180,7 +180,9 @@ uint64_t Mk5LiveVideo::FighterOwner(uint32_t caller)const{
             component=ram_pointer(m,component+0x20);
         }
     }
-    return 0;
+    // What a fighter throws (the world objects left but the blood). Its parts share its palette: one owner, one picture.
+    const auto mode=m.ram[(0x01051190-0x01000000)/16];const auto colours=WidePalette((palette>>8)&0x7f);
+    return (mode==2 || mode==3 || mode==5 || mode==6) && colours!=kBloodPalette?uint64_t(1)<<32|colours:0;
 }
 void Mk5LiveVideo::FighterRamWrite(uint32_t pc,uint32_t address,uint32_t value){
     if(!fighters.enabled())return;
@@ -349,7 +351,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     if(!Shape(r,gfx,d) || pending)throw std::runtime_error("MK5 DMA unsupported mode/source/overlap frontier");
     regs=r;irq.SetExternalLine(0,false);uint64_t now=irq.elapsed_quanta()*10;due=now+41ULL*((d.width*256)/d.xstep)*((d.height*256)/d.ystep);pending=true;commands.push_back({pc,now,due,r});
     const auto caller=ObjectDrawReturn(pc);
-    const auto owner=FighterOwner(caller);
+    const auto owner=FighterOwner(caller,r[8]);
     const bool scenery=!owner && IsBackdropDma(caller);
     auto draw=fighters.Draw(owner);
     // Widescreen: in the real walk, the staged draws up to this object come first and this draw is mirrored inside its
@@ -424,7 +426,7 @@ bool Mk5LiveVideo::ShadowWrite(uint32_t pc,unsigned offset,uint16_t value){
         }
     }
     const auto caller=ObjectDrawReturn(pc);
-    const WideEntry e{r,cpu.a[0],wide_hud,wide_hud?-1:wide_layer,0,!wide_hud && !FighterOwner(caller) && IsBackdropDma(caller)};
+    const WideEntry e{r,cpu.a[0],wide_hud,wide_hud?-1:wide_layer,0,!wide_hud && !FighterOwner(caller,r[8]) && IsBackdropDma(caller)};
     if(e.scenery&&!d.fill){const unsigned slot=(r[8]>>8)&0x7f;Crowd(r[5]>>8&1,d.source,wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot));}
     if(wide_hud){WideStage(e);WideRing(e,wide_staged);}else{wide_plane.push_back(e);WideRing(e,wide_plane);}
     return true;

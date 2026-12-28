@@ -174,7 +174,7 @@ public:
 // shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
 class LargeStore {
     using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
-    struct Entry{Art art;uint64_t used=0;bool block=false;};
+    struct Entry{Art art;uint64_t used=0;bool block=false,made=false;};   // made: StandIn's, until the worker brings the file's
     // Bytes of pictures kept, the least recently drawn leaving first: the fighters' and, apart, the scenery blocks' (as
     // much as the GPU atlas holds), so that blocks never push a fighter out.
     static constexpr size_t kBudget=size_t(512)<<20,kBlockBudget=size_t(256)<<20;
@@ -214,6 +214,7 @@ class LargeStore {
             for(unsigned shift=0;shift<24;shift+=8)cut|=std::min((pixel>>shift)&255,alpha)<<shift;
             pixel=cut;
         }
+        if(ask.magic==mk5presentation::kRefinedMagic)mk5presentation::KeepArcade(*art,ask.argb,ask.width,ask.height);
         return art;
     }
     // The layer or block as the tool reads it (Ask). Whole or absent.
@@ -244,6 +245,16 @@ class LargeStore {
         }
         return true;
     }
+    // Back under the budget, `key` kept (`mutex` held).
+    void Fit(bool block,uint64_t key){
+        for(auto& kept=block?block_bytes:bytes;kept>(block?kBlockBudget:kBudget);){
+            auto oldest=known.end();
+            for(auto entry=known.begin();entry!=known.end();++entry)
+                if(entry->second.art&&entry->second.block==block&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
+            if(oldest==known.end())break;
+            kept-=oldest->second.art->pixels.size()*4;known.erase(oldest);++evicted;   // asked for again when drawn again
+        }
+    }
     void Work(){
         const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         ComPtr<IWICImagingFactory> factory;CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
@@ -265,14 +276,9 @@ class LargeStore {
             lock.lock();reading.erase(key);
             if(!art)continue;
             const bool block=ask.magic==kPieceMagic;auto& kept=block?block_bytes:bytes;
-            known[key].art=art;known[key].block=block;kept+=art->pixels.size()*4;
-            while(kept>(block?kBlockBudget:kBudget)){
-                auto oldest=known.end();
-                for(auto entry=known.begin();entry!=known.end();++entry)
-                    if(entry->second.art&&entry->second.block==block&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
-                if(oldest==known.end())break;
-                kept-=oldest->second.art->pixels.size()*4;known.erase(oldest);++evicted;   // asked for again when drawn again
-            }
+            auto& mine=known[key];if(mine.art)kept-=mine.art->pixels.size()*4;
+            mine.art=art;mine.block=block;mine.made=false;kept+=art->pixels.size()*4;
+            Fit(block,key);
         }
         lock.unlock();factory.Reset();
         if(SUCCEEDED(com))CoUninitialize();
@@ -300,16 +306,20 @@ public:
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
         if(!shown.empty())try{Count();}catch(...){}   // a full disk loses this session's counts, nothing else
     }
-    // The layer's picture if it is in memory. The first call for a layer asks the worker for it.
+    bool New(const mk5presentation::FighterLayer& layer){const auto key=mk5presentation::LayerKey(layer);std::lock_guard<std::mutex> lock(mutex);return !known.count(key);}   // no call of Find for it yet (FindAll)
+    // The layer's picture if it is in memory, else one made here (StandIn). The first call for a layer asks the worker for it.
     Art Find(const mk5presentation::FighterLayer& layer){
         constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
         const auto key=mk5presentation::LayerKey(layer);
-        std::lock_guard<std::mutex> lock(mutex);
+        std::unique_lock<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
         if(fresh){asked.push_back({key,refined?mk5presentation::kRefinedMagic:kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
-        else if(!entry->second.art&&reading.count(key))++fighter_waits;
+        else if(entry->second.made&&reading.count(key))++fighter_waits;
         entry->second.used=++clock;++shown[key];
-        return entry->second.art;
+        if(!fresh)return entry->second.art;
+        lock.unlock();auto made=mk5presentation::StandIn(layer);lock.lock();
+        auto& mine=known[key];if(!mine.art&&made){mine.art=made;mine.made=true;bytes+=made->pixels.size()*4;Fit(false,key);}   // the worker may have been faster
+        return mine.art;
     }
     // A scenery block's picture (width, height: its art's) if it is in memory; the first call asks the worker for it.
     Art FindPiece(uint64_t key,unsigned width,unsigned height){
@@ -1101,14 +1111,14 @@ struct Mk5Window::Impl {
         ++prepared_count;
         frame.draws.Resolve();   // the record's draws named here, off the game's thread (plan 2026-12-04, F5); a frame the game outran is not counted
         if(frame.draws.serial){++draw_frames;for(size_t k=0;k<frame.draws.count.size();++k)draw_pixels[k]+=frame.draws.count[k];}
-        frame.lights=mk5stagegpu::Lights(frame.fighters.dressing.stage.arena)&&mk5presentation::MarkLights(frame.fighters);
+        frame.lights=mk5stagegpu::Matched(frame.fighters.dressing.stage.arena)&&mk5presentation::MarkLights(frame.fighters,frame.fighters.dressing.stage.arena>mk5stage::kStages2);
         frame.actors=!frame.fighters.layers.empty();
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
         if(frame.actors&&large_store&&!large_stopped){
             if(large_store->Fine())mk5presentation::JoinPieces(frame.fighters,frame.width,frame.height);
-            for(const auto& layer:frame.fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
+            large=mk5presentation::FindAll(*large_store,frame.fighters.layers);
             chosen=mk5presentation::LargeLayers(frame.fighters.layers,large);
         }
         // The scenery blocks with a picture, where the palette their key names is the one shown, or it faded (F6: the
@@ -2240,7 +2250,8 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
             // 8 late frames within 1200 (22 s) after the first 600: the 8x fighters may not fit this PC (2 cores: 55 late in
             // 2 min against 5 at 4x). The next 1200 frames are drawn at 4x; at most 2 late frames there keep 4x for the
             // session, more mean the PC is late for another reason (the reporter's wide frames) and 8x comes back for good.
-            if(impl->large_store&&impl->frames>=600){
+            // Only on up to 4 logical cores: on 16 the test always ended in 8x, and cost the first fight 20 s of low resolution.
+            if(static const bool few=std::thread::hardware_concurrency()<=4;few&&impl->large_store&&impl->frames>=600){
                 if(impl->guard==0&&late){auto& at=impl->late_at;at[impl->late_next++%at.size()]=impl->frames;
                     if(impl->late_next>=at.size()&&impl->frames-at[impl->late_next%at.size()]<1200){impl->guard=1;impl->guard_late=0;impl->guard_at=impl->frames;impl->large_stopped=true;}}
                 else if(impl->guard==1&&(impl->guard_late+=late,impl->frames-impl->guard_at>=1200)){
