@@ -29,6 +29,7 @@
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
 #include "../include/mk5_projectiles.hpp"
+#include "../mk2/mk2_doors.hpp"
 #include "../include/mk5_hud_pens.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
@@ -560,8 +561,44 @@ struct Scanout {
             }
         }
         if (wide) PresentWide(shade);
+        CloseDoors();
         ++frames;
         if (presented) presented(*this);
+    }
+    // The continue screen's doors close from above and below over the fight's frozen page. By then the fight is over for the painted stage and the
+    // fighters, and what stands past the arcade's 400 columns lost its palettes to the doors: the fight's last whole frame stays behind them instead,
+    // as MK2's (mk2_doors.hpp), and past the 400 columns their edge goes on in black, as the screen they end in. Presentation only, not state.
+    mk2doors::Picture before_doors_; std::vector<uint16_t> doors_page_; bool doors_shut_ = false;
+    void CloseDoors() {
+        if (!layers || !look_stage || !look_mode || look_mode() != unsigned(mk2doors::kMode)) { before_doors_ = {}; return; }
+        const bool w = wide && wide_present; auto &shown = w ? wide_presentation : presentation, &behind = w ? wide_backdrop : backdrop;
+        auto& lit = w ? wide_emissive : emissive; auto& f = w ? wide_fighters : fighters;
+        if (look_stage()) { before_doors_ = {shown, behind, lit, f, w ? draw_frame_ : mk5draw::Frame{}}; doors_page_ = pens; doors_shut_ = false; return; }
+        if (!before_doors_) return;
+        constexpr int W = kFrameWidth, H = kFrameHeight, kGap = 6;   // kGap: rows a door may have alike with the page under it
+        const auto changed = [&](int x, int y) { const size_t i = size_t(y + kTop) * kWidth + size_t(x + kLeft); return pens[i] != doors_page_[i]; };
+        std::array<int, W> top{}, low{}; int rest = 0; bool shut = true;   // each column's rows between the doors; none once they shut
+        if (!doors_shut_) for (int x = 0; x < W; ++x) {
+            int a = 0, b = H;
+            for (int y = 0; y < H && y < a + kGap; ++y) if (changed(x, y)) a = y + 1;
+            for (int y = H - 1; y >= a && y >= b - kGap; --y) if (changed(x, y)) b = y;
+            for (int y = a; y < b; ++y) rest += changed(x, y);
+            top[size_t(x)] = a; low[size_t(x)] = b; shut &= a >= b;
+        }
+        if (!shut && rest > W * H / 16) { before_doors_ = {}; return; }   // another page, not the doors
+        doors_shut_ = shut;   // the page keeps the fight's sides a few frames more: they stay black until the mode is over
+        if (before_doors_.record.serial) before_doors_.record.Resolve();
+        ++before_doors_.fighters.dressing.stage.tick;   // the painted stage goes on moving
+        mk2doors::Picture out = before_doors_; auto& r = out.record;
+        const int wide_width = int(shown.size() / size_t(H)), margin = (wide_width - W) / 2; const size_t n = shown.size(); const bool record = r.serial && r.writer.size() == n;
+        out.fighters.serial = out.fighters.serial && out.fighters.underlay.size() == n ? frames + 1 : 0;
+        for (int y = 0; y < H; ++y) for (int x = -margin; x < W + margin; ++x) {
+            const size_t c = size_t(std::clamp(x, 0, W - 1)), i = size_t(y * wide_width + x + margin); if (y >= top[c] && y < low[c]) continue;
+            out.Door(i, int(c) == x ? 0xff000000u | presentation[size_t(y * W + x)] : 0xff000000u);
+            if (record) { r.writer[i] = mk5draw::kGenerated; r.under[i] = mk5draw::kUnknown; r.pen[i] = 0; }
+        }
+        if (record) { r.serial = frames + 1; r.Mark(); r.count = {}; for (const uint32_t id : r.writer) ++r.count[std::min<uint32_t>(id, mk5draw::kFirst)]; } else r = {};
+        shown = std::move(out.shown); behind = std::move(out.backdrop); lit = std::move(out.lit); f = std::move(out.fighters); if (w) draw_frame_ = std::move(r);
     }
     // Self-check of `fighters`: its layers over the underlay at 1x (opaque order kept) must give `presentation`; mismatched pixels.
     uint64_t FighterMismatched() const {

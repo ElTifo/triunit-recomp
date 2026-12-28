@@ -47,14 +47,17 @@ uint slot(int2 p){uint k=tKind.Load(int3(at(p),0))&15;return (uKinds[k>>3]>>((k&
 struct Prep{float4 a:SV_Target0,b:SV_Target1,c:SV_Target2,d:SV_Target3;};
 // For a stage's relief: the logarithm of the art's light; and that light, the third slot's share alone
 float2 Light(float3 c,float wall){float l=dot(sat(c),float3(.3,.59,.11));return float2((log(l+.06)+2.82)/2.9,l*wall);}
-// A clean stage's digitized art without its mottle, once a frame at the art's own size (Masks reads it for the art): near colours alike are averaged, an edge is kept
-float4 Even(float4 sp:SV_Position):SV_Target{int2 q=int2(sp.xy);float3 c=tAlb.Load(int3(q,0)).rgb;uint s=slot(q);float3 a=c;float n=1,k=4.5/(.08+.5*dot(c,float3(.3,.59,.11)));
-    [loop]for(int y=-2;y<=2;++y)[loop]for(int x=-2;x<=2;++x){int2 r=q+int2(x,y);if((x|y)==0||slot(r)!=s)continue;float3 v=tAlb.Load(int3(at(r),0)).rgb,d=v-c;float w=exp(-dot(int2(x,y),int2(x,y))*.09-dot(d,d)*k);a+=v*w;n+=w;}return float4(a/n,1);}
+// A clean stage's digitized art without its mottle, once a frame at the art's own size (Masks reads it for the art): near colours alike are averaged, a dot alone among others goes unless it is a light, an edge is kept; then what stands out of its surroundings a little more, or it would look soft at the screen's size
+float4 Even(float4 sp:SV_Position):SV_Target{int2 q=int2(sp.xy);float3 c=tAlb.Load(int3(q,0)).rgb;uint s=slot(q);float3 a=c,g=c;float n=1,m=1,k=9./(.08+.5*dot(c,float3(.3,.59,.11)));
+    [loop]for(int y=-2;y<=2;++y)[loop]for(int x=-2;x<=2;++x){int2 r=q+int2(x,y);if((x|y)==0||slot(r)!=s)continue;float3 v=tAlb.Load(int3(at(r),0)).rgb,d=v-c;float w=exp(-dot(int2(x,y),int2(x,y))*.16-dot(d,d)*k);a+=v*w;n+=w;w=exp(-dot(int2(x,y),int2(x,y))*.35);g+=v*w;m+=w;}a=lerp(g/m,a/n,max(sat((n-1)/1.4),sm(.25,.45,dot(c-g/m,float3(.3,.59,.11)))));g=a-g/m;return float4(sat(a+g*.75*sm(.015,.07,length(g))),1);}
 float3 Art(int2 q){return tAlb.Load(int3(at(q),0)).rgb;}
+// The art between its pixels: Catmull-Rom, held within the four round it, so no halo at an edge
+float3 Cubic(int2 b,float2 f){float4 x=float4(f.x*(-.5+f.x*(1-.5*f.x)),1+f.x*f.x*(-2.5+1.5*f.x),f.x*(.5+f.x*(2-1.5*f.x)),f.x*f.x*(-.5+.5*f.x)),y=float4(f.y*(-.5+f.y*(1-.5*f.y)),1+f.y*f.y*(-2.5+1.5*f.y),f.y*(.5+f.y*(2-1.5*f.y)),f.y*f.y*(-.5+.5*f.y));
+    float3 c=0,lo=9,hi=0;[loop]for(int j=0;j<4;++j)[loop]for(int i=0;i<4;++i){float3 a=Art(b+int2(i-1,j-1));c+=a*x[i]*y[j];if((i==1||i==2)&&(j==1||j==2)){lo=min(lo,a);hi=max(hi,a);}}return clamp(c,lo,hi);}
 Prep Masks(float4 sp:SV_Position){float2 p=(sp.xy/res-uGrid.zw)/uGrid.xy*SZ-.5;int2 b=int2(floor(p));
     // One kind all round (most of the frame): what the sums below give, without them
     uint every=47,any_=0;[loop]for(int v=-2;v<=3;++v)[loop]for(int u=-2;u<=3;++u){uint k=tKind.Load(int3(at(b+int2(u,v)),0))&47;every&=k;any_|=k;}
-    [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=Art(b),r=Art(b+int2(1,0)),x=Art(b+int2(0,1)),y=Art(b+int2(1,1));c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
+    [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){{float2 f=p-b;c=Cubic(b,lerp(f,f*f*(3-2*f),.35))/max(uLight,.05);}}
         o.a=float4(sat(c),s==9);o.b=float4(s==0,s==1,s==2,s==3);o.c=float4(s==4,s==5,s==6,s==7);o.d=float4(s==8,(any_&32)!=0,Light(c,s==3));return o;}
     float m[11];[unroll]for(int i=0;i<11;++i)m[i]=0;float shade=0,sum=0,ws=0;float3 col=0,near_=0;float best=1e9;
     [loop]for(int y=-2;y<=3;++y)[loop]for(int x=-2;x<=3;++x){int2 q=b+int2(x,y);float2 d=float2(q)-p;float w=exp(-dot(d,d)/(2*.71*.71));uint raw=tKind.Load(int3(at(q),0));uint s=slot(q);sum+=w;

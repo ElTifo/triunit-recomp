@@ -252,14 +252,6 @@ template <class Skip> void Relief(const Planes& p, Work& w, float lx, float ly, 
     } });
 }
 inline void Lumas(const Planes& p, Work& w) { const size_t n = size_t(p.width) * p.height; w.luma.resize(n); Rows(int(p.height), [&](int y) { for (size_t i = size_t(y) * p.width, end = i + p.width; i < end; ++i) w.luma[i] = Luma(Unpack(Source(p, i))); }); }
-// The sheets' rim(): the light that grazes a pixel from what is behind it, seen towards (dx, dy) within n steps.
-template <class Behind> float Rim(const Planes& p, int x, int y, int dx, int dy, int n, Behind&& behind) {
-    for (int k = 1; k <= n; ++k) {
-        const int xx = x + dx * k, yy = y + dy * k; if (xx < 0 || yy < 0 || xx >= int(p.width) || yy >= int(p.height)) return 0;
-        if (behind(Under(p, size_t(yy) * p.width + xx))) return 1 - float(k - 1) / float(n);
-    }
-    return 0;
-}
 // True once a stage or a size: the fields fixed on the screen are made again.
 inline bool Fresh(const Frame& f, const Planes& p, Work& w) {
     if (w.held == f.arena && w.heldW == int(p.width) && w.heldH == int(p.height)) return false;

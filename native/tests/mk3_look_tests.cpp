@@ -55,6 +55,27 @@ void Unpainted() {
     Negative(bad.FighterMismatched() != 0, "unpainted: an underlay of other colours");
 }
 
+// The continue screen's doors: the fight's last frame stays between them though its palettes went to them, in 4:3 and past the wide frame's 400
+// columns, where the doors' edge goes on in black; another page, or a mode that is not the match's end, shows itself.
+void Doors() {
+    constexpr int kDoor = 40; mk5wide::Layer<uint16_t> layer;
+    const auto run = [&](bool wide, unsigned mode, int door, auto&& see) {
+        Rig r; Book k; Sky(r, true); k.Palette(r, 0, kDusk, Clear(0x7fff)); Scanout s; bool stage = true;
+        s.layers = &r.layers; k.Attach(s); s.look_mode = [=] { return mode; }; s.look_stage = [&] { return stage; }; if (wide) s.EnableWide(&layer, true);
+        r.Render(s); r.Render(s); const auto was = wide ? s.wide_presentation : s.presentation; stage = false;
+        k.Palette(r, 0, kDusk, Clear(0x03e0)); k.Palette(r, 1, 0xffc32a30, std::vector<uint16_t>(64, 0x5294)); r.Slot(0, kFighter); r.Queued(0x0105db70, kPlaneScroll);
+        r.Draw(0, 0, Scanout::kFrameWidth, door, 0x0100, 0); r.Render(s); if (door == Scanout::kFrameHeight) r.Render(s); see(s, was); };
+    const uint32_t grey = Scanout::Rgb(0x5294), green = Scanout::Rgb(0x03e0);
+    run(false, 3, kDoor, [&](const Scanout& s, const auto& was) {
+        Check((s.presentation[At(5, 5)] & 0xffffff) == grey && std::equal(was.begin() + kDoor * Scanout::kFrameWidth, was.end(), s.presentation.begin() + kDoor * Scanout::kFrameWidth), "doors: the fight as it stood under them, whatever its palettes hold now");
+        Check(s.fighters.serial == s.frames && s.fighters.covered[At(110, 20)] == 0, "doors: the fighters' layers go on, none over a door"); });
+    run(true, 3, kDoor, [&](const Scanout& s, const auto& was) { constexpr size_t W = Scanout::kWideWidth;
+        Check((s.wide_presentation[5 * W + 3] & 0xffffff) == 0 && (s.wide_presentation[5 * W + W / 2] & 0xffffff) == grey && s.wide_presentation[100 * W + 3] == was[100 * W + 3], "doors: the wide frame's sides close with them"); });
+    run(true, 3, Scanout::kFrameHeight, [&](const Scanout& s, const auto&) { constexpr size_t W = Scanout::kWideWidth;
+        Check((s.wide_presentation[100 * W + 3] & 0xffffff) == 0 && (s.wide_presentation[100 * W + W / 2] & 0xffffff) == grey, "doors: shut, the sides stay black while the page still holds the fight's"); });
+    run(false, 2, kDoor, [&](const Scanout& s, const auto&) { Negative((s.presentation[At(5, 100)] & 0xffffff) == green, "doors: a fight's own mode shows the page"); });
+}
+
 // The Graveyard's moon glows in HDR by the arcade's own shape; painted, it does not.
 void Moonglow() {
     Rig r; Book k; Sky(r, false, false, 21); k.Palette(r, 0, 0xffcc9710, Clear(0x7fff)); Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
@@ -300,7 +321,7 @@ void Undone() {
 }
 }
 int main() {
-    Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Unpainted(); Moonglow(); Wide(); Dusk();
+    Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Doors(); Unpainted(); Moonglow(); Wide(); Dusk();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }
