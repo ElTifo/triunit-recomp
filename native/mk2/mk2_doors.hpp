@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <vector>
 namespace mk2doors {
-inline constexpr uint32_t kTrim = 0xffaca070;   // the palette of the doors' inner edges: one strip a door, from the first frame to the last
 inline constexpr unsigned kLine = 150;          // a line of the picture both strips cross
 inline constexpr int kMode = 3;                 // the mode after a fight
 // The arcade's columns each door covers; none: no doors.
@@ -21,11 +20,26 @@ inline Doors At(int first, int last) {
     const Doors d{first - 45, 488 - last}; const int apart = d.left - d.right;
     return d.left > kFrom.left && d.left <= kRest.left && apart >= 4 && apart <= 8 ? d : Doors{};
 }
-// A whole wide frame, as the window is handed it.
+// In 4:3, where they stand as the arcade has them, from the left strip's first column: the right one comes into view some steps later, always 6 columns behind.
+inline Doors At(int first) { const Doors d{first + 22, first + 16}; return d.left > kFrom.left && d.left <= kRest.left ? d : Doors{}; }
+// A whole frame, as the window is handed it.
 struct Picture {
     std::vector<uint32_t> shown, backdrop; std::vector<uint8_t> lit; mk5presentation::FighterFrame fighters; mk5draw::Frame record;
     explicit operator bool() const { return !shown.empty(); }
+    // A door's pixel over the fight: no fighter, light or painted stage there.
+    void Door(size_t i, uint32_t c) {
+        shown[i] = c; if (!backdrop.empty()) backdrop[i] = 0; if (!lit.empty()) lit[i] = 0;
+        if (fighters.serial) { fighters.underlay[i] = c & 0xffffff; fighters.opaque_order[i] = UINT64_MAX; fighters.covered[i] = 0; if (!fighters.backdrop.empty()) fighters.backdrop[i] = 0; }
+        if (auto& kinds = fighters.dressing.stage.kinds; kinds.size() == shown.size()) kinds[i] |= mk5stage::kStageFront;
+    }
 };
+// The 4:3 frame: the arcade's own doors over the fight as it stood before them. As Close's was, now and frame.
+inline void Cover(const Picture& was, Picture& now, const Doors& doors, unsigned width, uint64_t frame) {
+    const size_t n = now.shown.size(); if (was.shown.size() != n) return;
+    Picture out = was; out.fighters.serial = out.fighters.underlay.size() == n && out.fighters.serial ? frame : 0;
+    for (size_t i = 0; i < n; ++i) if (const int x = int(i % width); x < doors.left || x >= int(width) - doors.right) out.Door(i, now.shown[i]);
+    now = std::move(out);
+}
 // One side: the wide frame's columns the door covers now, how far its picture moves out, and where its own first column is today.
 struct Side {
     int width, out, edge;
@@ -51,14 +65,11 @@ inline void Close(const Picture& was, Picture& now, const Doors& doors, bool sof
         from[x] = s ? W - 1 - at : at;
         if (!ends.empty() && at < side[s].edge) { const int k = std::max(M - side[s].edge + at, 0); end[x] = s ? W - 1 - k : k; }
     }
-    Picture out = was; const bool fighters = out.fighters.serial && out.fighters.underlay.size() == n; auto& stage = out.fighters.dressing.stage;
-    out.fighters.serial = fighters ? frame : 0;
+    Picture out = was; out.fighters.serial = out.fighters.serial && out.fighters.underlay.size() == n ? frame : 0;
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
         if (from[x] < 0) continue;
         const size_t line = size_t(y) * W, i = line + size_t(x); const uint32_t c = end[x] < 0 ? now.shown[line + size_t(from[x])] : ends[line + size_t(end[x])];
-        out.shown[i] = c; if (!out.backdrop.empty()) out.backdrop[i] = 0; if (!out.lit.empty()) out.lit[i] = 0;
-        if (fighters) { out.fighters.underlay[i] = c & 0xffffff; out.fighters.opaque_order[i] = UINT64_MAX; out.fighters.covered[i] = 0; if (!out.fighters.backdrop.empty()) out.fighters.backdrop[i] = 0; }
-        if (stage.kinds.size() == n) stage.kinds[i] |= mk5stage::kStageFront;
+        out.Door(i, c);
     }
     // The record: the fight's draws where the fight shows, the doors' moved with their columns.
     auto &a = now.record, &b = out.record; if (a.serial) a.Resolve();

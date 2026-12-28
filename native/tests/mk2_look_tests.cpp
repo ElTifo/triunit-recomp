@@ -144,6 +144,14 @@ void continue_doors() {
         check(row[0] != 0xff0000ffu && row[W - 1] != 0xff0000ffu, "doors: they start at the wide frame's ends");
     }
     check(close(kRest)[size_t(100) * W] == 0xff00ff00u, "doors: at rest the frame is the game's own");
+    // 4:3: the arcade's own columns, and its trim's palette tells a continue from the fight that left the camera at 0.
+    check(At(3) == Doors{25, 19} && At(192) == kRest && !At(0) && !At(200), "doors: in 4:3 by the left strip alone");
+    constexpr unsigned V = 400; mk2doors::Picture was, now; was.shown.assign(size_t(V) * H, 0xff0000ffu); now.shown.assign(size_t(V) * H, 0xffff0000u); was.fighters.dressing.stage.kinds.assign(was.shown.size(), 1);
+    Cover(was, now, {25, 19}, V, 7); const auto& kinds = now.fighters.dressing.stage.kinds; int wrong = 0;
+    for (size_t i = 0; i < now.shown.size(); ++i) { const unsigned x = unsigned(i % V); const bool door = x < 25 || x >= V - 19; wrong += (now.shown[i] == 0xffff0000u) != door || bool(kinds[i] & mk5stage::kStageFront) != door; }
+    check(!wrong, "doors: in 4:3 they cover the painted stage, and the fight stays between them");
+    std::array<uint32_t, 128> palettes{}; const bool fight = mk2::wide::Doors(palettes); palettes[90] = mk2::wide::kDoorTrim;
+    check(!fight && mk2::wide::Doors(palettes), "doors: a continue is told by their palette");
 }
 // Between two rounds the page still being drawn is not shown.
 void between_rounds() {

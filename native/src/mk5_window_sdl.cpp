@@ -220,11 +220,11 @@ struct Mk5Window::Impl {
     // The MK1 stages painted on the GPU (mk5_stage_gpu.hpp Pipeline): each stage's three pipelines, made on a thread of their
     // own from the session's start (ready: bit arena - 1), the passes' images, and the frame's pass.
     struct StageGpu{
-        SDL_GPUGraphicsPipeline *lattice=nullptr,*masks=nullptr,*actors=nullptr,*level=nullptr;std::array<std::array<SDL_GPUGraphicsPipeline*,3>,mk5stagegpu::kStages+1> stage{};
+        SDL_GPUGraphicsPipeline *lattice=nullptr,*even=nullptr,*masks=nullptr,*actors=nullptr,*level=nullptr;std::array<std::array<SDL_GPUGraphicsPipeline*,3>,mk5stagegpu::kStages+1> stage{};
         std::array<SDL_GPUGraphicsPipeline*,5> select{};SDL_GPUTexture *sheet=nullptr,*text=nullptr,*rock=nullptr;std::array<SDL_GPUTexture*,3> baked{};decltype(mk5select::Screen::sheet) held{};   // the select screen (mk5_select.hpp): Scene, Floor, Text, Post, Bake;
         bool sheet_fresh=false,stone=false,lettered=false;std::array<int,4> cursors{};unsigned rw=0,rh=0;   // its sheet, whether the levels are due, baked holds its lit stone and text its letters
         std::thread maker;std::atomic<uint64_t> ready{0};std::atomic<bool> stop{false};
-        SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*light=nullptr,*colours=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
+        SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*light=nullptr,*colours=nullptr,*evened=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
         std::array<SDL_GPUTexture*,mk5stagegpu::kStages+1> art{};   // a stage's picture of figures (mk5stagegpu::LoadArt), nullptr: it has none
         SDL_GPUSampler *clamp=nullptr,*wrap=nullptr;SDL_GPUTransferBuffer* upload=nullptr;
         unsigned width=0,height=0,pw=0,ph=0,ow=0,oh=0;float rung=1;std::atomic<unsigned> step{0};bool noise_ready=false,due=false;uint64_t frames=0;   // due: the pass is not in `out` yet
@@ -437,7 +437,7 @@ struct Mk5Window::Impl {
         stage_gpu=std::make_unique<StageGpu>();auto& g=*stage_gpu;const unsigned w=mk5stage::gpu_width,h=gpu::kHeight;
         try{
             g.noise=target_of(SDL_GPU_TEXTUREFORMAT_R16_UNORM,1024,1024);for(auto*& t:g.prep)t=target_of(rgba,mk5stagegpu::Grid(w,1),mk5stagegpu::Grid(h,1),6);g.figures=target_of(rgba,w*2,h*2,6);g.light=target_of(half,gpu::kLevelWide,gpu::kLevelHigh);
-            g.colours=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"stage colours");g.kinds=texture_of(SDL_GPU_TEXTUREFORMAT_R8_UINT,w,h,"stage kinds");g.upload=upload_of(size_t(w)*h*5);
+            g.colours=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"stage colours");g.kinds=texture_of(SDL_GPU_TEXTUREFORMAT_R8_UINT,w,h,"stage kinds");g.evened=target_of(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,w,h);g.upload=upload_of(size_t(w)*h*5);
             for(auto** made:{&g.clamp,&g.wrap}){
                 SDL_GPUSamplerCreateInfo s{};s.min_filter=s.mag_filter=SDL_GPU_FILTER_LINEAR;s.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;s.max_lod=1000;
                 s.address_mode_u=s.address_mode_v=s.address_mode_w=made==&g.wrap?SDL_GPU_SAMPLERADDRESSMODE_REPEAT:SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -450,7 +450,7 @@ struct Mk5Window::Impl {
                 const auto make=[&](const std::string& name,const char* entry,SDL_GPUTextureFormat format,unsigned targets=1,unsigned textures=10){
                     SDL_GPUShader* ps=shader(name+".fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,textures,1,entry);
                     try{auto* made=pipeline(vs,ps,false,format,targets);SDL_ReleaseGPUShader(device,ps);return made;}catch(...){SDL_ReleaseGPUShader(device,ps);throw;}};
-                g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);g.level=make("stage-level","Level",half);
+                g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.even=make("stage-even","Even",half);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);g.level=make("stage-level","Level",half);
                 const auto arrived=[&](unsigned arena){g.ready.fetch_or(uint64_t(1)<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(uint64_t(1)<<(arena-1));};
                 for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){const std::string name=k==mk5select::kArena2?"select2-":k==mk5select::kArena3?"select3-":"select-";g.select={make(name+"scene","Scene",half),make(name+"floor","Floor",half),make(name+"text","Text",rgba),make(name+"post","Post",rgba),make(name+"bake","Bake",half,3)};arrived(k);}
                 for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k)if(gpu::kStage[k].source&&mk5stage::Wanted(k)){
@@ -475,10 +475,10 @@ struct Mk5Window::Impl {
         auto& g=*stage_gpu;{std::lock_guard<std::mutex> held(g.lock);g.stop=true;}
         g.wake.notify_one();if(g.maker.joinable())g.maker.join();if(g.watch.joinable())g.watch.join();
         mk5stage::gpu_stages=0;if(g.sent)SDL_ReleaseGPUFence(device,g.sent);
-        for(auto* p:{g.lattice,g.masks,g.actors,g.level})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
+        for(auto* p:{g.lattice,g.even,g.masks,g.actors,g.level})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
         for(const auto& stage:g.stage)for(auto* p:stage)if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
         for(auto* p:g.select)if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
-        for(auto* t:{g.noise,g.figures,g.scene,g.floor,g.out,g.light,g.colours,g.kinds,g.sheet,g.text,g.rock,g.baked[0],g.baked[1],g.baked[2],g.prep[0],g.prep[1],g.prep[2],g.prep[3]})if(t)SDL_ReleaseGPUTexture(device,t);
+        for(auto* t:{g.noise,g.figures,g.scene,g.floor,g.out,g.light,g.colours,g.evened,g.kinds,g.sheet,g.text,g.rock,g.baked[0],g.baked[1],g.baked[2],g.prep[0],g.prep[1],g.prep[2],g.prep[3]})if(t)SDL_ReleaseGPUTexture(device,t);
         for(auto* t:g.art)if(t)SDL_ReleaseGPUTexture(device,t);
         for(auto* s:{g.clamp,g.wrap})if(s)SDL_ReleaseGPUSampler(device,s);
         if(g.upload)SDL_ReleaseGPUTransferBuffer(device,g.upload);
@@ -537,7 +537,8 @@ struct Mk5Window::Impl {
             draw(1,g.rock,g.rw,g.rh,g.text,nullptr);mips(g.rock);draw(3,g.out,g.ow,g.oh,g.text,g.rock);g.due=false;++g.frames;return;
         }
         const auto &of=g.stage[s.arena],&up=g.stage[s.above.arena];
-        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Grid(w,g.rung),mk5stagegpu::Grid(h,g.rung),{g.colours});for(auto* t:g.prep)mips(t);
+        const bool clean=mk5stagegpu::kStage[s.arena].clean;if(clean)draw_into(g.even,{g.evened},w,h,{g.colours});
+        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Grid(w,g.rung),mk5stagegpu::Grid(h,g.rung),{clean?g.evened:g.colours});for(auto* t:g.prep)mips(t);
         draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
         const auto scene=[&](unsigned k,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){auto* const state=of[k];
             if(auto* art=g.art[s.arena])draw_into(state,{to},tw,th,{g.prep[0],g.colours,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise,nullptr,art});

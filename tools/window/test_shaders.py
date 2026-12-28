@@ -38,10 +38,11 @@ class Sources(unittest.TestCase):
 
     def test_the_painted_stages_are_the_windows_texts(self):
         found = shaders.stage_sources()
-        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 8)), *(f"stage-{n}" for n in range(10, 20)), *(f"stage-{n}" for n in range(21, 33))])   # MK1's, MK2's and MK3's
+        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 8)), *(f"stage-{n}" for n in range(10, 20)), *(f"stage-{n}" for n in range(21, 34))])   # MK1's, MK2's and MK3's
         for name, scene in (("stage-1", "// THE COURTYARD"), ("stage-3", "// THE PIT:"), ("stage-5", "// MK2's LAIR"), ("stage-6", "// WARRIOR SHRINE"), ("stage-7", "// TEST YOUR MIGHT")):   # kStage's order
             self.assertIn(scene, found[name])
         for name, text in found.items():
+            self.assertEqual(text.count("float4 Even("), 1)       # a clean stage's art, its own pass
             self.assertIn("Prep Masks(", text)                    # kPrep, joined as the C++ joins it
             self.assertEqual(text.count("float4 Post("), name != "stage")
             self.assertIn("register(t9,space2)", shaders.stage_text(text, "fragment"))
@@ -57,6 +58,7 @@ class Sources(unittest.TestCase):
         for name in ("stage-1", "stage-2", "stage-4", "stage-6"):     # their figures are the eleventh texture, theirs alone
             self.assertIn("register(t10,space2)", shaders.stage_text(found[name], "fragment"))
             self.assertEqual([entries[f"{name}-{entry}.fragment"][1] for entry in ("scene", "floor", "post")], [11] * 3)
+        self.assertEqual(entries["stage-even.fragment"], ("Even", 10))
         self.assertEqual((entries["stage-masks.fragment"], entries["stage-5-post.fragment"]), (("Masks", 10), ("Post", 10)))
 
     def test_edr_is_the_hdr_pass_with_the_macos_output(self):

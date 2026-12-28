@@ -28,14 +28,14 @@ inline constexpr unsigned kWide=534,kHeight=254,kStages=33;static_assert(mk5sele
 // 5 flags, 6 cloud, 7 moon, 8 and 9 its own two, 10 solid. nullptr: none.
 // art: the size of its figures from the ROM (mk5stageart::Build), 0: none.
 // floor: how its rows go with the camera: the camera at which the sheet was drawn, its first row and that row's pace (1 at the fighters' feet).
-// clean: its art without the mottle (kPrep's Evened), its noise softer (CLEAN), so no speckle on its walls: the looks picked on 28/12/2026.
+// clean: its art without the mottle (kPrep's Even), its noise softer (CLEAN), so no speckle on its walls: the looks picked on 28/12/2026.
 struct Stage{const char* source;uint64_t kinds;float floor[3];unsigned art[2]={};bool clean=false;};
 constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> list){uint64_t v=0xaaaaaaaaaaaaaaaaull;for(const auto& [k,s]:list)v=(v&~(uint64_t(15)<<(4*k)))|uint64_t(s)<<(4*k);return v;}
 constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
-inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,2832}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656}},
+inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,2832},true},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656},true},
     {kPit,Slots({{1,0},{2,1},{13,3},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{1600,2172}},
-    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{448,80}},
-    {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}},{},{kSubway,kLayers,{400,169,1}},{kStreet,kLayers,{333,206,.8125f}},{kBank,kLayers,{333,206,.797f}},{kRooftop,kLayers,{333,206,.797f}},{kBalcony,kLayers,{400,180,.679f}},{kBelltower,kLayers,{400,178,.6775f}},{kGraveyard,kLayers,{400,212,.8258f}},{kBridge,kLayers,{400,206,.7988f},{0,0},true},{kSoul,kLayers,{400,212,.8268f}},{kTemple,kLayers,{400,202,.7817f}},{kPit3,kLayers,{400,198,1},{0,0},true},{kBalcony,kLayers,{400,180.25f,.679f}},{kHidden,kLayers,{400,198,1},{0,0},true}};   // the last but one: Noob's Dorfen (its first row tells the shader)
+    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{448,80},true},
+    {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1},{0,0},true},{kTomb,kLayers,{855,203,.75f},{0,0},true},{kWasteland,kLayers,{460,210,.815f},{0,0},true},{kTower,kLayers,{361,183,.75f},{0,0},true},{kForest,kLayers,{452,220,1},{0,0},true},{kArmory,kLayers,{512,192,.688f},{0,0},true},{kPortal,kLayers,{419,212,.75f},{0,0},true},{kKahn,kLayers,{364,212,.82f},{0,0},true},{kPit2,kLayers,{400,210,1},{0,0},true},{kLair2,kLayers,{457,156,.516f}},{},{kSubway,kLayers,{400,169,1},{0,0},true},{kStreet,kLayers,{333,206,.8125f},{0,0},true},{kBank,kLayers,{333,206,.797f},{0,0},true},{kRooftop,kLayers,{333,206,.797f},{0,0},true},{kBalcony,kLayers,{400,180,.679f},{0,0},true},{kBelltower,kLayers,{400,178,.6775f},{0,0},true},{kGraveyard,kLayers,{400,212,.8258f},{0,0},true},{kBridge,kLayers,{400,206,.7988f},{0,0},true},{kSoul,kLayers,{400,212,.8268f},{0,0},true},{kTemple,kLayers,{400,202,.7817f},{0,0},true},{kPit3,kLayers,{400,198,1},{0,0},true},{kBalcony,kLayers,{400,180.25f,.679f},{0,0},true},{kHidden,kLayers,{400,198,1},{0,0},true}};   // the last but one: Noob's Dorfen (its first row tells the shader)
 // A stage's figures, from the ROM the game gave (mk5stage::gpu_program); empty: it has none, or the game gave no ROM.
 using mk5stageart::Art;
 inline Art LoadArt(unsigned arena){return kStage[arena].art[0]&&mk5stage::gpu_program&&mk5stage::gpu_graphics?mk5stageart::Build(arena,{*mk5stage::gpu_program,*mk5stage::gpu_graphics}):Art{};}
@@ -47,22 +47,23 @@ uint slot(int2 p){uint k=tKind.Load(int3(at(p),0))&15;return (uKinds[k>>3]>>((k&
 struct Prep{float4 a:SV_Target0,b:SV_Target1,c:SV_Target2,d:SV_Target3;};
 // For a stage's relief: the logarithm of the art's light; and that light, the third slot's share alone
 float2 Light(float3 c,float wall){float l=dot(sat(c),float3(.3,.59,.11));return float2((log(l+.06)+2.82)/2.9,l*wall);}
-// The digitized art; in a clean stage (uLarge's second bit) without its mottle: near colours alike are averaged, an edge is kept
-float3 Evened(int2 q){float3 c=tAlb.Load(int3(at(q),0)).rgb;[branch]if(!(uLarge&2))return c;uint s=slot(q);float3 a=c;float n=1,k=4.5/(.08+.5*dot(c,float3(.3,.59,.11)));
-    [loop]for(int y=-2;y<=2;++y)[loop]for(int x=-2;x<=2;++x){int2 r=q+int2(x,y);if((x|y)==0||slot(r)!=s)continue;float3 v=tAlb.Load(int3(at(r),0)).rgb,d=v-c;float w=exp(-dot(int2(x,y),int2(x,y))*.09-dot(d,d)*k);a+=v*w;n+=w;}return a/n;}
+// A clean stage's digitized art without its mottle, once a frame at the art's own size (Masks reads it for the art): near colours alike are averaged, an edge is kept
+float4 Even(float4 sp:SV_Position):SV_Target{int2 q=int2(sp.xy);float3 c=tAlb.Load(int3(q,0)).rgb;uint s=slot(q);float3 a=c;float n=1,k=4.5/(.08+.5*dot(c,float3(.3,.59,.11)));
+    [loop]for(int y=-2;y<=2;++y)[loop]for(int x=-2;x<=2;++x){int2 r=q+int2(x,y);if((x|y)==0||slot(r)!=s)continue;float3 v=tAlb.Load(int3(at(r),0)).rgb,d=v-c;float w=exp(-dot(int2(x,y),int2(x,y))*.09-dot(d,d)*k);a+=v*w;n+=w;}return float4(a/n,1);}
+float3 Art(int2 q){return tAlb.Load(int3(at(q),0)).rgb;}
 Prep Masks(float4 sp:SV_Position){float2 p=(sp.xy/res-uGrid.zw)/uGrid.xy*SZ-.5;int2 b=int2(floor(p));
     // One kind all round (most of the frame): what the sums below give, without them
     uint every=47,any_=0;[loop]for(int v=-2;v<=3;++v)[loop]for(int u=-2;u<=3;++u){uint k=tKind.Load(int3(at(b+int2(u,v)),0))&47;every&=k;any_|=k;}
-    [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=Evened(b),r=Evened(b+int2(1,0)),x=Evened(b+int2(0,1)),y=Evened(b+int2(1,1));c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
+    [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=Art(b),r=Art(b+int2(1,0)),x=Art(b+int2(0,1)),y=Art(b+int2(1,1));c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
         o.a=float4(sat(c),s==9);o.b=float4(s==0,s==1,s==2,s==3);o.c=float4(s==4,s==5,s==6,s==7);o.d=float4(s==8,(any_&32)!=0,Light(c,s==3));return o;}
     float m[11];[unroll]for(int i=0;i<11;++i)m[i]=0;float shade=0,sum=0,ws=0;float3 col=0,near_=0;float best=1e9;
     [loop]for(int y=-2;y<=3;++y)[loop]for(int x=-2;x<=3;++x){int2 q=b+int2(x,y);float2 d=float2(q)-p;float w=exp(-dot(d,d)/(2*.71*.71));uint raw=tKind.Load(int3(at(q),0));uint s=slot(q);sum+=w;
         [unroll]for(uint i=0;i<11;++i)m[i]+=s==i?w:0;shade+=(raw&32)?w:0;
-        if(s!=0){float2 t=sat(1-abs(d));float v=t.x*t.y,r=dot(d,d);[branch]if(v>0||r<best){float3 c=Evened(q);col+=c*v;ws+=v;if(r<best){best=r;near_=c;}}}}
+        if(s!=0){float2 t=sat(1-abs(d));float v=t.x*t.y,r=dot(d,d);[branch]if(v>0||r<best){float3 c=Art(q);col+=c*v;ws+=v;if(r<best){best=r;near_=c;}}}}
     float tot=0;[unroll]for(int j=0;j<11;++j){m[j]=sat((m[j]/sum-.5)*2.6+.5);tot+=m[j];}tot=max(tot,1e-3);
     float3 c=(ws>.02?col/ws:near_)/max(uLight,.05);Prep o;o.a=float4(sat(c),m[9]/tot);o.b=float4(m[0],m[1],m[2],m[3])/tot;o.c=float4(m[4],m[5],m[6],m[7])/tot;o.d=float4(m[8]/tot,sat((shade/sum-.5)*2.6+.5),Light(c,m[3]/tot));return o;}
 // The fighters' picture for the wet floors: the 4x one (colour times coverage; an opaque pixel is no fighter's), the 8x over it
-float4 Actors(float4 sp:SV_Position):SV_Target{int2 p=int2(sp.xy);float4 f=0;[unroll]for(int i=0;i<4;++i){int2 o=int2(i&1,i>>1);float4 s=tAlb.Load(int3(p*2+o,0));bool mark=s.a*255<1.5||uActors<.5;float4 l=uLarge&1?tFront.Load(int3(p*4+o*2,0)):0;s=mark?0:s;f+=l+s*(1-l.a);}f/=4;return float4(f.rgb/max(f.a,1e-3),f.a);}
+float4 Actors(float4 sp:SV_Position):SV_Target{int2 p=int2(sp.xy);float4 f=0;[unroll]for(int i=0;i<4;++i){int2 o=int2(i&1,i>>1);float4 s=tAlb.Load(int3(p*2+o,0));bool mark=s.a*255<1.5||uActors<.5;float4 l=uLarge?tFront.Load(int3(p*4+o*2,0)):0;s=mark?0:s;f+=l+s*(1-l.a);}f/=4;return float4(f.rgb/max(f.a,1e-3),f.a);}
 Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel(S,u,0);o.b=tFront.SampleLevel(S,u,0);o.c=tM0.SampleLevel(S,u,0);o.d=tM1.SampleLevel(S,u,0);return o;}
 float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res,0);}
 // For the window's MK1 fighters (mk5crt::shader), from the finished picture (tAlb) and theirs (tFront): the logarithm of the
@@ -91,7 +92,7 @@ inline float Ground(const mk5stage::StagePass& s){
     return s.fall<-8||(mk2&&second==8&&(s.strike!=0||s.wall!=0))?2.f:row+float(s.fall)/kHeight;}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
-    const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)|uint32_t(kStage[s.arena].clean)<<1};
+    const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=s.arena==1||s.arena>mk5stage::kStages3?float(s.head):float(s.shape);c[15]=float(s.fall);
     const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];   // the scroll of row y: [16] + [17] y
@@ -144,13 +145,13 @@ inline void check(HRESULT hr){if(FAILED(hr))throw std::runtime_error("MK5 stage 
 class Pipeline{
     struct Image{ComPtr<ID3D12Resource> at;DXGI_FORMAT format{};unsigned width=0,height=0,mips=0,rtv=0;};
     struct Input{ID3D12Resource* at=nullptr;DXGI_FORMAT format{};unsigned mip=0,mips=1;};
-    static constexpr unsigned kSlots=11,kTables=64,kRtvs=150,kArtRtvs=kRtvs+10;
+    static constexpr unsigned kSlots=11,kTables=64,kRtvs=160,kArtRtvs=kRtvs+10;
     const unsigned width_=mk5stage::gpu_width;ComPtr<ID3D12Device> device_;ComPtr<ID3D12DescriptorHeap> srv_,rtv_;ComPtr<ID3D12RootSignature> root_;UINT srv_stride_=0,rtv_stride_=0;unsigned table_=0,rtvs_=0;
-    ComPtr<ID3D12PipelineState> lattice_,masks_,actors_,down4_,down_hdr_,down_,sheet_down_,level_;
+    ComPtr<ID3D12PipelineState> lattice_,even_,masks_,actors_,down4_,down_hdr_,down_,sheet_down_,level_;
     struct Shaders{ComPtr<ID3D12PipelineState> scene,floor,post;};std::array<Shaders,kStages+1> stage_;Shaders select_;ComPtr<ID3D12PipelineState> letters_,bake_;std::atomic<uint64_t> ready_{0};
     struct Plate{Image picture;ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT from{};enum{none,waiting,copied,ready} is=none;};std::array<Plate,kStages+1> plate_;
     std::vector<std::thread> makers_;std::atomic<bool> stop_{false};
-    Image lat_,prep_[4],fig_,a_,b_,out_,light_,sheet_,text_,rock_,baked_[3];ComPtr<ID3D12Resource> sheet_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT sheet_at_{};
+    Image lat_,evened_,prep_[4],fig_,a_,b_,out_,light_,sheet_,text_,rock_,baked_[3];ComPtr<ID3D12Resource> sheet_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT sheet_at_{};
     decltype(mk5select::Screen::sheet) held_{};std::vector<unsigned> parts_;bool stone_=false,lettered_=false;std::array<int,4> cursors_{};   // the select screen: its sheet's parts, those still to be copied, whether baked_ holds its lit stone and text_ its letters
     ComPtr<ID3D12Resource> colours_,kinds_,upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT colour_at_{},kind_at_{};bool fresh_=true,pending_=false;unsigned w_=0,h_=0;float rung_=1;
     float constants_[kConstants]{},over_[kConstants]{};ComPtr<ID3D12QueryHeap> clock_;ComPtr<ID3D12Resource> clocked_;UINT64 frequency_=0;bool timed_=false;
@@ -213,7 +214,7 @@ public:
         D3D12_STATIC_SAMPLER_DESC s[2]{};for(unsigned k=0;k<2;++k){s[k].Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;s[k].AddressU=s[k].AddressV=s[k].AddressW=k?D3D12_TEXTURE_ADDRESS_MODE_WRAP:D3D12_TEXTURE_ADDRESS_MODE_CLAMP;s[k].ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;s[k].MaxLOD=D3D12_FLOAT32_MAX;s[k].ShaderRegister=k;s[k].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;}
         const D3D12_ROOT_SIGNATURE_DESC d{2,p,2,s,D3D12_ROOT_SIGNATURE_FLAG_NONE};ComPtr<ID3DBlob> blob,error;check(D3D12SerializeRootSignature(&d,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error));check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root_)));
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);for(auto& i:prep_)Target(i,Grid(width_,1),Grid(kHeight,1),6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);Target(light_,kLevelWide,kLevelHigh,1,half);
+        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);Target(evened_,width_,kHeight,1,half);for(auto& i:prep_)Target(i,Grid(width_,1),Grid(kHeight,1),6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);Target(light_,kLevelWide,kLevelHigh,1,half);
         const auto small=[&](unsigned w,unsigned h2,DXGI_FORMAT f){return Texture(Desc(w,h2,1,f,D3D12_RESOURCE_FLAG_NONE),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);};
         colours_=small(width_,kHeight,DXGI_FORMAT_B8G8R8A8_UNORM);kinds_=small(width_,kHeight,DXGI_FORMAT_R8_UINT);
         const auto cd=colours_->GetDesc(),kd=kinds_->GetDesc();UINT64 a=0,b=0;device->GetCopyableFootprints(&cd,0,1,0,&colour_at_,nullptr,nullptr,&a);a=(a+511)&~UINT64(511);device->GetCopyableFootprints(&kd,0,1,a,&kind_at_,nullptr,nullptr,&b);
@@ -221,7 +222,7 @@ public:
         const D3D12_QUERY_HEAP_DESC q{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2,0};check(device->CreateQueryHeap(&q,IID_PPV_ARGS(&clock_)));clocked_=buffer(device,16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);check(queue->GetTimestampFrequency(&frequency_));
         // A failure here leaves the arcade's scenery on, for the session.
         makers_.emplace_back([this,ready]{try{
-            const auto text=Text({});lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});level_=Make(text,"Level",{half});
+            const auto text=Text({});lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});even_=Make(text,"Even",{half});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});level_=Make(text,"Level",{half});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(uint64_t(1)<<(arena-1),std::memory_order_release);ready(uint64_t(1)<<(arena-1));};
             for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
             std::atomic<unsigned> next{1};
@@ -301,7 +302,9 @@ public:
             D3D12_TEXTURE_COPY_LOCATION d{},q{};d.pResource=plate.picture.at.Get();d.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;q.pResource=plate.upload.Get();q.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;q.PlacedFootprint=plate.from;c->CopyTextureRegion(&d,0,0,0,&q,nullptr);
             std::swap(b.Transition.StateBefore,b.Transition.StateAfter);c->ResourceBarrier(1,&b);Mips(c,down_.Get(),plate.picture);plate.is=Plate::copied;}
         constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM;
-        Pass(c,masks_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},0,{{colours_.Get(),bgra},{},{},{},{},{},{},{},{},{kinds_.Get(),DXGI_FORMAT_R8_UINT}});
+        const bool clean=kStage[s.arena].clean;const Input art{colours_.Get(),bgra},kinds{kinds_.Get(),DXGI_FORMAT_R8_UINT};
+        if(clean)Pass(c,even_.Get(),{&evened_},0,{art,{},{},{},{},{},{},{},{},kinds});
+        Pass(c,masks_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},0,{clean?In(evened_):art,{},{},{},{},{},{},{},{},kinds});
         for(unsigned m=1;m<prep_[0].mips;++m)Pass(c,down4_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},m,{In(prep_[0],m-1),In(prep_[1],m-1),In(prep_[2],m-1),In(prep_[3],m-1)});
         Pass(c,actors_.Get(),{&fig_},0,{{actors,bgra},{large,bgra}});Mips(c,down_.Get(),fig_);
         const auto draw=[&](ComPtr<ID3D12PipelineState> Shaders::*p,const Image& to,const Image* a,const Image* b){Pass(c,(st.*p).Get(),{&to},0,{In(prep_[0]),{colours_.Get(),bgra},In(prep_[1]),In(prep_[2]),In(prep_[3]),In(fig_),a?In(*a):Input{},b?In(*b):Input{},In(lat_),{},plate.is?In(plate.picture):Input{}},(up.*p).Get(),Above(s,to.height));};

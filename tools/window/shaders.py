@@ -180,7 +180,7 @@ def variants() -> list[Variant]:
     out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2, "MK5_STAGE": 1})]
     # The MK1 stages painted on the GPU: ten textures, t1's sampler repeats; those with figures of the ROM's (t10), these too.
     out.append(Variant("stage.vertex", "stage", "vertex", "VS", 0))
-    out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors", "Level")]
+    out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Even", "Masks", "Actors", "Level")]
     out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 11 if "register(t10)" in text else 10)
             for arena, text in stage_sources().items() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
     # The Remastered games' select screens, painted as one more of them each.

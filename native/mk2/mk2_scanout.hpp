@@ -103,7 +103,7 @@ class Scanout {
         // Kahn's death included): there the palettes alone name the stage (ReadScene).
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;mode_=mode;
-        if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2doors::kTrim)door_slot_=int(s);
+        if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2::wide::kDoorTrim)door_slot_=int(s);
         const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
         if(remastered_&&stages&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
             select_.Read(mode,[&](uint32_t bit){return unsigned(uint16_t(ram[(bit-0x01000000)/16]));},word,video.look_graphics);
@@ -199,18 +199,24 @@ class Scanout {
         auto stains=gore_;for(auto& g:stains)g.x=int16_t(g.x+move);
         mk5gore::Pour(s.colours,unsigned(s.colours.size()/height_),height_,stains,stamps);
     }
-    // The continue's doors over the wide frame (mk2_doors.hpp): each frame after a fight is kept until they come in.
+    // The continue's doors over the fight's frame (mk2_doors.hpp): each frame after a fight is kept until they come in.
     mk2doors::Doors doors_work_;mk2doors::Picture before_doors_;int door_slot_=-1;unsigned mode_=0;
     void CloseDoors(){
         if(!remastered_||mode_!=unsigned(mk2doors::kMode)){before_doors_={};return;}
-        if(!doors_work_){before_doors_={wide_presentation_,wide_backdrop_,wide_emissive_,wide_fighters_,draw_frame_};return;}
-        if(doors_work_==mk2doors::kRest){wide_fighters_.dressing.stage.arena=0;return;}   // shut: nothing of the fight is seen
+        auto& shown=wide_present_?wide_presentation_:presentation_;auto& backdrop=wide_present_?wide_backdrop_:backdrop_;auto& lit=wide_present_?wide_emissive_:emissive_;auto& fighters=wide_present_?wide_fighters_:fighters_;
+        if(!doors_work_){before_doors_={shown,backdrop,lit,fighters,wide_present_?draw_frame_:mk5draw::Frame{}};return;}
+        if(doors_work_==mk2doors::kRest){   // shut: nothing of the fight is seen, nor its page's colour (Kahn's sky) on the lines the doors leave open at the top
+            fighters.dressing.stage.arena=0;const size_t W=shown.size()/height_,side=(W-width_)/2;
+            for(size_t y=0;y<4;++y){const auto line=shown.begin()+y*W+side;if(!std::all_of(line,line+width_,[&](uint32_t c){return c==*line;}))break;
+                std::fill_n(shown.begin()+y*W,W,0xff000000u);if(fighters.serial)std::fill_n(fighters.underlay.begin()+y*W,W,0u);}
+            return;}
         if(!before_doors_)return;
         if(before_doors_.record.serial)before_doors_.record.Resolve();
         ++before_doors_.fighters.dressing.stage.tick;   // the painted stage goes on moving
-        mk2doors::Picture now{std::move(wide_presentation_),std::move(wide_backdrop_),std::move(wide_emissive_),std::move(wide_fighters_),std::move(draw_frame_)};
-        mk2doors::Close(before_doors_,now,doors_work_,wide_soft_,frames_);
-        wide_presentation_=std::move(now.shown);wide_backdrop_=std::move(now.backdrop);wide_emissive_=std::move(now.lit);wide_fighters_=std::move(now.fighters);draw_frame_=std::move(now.record);
+        mk2doors::Picture now{std::move(shown),std::move(backdrop),std::move(lit),std::move(fighters),wide_present_?std::move(draw_frame_):mk5draw::Frame{}};
+        if(wide_present_){mk2doors::Close(before_doors_,now,doors_work_,wide_soft_,frames_);draw_frame_=std::move(now.record);}
+        else mk2doors::Cover(before_doors_,now,doors_work_,width_,frames_);
+        shown=std::move(now.shown);backdrop=std::move(now.backdrop);lit=std::move(now.lit);fighters=std::move(now.fighters);
     }
     // Between two rounds the game shows a page it is still drawing, for a frame (the one after the mode turns 6): half the scenery,
     // narrow, in the arcade's colours; and leaving the last one, the fight's page once more with its palettes' table cleared, so that
@@ -401,6 +407,7 @@ public:
                 else if(art_done_){   // 4:3: the arcade frame itself
                     mk2art::Apply(art_done_,{nullptr,nullptr,nullptr,nullptr,art_complete_.data(),width_,height_,art_done_.cam,fighters_.serial?fighters_.covered.data():nullptr},raw_complete_.data(),art_cache_);
                     Bleed(video.Stamps(),0);fighters_.dressing.stage=art_cache_.stage;}
+                if(!wide_present_)CloseDoors();
                 if(!wide_present_&&select_.now)ShowSelect(fighters_,presentation_,width_);
                 HoldRound(video);
                 KahnsEnd();
@@ -454,6 +461,8 @@ public:
                 }
             }
             scenery_visible_|=scenery_seen;
+            if(door_slot_>=0&&!wide_present_&&rows_==mk2doors::kLine)for(unsigned x=0;x<width_&&!doors_work_;++x)
+                if(int(pens[(column+x)&511]>>8&0x7f)==door_slot_)doors_work_=mk2doors::At(int(x));
             if(art_on_){   // the kinds and the arcade's colours, in a loop of their own (mk5_scanout.cpp)
                 art_work_.resize(work_.size());raw_work_.resize(work_.size());
                 uint8_t* art=art_work_.data()+first;uint32_t* raw=raw_work_.data()+first;const uint8_t* parts=art_.parts.data();const bool exact=video.BackdropEnabled()&&!(art_.held&&art_.step);   // the doors over the Pit II's bottom: as they show

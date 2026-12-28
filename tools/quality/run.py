@@ -596,7 +596,7 @@ def portable_units(flags, scratch, env):
 # Cases and scripts that read a real clock or have deadlines of their own: they run alone, after the others.
 # Not test_host_close.py nor the settings half of test_launcher_lifecycle.py: no check of theirs depends on the time (22/12, 8 of 8 on busy cores).
 CLOCKED = {"stereo-audio", "setup-queue", "mk3-launcher", "launcher-selection", "mk2-test_launcher_lifecycle-2",
-           "test_native_launcher.py", "test_cmos_rename_retry.py", "test_native_json.py"}
+           "test_native_launcher.py", "test_stream_transport.py", "test_cmos_rename_retry.py", "test_native_json.py"}
 CASE_MEMORY, SCRIPT_MEMORY = 600 << 20, 1 << 30   # one unit; a script's build
 CLOSURE_MEMORY = 2 * CASE_MEMORY   # a whole-program build, two units at a time: 93 s with a cold cache (22/12), the tests give it 240
 # The longest scripts by the clock (22/12, side by side), in the order they start: none is left for the end. A split script's

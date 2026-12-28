@@ -1,5 +1,6 @@
 #pragma once
 #include "../include/mk5_wide.hpp"
+#include <algorithm>
 #include <cstdint>
 // Widescreen shadow pass (mk2_task_batch.cpp, BootOps::shadow): address-only facts of MK2 L3.1, recovered locally from
 // the user's ROM. Bit addresses: program FF800000.., RAM 01000000..
@@ -80,6 +81,10 @@ inline bool Shifting(unsigned mode){return mode<16&&(kShiftModes>>mode&1);}
 // The game's camera limits for a screen without an arena (the Battle Plan tower runs in the fight's mode 7 under them):
 // nothing under them is a fight or an arena, whatever the mode word says (mk5wide::Layer::screen).
 inline bool Screen(int low,int high){return low==kScreenMin&&high==kScreenMax;}
+// The continue's doors, by the palette of their inner edges (one strip a door, from the first frame to the last): their camera
+// is 0, where a fight at an arena's left end leaves it, so the camera alone would keep that fight's offset.
+constexpr uint32_t kDoorTrim=0xffaca070;
+template<class Slots> bool Doors(const Slots& palettes){return std::find(palettes.begin(),palettes.end(),kDoorTrim)!=palettes.end();}
 // The mode of a stage's finishing move (seen in the Pit: the fall from the bridge, the white flash and the pit's floor
 // growing over the screen): the arena's own scenes, outside the fight's modes; never soft sides (mk5wide::Layer::stage).
 constexpr unsigned kStageFinishMode=9;
