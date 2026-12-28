@@ -99,8 +99,9 @@ def stage_sources() -> dict[str, str]:
 
     shared = part("kLib") + part("kGround") + joined(table, "inline constexpr char kPrep[]=", {})
     stages = table.split("kStage[kStages+1]=", 1)[1].split("};", 1)[0]
-    arenas = re.findall(r"\{(k[A-Z]\w*),|\{\}", stages)[1:]
-    return {"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1) if name}
+    arenas = re.split(r"(?=\{k[A-Z]|\{\})", stages)[2:]   # clean: the row ends in true
+    return {"stage": shared} | {f"stage-{n}": ("#define CLEAN\n" if row.rstrip(", \n").endswith(",true}") else "") + shared + part(row[1:row.index(",")]) + part("kPasses")
+                                for n, row in enumerate(arenas, 1) if row.startswith("{k")}
 
 
 def sources() -> dict[str, str]:

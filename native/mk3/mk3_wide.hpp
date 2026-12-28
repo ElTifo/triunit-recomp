@@ -9,6 +9,7 @@
 // stores, the page clear) is mirrored as it happens.
 // Wide is the Board's DMA and CPU video RAM observer in front of the Remastered layers (DmaLayers), and Step runs
 // before every TMS instruction (Board::stop).
+#include "mk3_art.hpp"
 #include "mk3_board.hpp"
 #include "mk3_dma_observer.hpp"
 #include "mk3_widescreen.hpp"
@@ -221,7 +222,7 @@ struct Wide : DmaObserver, CpuVramObserver {
             vram_author_ = layer.book.Add(record);
         }
         if (walked && walk_drawn) return;
-        mirror_ = true; mirror_fixed_ = pump && !walked; mirror_actor_ = Layer::ActorDraw(d.command) ? Layer::kActor : 0;
+        mirror_ = true; mirror_fixed_ = pump && !walked; mirror_actor_ = Over(d.command, uint16_t(d.palette));
         mirror_shift_ = mirror_fixed_ ? 0 : layer.shift;
         if (layer.under.size() != layer.pens.size()) layer.under.assign(layer.pens.size(), 0xffff);
         mirror_fill_ = (d.command & 15) == 12 && !mirror_shift_;   // one colour whatever the source: a clear or a wipe
@@ -244,7 +245,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         const int column = int(index & 511) + mk5wide::kExtra - mirror_shift_;
         if (column < 0 || column >= mk5wide::kLayerWidth) return;
         const size_t at = (index >> 9) * mk5wide::kLayerWidth + size_t(column);
-        if (mirror_fixed_ && !(layer.fixed[at] & Layer::kFixed)) layer.under[at] = layer.pens[at];
+        if (mirror_actor_) Cover(at, 1);
         layer.Write(at, value, mirror_fixed_);
         layer.fixed[at] |= mirror_actor_;
         // A fill that reaches the VRAM line's end column goes on over the layer's columns past it, as a line copy does
@@ -269,7 +270,7 @@ struct Wide : DmaObserver, CpuVramObserver {
             const int from = std::max(0, -column), to = std::min(int(take), mk5wide::kLayerWidth - column);
             if (from < to) {
                 const size_t at = line * mk5wide::kLayerWidth + size_t(column + from), count = size_t(to - from);
-                if (mirror_fixed_) for (size_t k = at; k < at + count; ++k) if (!(layer.fixed[k] & Layer::kFixed)) layer.under[k] = layer.pens[k];
+                if (mirror_actor_) Cover(at, count);
                 layer.WriteRun(at, v + from, count, uint8_t((mirror_fixed_ ? Layer::kFixed : 0) | mirror_actor_));
                 if (mirror_fill_ && c == 0) Past(line, 0, v[0]);
                 if (mirror_fill_ && c + take == 512) Past(line, 511, v[take - 1]);
@@ -796,6 +797,13 @@ private:
         }
         pending.clear(); shadow_post = false;
     }
+    // A draw over the scenery (a floor shadow, a fighter, what he throws, the counters: no painted stage's palette, as the Graveyard's moon has, which stands as still as they do) keeps what it covers: with the window moved
+    // the arcade's own column has another place's of a plane that does not go with the world.
+    uint8_t Over(uint16_t command, uint16_t palette) const {
+        if (Layer::ActorDraw(command)) return Layer::kActor;
+        const unsigned slot = palette >> 8 & 127; return mk3art::Scene(layer.booked[slot] ? layer.booked_pointer[slot] : RomPalette(slot)) ? uint8_t(0) : Layer::kFighter;
+    }
+    void Cover(size_t at, size_t n) { for (size_t k = at; k < at + n; ++k) if (!(layer.fixed[k] & Layer::kOver)) layer.under[k] = layer.pens[k]; }
     void DrawWide(const Draw& d, mk5draw::Class cls = mk5draw::Class::none) {
         if (d.stains) { Stains(uint32_t(d.entry[0]) | uint32_t(d.entry[1]) << 16); return; }
         const auto r = LayerRegisters(d.entry);
@@ -816,13 +824,12 @@ private:
                                     uint32_t(d.entry[2] | uint32_t(d.entry[3]) << 16), d.entry[1], d.fixed, d.layer});
         }
         const size_t size = layer.pens.size();
-        const uint8_t mark = uint8_t((d.fixed ? Layer::kFixed : 0) | (Layer::ActorDraw(r[Dma::COMMAND]) ? Layer::kActor : 0) | (d.fresh ? kFresh : 0));
+        const uint8_t mark = uint8_t((d.fixed ? Layer::kFixed : 0) | Over(r[Dma::COMMAND], r[Dma::PALETTE]) | (d.fresh ? kFresh : 0));
         if (layer.under.size() != size) layer.under.assign(size, 0xffff);
-        uint16_t* const under = d.fixed ? layer.under.data() : nullptr;
         Render(r, mk5wide::kLayerWidth, d.layer < 0, [&](size_t i, const uint16_t* v, size_t n, bool) {
             if (i >= size) return;
             n = std::min(n, size - i);
-            if (under) for (size_t k = i; k < i + n; ++k) if (!(layer.fixed[k] & Layer::kFixed)) under[k] = layer.pens[k];
+            if (mark & Layer::kOver) Cover(i, n);
             layer.WriteRun(i, v, n, mark);
         });
     }

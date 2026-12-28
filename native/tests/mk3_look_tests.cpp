@@ -146,9 +146,9 @@ void Painted() {
 // and the Street's open sky, which no scenery draws, is a layer of it with the game's letters over it.
 void Passage() {
     using mk3art::Stage; constexpr uint32_t kSubway = 0xffc32a30, kHouses = 0xffc39440, kUnder = 1, kOver = 2; Rig r; Book k; const std::vector<uint16_t> grey(64, 0x5294);
-    const auto bit = [](Stage s) { return 1u << (mk5stage::kStages3 + unsigned(s) - 1); }; const uint32_t both = bit(Stage::subway) | bit(Stage::street);
+    const auto bit = [](Stage s) { return uint64_t(1) << (mk5stage::kStages3 + unsigned(s) - 1); }; const uint64_t both = bit(Stage::subway) | bit(Stage::street);
     k.Palette(r, 0, kClear3, grey); k.Palette(r, 1, kHouses, grey); k.Palette(r, 2, kSubway, grey);
-    const auto read = [&](uint32_t mask, uint32_t ready) { mk3art::Frame f; mk5stage::gpu_stages = ready; f.Read(mask, [&](unsigned s) { return k.slots[s]; }, [&](uint32_t at) { const auto it = k.rom.find(at); return it == k.rom.end() ? uint16_t(0) : it->second; }, r.palette); mk5stage::gpu_stages = 0; return f; };
+    const auto read = [&](uint32_t mask, uint64_t ready) { mk3art::Frame f; mk5stage::gpu_stages = ready; f.Read(mask, [&](unsigned s) { return k.slots[s]; }, [&](uint32_t at) { const auto it = k.rom.find(at); return it == k.rom.end() ? uint16_t(0) : it->second; }, r.palette); mk5stage::gpu_stages = 0; return f; };
     const std::vector<uint32_t> pens(0x8000, 0x808080); const auto hand = [&](const mk3art::Frame& f) { mk5stage::StagePass p; mk3art::Hand(f, 3, 40, 400, 173, 67, [](int part, int camera) { return part + (camera == 173 ? 100 : 0); }, f.Fall(-60), 0, pens.data(), [](size_t i) { return mk3art::Dot{int(i % 3) << 8}; }, p); return p; };   // a slot a column; the broken ground ends at row 27
     const auto two = hand(read(kUnder | kOver, both)), lower = hand(read(kUnder, both)), upper = hand(read(kOver, both));
     Check(two.arena == mk5stage::kStages3 + unsigned(Stage::subway) && two.above.arena == mk5stage::kStages3 + unsigned(Stage::street) && two.fall == 60 && two.above.fall == 60 - mk3art::kPassage && two.above.edge == 60 - mk3art::kEdge, "passage: the two arenas, the Street a passage up the page");
@@ -166,6 +166,9 @@ void Passage() {
     k.slots[1] = 0xffc4fe60; k.slots[2] = 0; const auto dorfen = read(16, bit(Stage::balcony) | bit(Stage::dorfen)); k.slots[2] = 0xffc4f230; const auto walls = read(16, bit(Stage::balcony) | bit(Stage::dorfen));   // the hall's own palette is of both
     k.slots[2] = 0xffc35390; k.slots[3] = 0xffc4f230; const auto up = read(80, bit(Stage::soul) | bit(Stage::balcony) | bit(Stage::dorfen)); k.slots[3] = 0;
     Check(dorfen.stage == Stage::dorfen && !dorfen.risen && walls.stage == Stage::balcony && up.stage == Stage::soul && up.above == Stage::balcony, "Noob's Dorfen: the hall with no walls; with them, in a fight or over the Soul Chamber, the Balcony");
+    k.slots[1] = 0xffc51550; k.slots[2] = mk3art::kHill; const auto portal = read(1 << 11, bit(Stage::hidden));
+    Check(portal.stage == Stage::hidden && portal.Of(0x0120) == mk3art::kFloorL && portal.Of(0x0205) == mk3art::kFarL && portal.Of(0x0204) == mk3art::kMoonL && !read(2047, bit(Stage::hidden)) && !read(1 << 11, bit(Stage::dorfen)),
+        "the Hidden Portal: a place of its own, its hills and the vortex parted by their pens");
     k.slots[1] = kHouses; k.slots[2] = 0;
 
     // The arena above as the page shows it: 64 columns, its broken ground from the 6th on, its city from the 11th to the 51st, 7 rows behind the camera.
@@ -199,7 +202,7 @@ void Passage() {
     mk5stage::gpu_stages = both; for (int i = 0; i < 3; ++i) r.Render(rise); stood = {400, 253}; for (int i = 0; i < 3; ++i) r.Render(rise); mk5stage::gpu_stages = 0; k.slots[2] = 0;
     k.slots[2] = kSubway; std::array<uint32_t, 2> side{}; bool own = false; mk5wide::Layer<uint16_t> layer;   // the wide page of a passage has soft sides
     bool stones = false;
-    for (const uint32_t ready : {both, bit(Stage::subway), bit(Stage::street)}) {
+    for (const uint64_t ready : {both, bit(Stage::subway), bit(Stage::street)}) {
         Scanout w; w.layers = &r.layers; k.Attach(w); w.stages = kUnder | kOver; w.look_camera = [&] { return stood; }; w.EnableWide(&layer, true); r.Render(w);
         const size_t i = size_t(120) * Scanout::kWideWidth + 40, high = i - 100 * Scanout::kWideWidth; for (const size_t at : {i, high}) { w.wide_pens[at] = 0x0705; w.wide_source[at] = Scanout::kRaw; } w.wide_soft_work = true;
         mk5stage::gpu_stages = ready; w.Present(r.palette); mk5stage::gpu_stages = 0;
@@ -211,8 +214,11 @@ void Passage() {
     {   // past the wide camera's stop: what the counters cover is the wide page's own
         Scanout w; w.layers = &r.layers; k.Attach(w); w.stages = kOver; w.look_camera = [] { return std::array<int, 2>{400, 0}; }; w.EnableWide(&layer, true); r.Render(w);
         const size_t i = size_t(50) * Scanout::kWideWidth + mk5wide::kWideMargin + 10; w.wide_source[i] = 10; w.wide_shift_work = -20; w.wide_under.assign(w.wide_pens.size(), 0xffff); w.wide_under[i] = 0x0120;
+        const size_t body = size_t(120) * Scanout::kWideWidth + mk5wide::kWideMargin + 30, rim = size_t(120) * Scanout::kWideWidth + 5; k.slots[3] = 0xffc3a850;   // a fighter over the houses, who stands with the world, and one in the margin: the clouds are behind them
+        w.wide_source[body] = 10; w.wide_source[rim] = Scanout::kRaw; w.wide_pens[rim] = 0x0500; w.wide_under[body] = w.wide_under[rim] = 0x0320;
         mk5stage::gpu_stages = both; w.Present(r.palette); mk5stage::gpu_stages = 0; const auto& kinds = w.wide_fighters.dressing.stage.kinds;
         Check(kinds.size() > i && kinds[i] == (mk3art::kWallL | mk5stage::kStageFront), "painted: past the wide camera's stop the counters cover what the wide page has there");
+        Check(kinds[body] == mk3art::kCloudL && kinds[rim] == (mk3art::kCloudL | mk5stage::kStageFront), "painted: past the wide camera's stop, and in the margins, so does a fighter"); k.slots[3] = 0;
     }
     const auto& u = rise.fighters.dressing.stage; Check(u.above.arena && u.wall == 173 && u.above.wall == 400, "passage: the game moves the camera to the Street's middle, the Subway's lights stay where it stood");
 }

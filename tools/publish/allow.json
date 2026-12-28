@@ -360,8 +360,8 @@
       },
       {
         "path": "native/mk3/mk3_art.hpp",
-        "max": 166,
-        "reason": "MK3's eleven stages drawn on the GPU: palette pointers that tell a pixel's layer, no code, colours or ROM bytes. They take the place of mk3_dark.hpp, which had a ceiling of 159 approved by the user on 19/12/2026 and is gone. 26/12/2026."
+        "max": 171,
+        "reason": "MK3's eleven stages drawn on the GPU: palette pointers that tell a pixel's layer, no code, colours or ROM bytes. They take the place of mk3_dark.hpp, which had a ceiling of 159 approved by the user on 19/12/2026 and is gone. 26/12/2026. Raised from 166 to 171 with the user's approval on 28/12/2026, for the Hidden Portal's five palettes."
       }
     ]
   },

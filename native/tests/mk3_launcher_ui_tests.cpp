@@ -133,14 +133,16 @@ int wmain(int argc,wchar_t** argv){
    s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.video().widescreen,"back on the Remastered profile, widescreen kept");
    need(has(text(ini),"widescreen=1\r\n")&&s.video(true).widescreen&&!s.video(false).widescreen,"widescreen saved in [Video.Remastered] only");
    s.app.act(212);
-   need(environment(s.launch(root),{{"edition","remastered"},{"MK3_WIDESCREEN","1"},{"MK1_BEZEL","0"},{"MK1_FILL","0"},{"MK3_DARK_STAGES","2047"}}),"the MK3 Remastered launch gets the widescreen and every darker stage");
+   need(environment(s.launch(root),{{"edition","remastered"},{"MK3_WIDESCREEN","1"},{"MK1_BEZEL","0"},{"MK1_FILL","0"},{"MK3_DARK_STAGES","4095"}}),"the MK3 Remastered launch gets the widescreen and every darker stage");
    s.app.openGame();s.app.selectTab(1);s.app.act(209);s.app.act(212);   // SCREEN: WIDE STRETCHED
    need(s.video(true).fill&&has(text(ini),"fill=1\r\n")&&environment(s.launch(root),{{"MK3_WIDESCREEN","1"},{"MK1_FILL","1"}}),"the stretched widescreen reaches the launch");
    s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==1,"toggle to the Original");
    need(environment(s.launch(root),{{"edition","original"},{"MK3_WIDESCREEN","<unset>"},{"MK1_FILL","0"},{"MK3_DARK_STAGES","<unset>"}}),"the MK3 Original launch has no widescreen nor darker stages");}
   put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\ndarkstages=2043\r\n");
   {Session s(root);need(s.video(true).darkStages==2043&&environment(s.launch(root),{{"MK3_DARK_STAGES","2043"}}),"a stage switched off in the profile reaches the launch");}
-  put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\nscanlines=99\r\nscalefx=2\r\nscalefxamount=abc\r\nbrightness=95\r\ndarkstages=2048\r\n[Video.Original]\r\nfilter=9\r\n");
+  put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\ndarkstages=2047\r\n");
+  {Session s(root);need(s.video(true).darkStages==4095,"a profile saved with every stage before the Hidden Portal's has every stage");}
+  put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\nscanlines=99\r\nscalefx=2\r\nscalefxamount=abc\r\nbrightness=95\r\ndarkstages=4096\r\n[Video.Original]\r\nfilter=9\r\n");
   {Session s(root);const auto& p=s.video(true);
    need(s.engine()==2&&p.scanlines==0&&!p.scalefx&&p.scalefxAmount==100&&p.brightness==100&&s.video(false).filter==0,"invalid values fall back to the raw image");
    need(s.app.backend.status().find(L"invalid MK3 values")!=std::wstring::npos,"fallback reported without blocking the MK3 card");

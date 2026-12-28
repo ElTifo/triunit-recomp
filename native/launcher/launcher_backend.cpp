@@ -73,7 +73,7 @@ constexpr VideoNumber videoNumbers[]={
  {"scalemode",&VideoConfig::scaleMode,0,5},{"cas",&VideoConfig::cas,0,100},{"bilateral",&VideoConfig::bilateral,0,100},
  {"hdr",&VideoConfig::hdr,0,1},{"hdrpaperwhite",&VideoConfig::hdrPaper,0,480},{"hdrpeak",&VideoConfig::hdrPeak,0,10000},
  {"hdrhighlights",&VideoConfig::hdrHighlights,0,100},{"arcade",&VideoConfig::arcade,1,1},
- {"darkstages",&VideoConfig::darkStages,0,2047}
+ {"darkstages",&VideoConfig::darkStages,0,4095}
 };
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
@@ -92,6 +92,7 @@ bool readVideo(VideoConfig& video,const std::string& key,const std::string& valu
  for(const auto& field:videoNumbers)if(key==field.key){
   int n=0;bool valid=integer(value,n);
   if(valid&&field.member==&VideoConfig::scanlines&&n>=1&&n<=3)n=0; // a removed scanline level (mk5_video_presets.hpp) is OFF
+  if(valid&&field.member==&VideoConfig::darkStages&&n==2047)n=4095; // every stage, saved before the Hidden Portal had one (28/12/2026); shortcut: it alone cannot be switched off, until someone asks
   valid=valid&&validVideoNumber(field,n);
   video.*field.member=valid?n:videoDefaults.*field.member;return valid;
  }

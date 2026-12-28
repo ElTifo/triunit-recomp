@@ -318,10 +318,10 @@ template<class Render,class Seen> Band MeasureBand(uint16_t layer,const std::vec
 template<class Blood>
 struct Layer {
     std::vector<uint16_t> pens;std::vector<Blood> blood;std::vector<uint8_t> fixed;
-    std::vector<uint16_t> under;       // (MK3, not state) per pixel of a screen-fixed draw, the pen it covered
+    std::vector<uint16_t> under;       // (MK3, not state) per pixel under kOver, the scenery's pen it covers
     std::vector<uint32_t> blood_tag;   // F4 (not state): per pixel under a floor stain, its picture's tag | its offset in it
     // kClear: the page's background, what its clear left there with no draw since.
-    static constexpr uint8_t kFixed=1,kActor=2,kFighter=4,kMask=8,kClear=16;   // fixed: bits
+    static constexpr uint8_t kFixed=1,kActor=2,kFighter=4,kMask=8,kClear=16,kOver=kActor|kFighter;   // fixed: bits; kOver (MK3): not the scenery's
     // A constant-colour draw (DMA control's low nibble 8: a fighter's floor shadow) is an actor's, not the scene's.
     static bool ActorDraw(uint16_t control){return (control&15)==8;}
     bool Shadow(size_t at)const{return (fixed[at]&(kActor|kFighter|kFixed))==kActor;}   // a floor shadow shows there

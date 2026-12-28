@@ -259,11 +259,11 @@ struct StagePass { unsigned arena=0;int world=0,wall=0,seat=0;uint32_t tick=0;fl
 // is ready for (bit arena - 1); the others, and all before that, stay the arcade's own.
 // gpu_slow: this machine's GPU does not keep up with them (mk5stagegpu::Guard): the arcade's own scenery from then on.
 // gpu_wanted: the arenas the game shows, the only ones made ready (MK1's: its six and its select screen).
-inline uint32_t gpu_wanted=0x17f;inline constexpr unsigned kStages2=9,kStages3=20;   // MK2's arenas follow the first, MK3's (mk3art::Stage) the second, which is MK2's select screen
+inline uint64_t gpu_wanted=0x17f;inline constexpr unsigned kStages2=9,kStages3=20;   // MK2's arenas follow the first, MK3's (mk3art::Stage) the second, which is MK2's select screen
 inline bool Wanted(unsigned arena){return gpu_wanted>>(arena-1)&1;}
 // gpu_program, gpu_graphics: the player's ROM, which MK1's figures are cut from (mk5_stage_art.hpp): set before the window opens, alive until it is gone.
 inline const std::vector<uint8_t> *gpu_program=nullptr,*gpu_graphics=nullptr;
-inline unsigned gpu_width=0;inline std::atomic<uint32_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
+inline unsigned gpu_width=0;inline std::atomic<uint64_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
 // What a stage draws over its 4x scenery, under the fighters.
 struct Dressing { RainFall rain;StagePass stage; };
 inline void DrawDressing4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const Dressing& dressing){

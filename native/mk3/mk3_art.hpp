@@ -11,14 +11,14 @@
 // the ROM palette its slot holds (address-only facts of MK3 2.1). Only where MK3_DARK_STAGES has the arena's bit and the
 // window has the stage ready.
 namespace mk3art {
-enum class Stage : uint8_t { none, subway, street, bank, rooftop, balcony, belltower, graveyard, bridge, soul, temple, pit, dorfen, count };   // arena mk5stage::kStages3 + Stage of the window's
+enum class Stage : uint8_t { none, subway, street, bank, rooftop, balcony, belltower, graveyard, bridge, soul, temple, pit, dorfen, hidden, count };   // arena mk5stage::kStages3 + Stage of the window's
 enum Layer : uint8_t { kOut, kSkyL, kFarL, kMidL, kWallL, kFloorL, kPropsL, kCloudL, kMoonL, kLitL, kLit2L, kLooseL };   // mk5stagegpu::kLayers' slots, plus one (kLooseL: of the stage, in none of them); kOut: not the stage's, the arcade's own pixel shows
 struct Key { Stage stage; uint32_t palette; uint8_t bit; uint32_t above; };   // bit: the arena's in MK3_DARK_STAGES; above: the key of the arena an uppercut leads to
 inline constexpr Key kKeys[] = {{Stage::dorfen, 0xffc4fe60, 4, 0}, {Stage::subway, 0xffc32a30, 0, 0xffc39440}, {Stage::street, 0xffc39440, 1, 0}, {Stage::bank, 0xffc36920, 2, 0xffc2de30}, {Stage::rooftop, 0xffc2de30, 3, 0},
     {Stage::soul, 0xffc35390, 6, 0xffc4f230}, {Stage::balcony, 0xffc4f230, 4, 0}, {Stage::belltower, 0xffc3fe70, 7, 0}, {Stage::graveyard, 0xffcc9710, 9, 0},
-    {Stage::bridge, 0xffc3d1f0, 5, 0}, {Stage::temple, 0xffc42c60, 8, 0}, {Stage::pit, 0xffc49280, 10, 0}};
+    {Stage::bridge, 0xffc3d1f0, 5, 0}, {Stage::temple, 0xffc42c60, 8, 0}, {Stage::pit, 0xffc49280, 10, 0}, {Stage::hidden, 0xffc51550, 11, 0}};
 // The planes a stage's shader asks for the place of (uMore.xyz), in thirty-seconds of the camera's way.
-inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 8}, {22, 12, 16}};
+inline constexpr int kPlanes[][3] = {{0, 0, 0}, {8, 20, 0}, {16, 26, 0}, {24, 24, 0}, {24, 29, 8}, {22, 12, 16}, {8, 24, 4}, {16, 24, 28}, {8, 26, 0}, {8, 12, 16}, {10, 16, 20}, {8, 12, 8}, {22, 12, 16}, {0, 0, 0}};
 // An uppercut's passage: the arena above stands kPassage rows up the page, its broken ground going on to kEdge rows over the lower one's first.
 inline constexpr int kPassage = 343, kEdge = 33;
 struct LayerFact { Stage stage; uint32_t palette; Layer layer; };
@@ -62,25 +62,32 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::pit, 0xffcd43d0, kSkyL}, {Stage::pit, 0xffc49280, kFarL}, {Stage::pit, 0xffc49640, kCloudL}, {Stage::pit, 0xffc49a00, kLitL},   // the back wall stands still, and its foot; the lamps (8)
     {Stage::pit, 0xffc4a630, kMidL}, {Stage::pit, 0xffc4b650, kMidL}, {Stage::pit, 0xffc4ae40, kMoonL},   // 12: the great faces, their feet
     {Stage::pit, 0xffc4b250, kWallL}, {Stage::pit, 0xffc4a220, kMidL}, {Stage::pit, 0xffc4aa40, kMoonL}, {Stage::pit, 0xffc4be60, kWallL}, {Stage::pit, 0xffc4c680, kWallL}, {Stage::pit, 0xffc4ce90, kWallL}, {Stage::pit, 0xffc4ca90, kLit2L},   // the world's: the ledges at the ends, the earth under them
-    {Stage::pit, 0xffc49e10, kPropsL}, {Stage::pit, 0xffc4c270, kPropsL}, {Stage::pit, 0xffcc7d10, kMoonL}, {Stage::pit, 0xffc4ba50, kFloorL}, {Stage::pit, 0xffc4d2a0, kFloorL}};   // the pillars under the walk (two palettes), the blades at the bottom, the walk
+    {Stage::pit, 0xffc49e10, kPropsL}, {Stage::pit, 0xffc4c270, kPropsL}, {Stage::pit, 0xffcc7d10, kMoonL}, {Stage::pit, 0xffc4ba50, kFloorL}, {Stage::pit, 0xffc4d2a0, kFloorL},   // the pillars under the walk (two palettes), the blades at the bottom, the walk
+    {Stage::hidden, 0xffcd43d0, kSkyL}, {Stage::hidden, 0xffc50d60, kMoonL}, {Stage::hidden, 0xffc50540, kMoonL}, {Stage::hidden, 0xffc50950, kFarL}, {Stage::hidden, 0xffc51140, kMidL},   // they stand still: the hole, the vortex, the hills (their palette's other pens are the vortex's: kHills), the ruins
+    {Stage::hidden, 0xffc51550, kFloorL}};   // the spiked bridge
 // The Bridge's sky and the roofs before it share a palette: the roofs' pens.
 inline constexpr uint32_t kDusk = 0xffc3bda0;
 inline constexpr uint64_t kRoofs = [] { uint64_t v = 0; for (const int p : {42, 43, 44, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 59, 61, 62}) v |= uint64_t(1) << p; return v; }();
+// The Hidden Portal's hills and the vortex over them share one too: the hills' pens.
+inline constexpr uint32_t kHill = 0xffc50950;
+inline constexpr uint64_t kHills = [] { uint64_t v = 0; for (const int p : {5, 6, 7, 8, 9, 12, 13, 20, 25, 29, 30, 31, 36, 40, 41, 45, 46, 50, 52, 55, 56, 60, 61, 62}) v |= uint64_t(1) << p; return v; }();
 inline Layer LayerOf(Stage stage, uint32_t palette) {
     if (stage == Stage::dorfen) stage = Stage::balcony;   // Noob's Dorfen: the Balcony's hall and floor, without its walls (its key comes first: any other arena's is over it)
     for (const LayerFact& f : kLayers) if (f.stage == stage && f.palette == palette) return f.layer;
     return kOut;
 }
+// A palette of some painted stage's scenery: what is drawn with any other lies over it (mk3::Wide keeps what it covers).
+inline bool Scene(uint32_t palette) { return std::any_of(std::begin(kLayers), std::end(kLayers), [=](const LayerFact& f) { return f.palette == palette; }); }
 inline bool Painted(Stage s) {
     return s != Stage::none && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5stage::kStages3 + unsigned(s) - 1) & 1);
 }
 // One frame's facts (a cache of the RAM; not state).
 struct Frame {
     Stage stage = Stage::none, above = Stage::none; bool risen = false, low = false; float light = 1;   // light: the scenery's own fade (its slots' palettes against the ROM's)
-    std::array<Layer, 128> layer{}; int dusk = -1;   // dusk: the slot kRoofs parts
+    std::array<Layer, 128> layer{}; int dusk = -1;   // dusk: the slot kRoofs parts (the Hidden Portal's: kHills)
     std::array<uint16_t, 128> level{};   // of 256: what a slot loaded after a finishing move darkened the stage (the game leaves it bright, a seam in the wall) takes to match the others; 0: as it is
     Layer Booked(uint32_t palette) const { return std::max(LayerOf(stage, palette), LayerOf(above, palette)); }   // of a palette the wide picture has before the game loads it
-    Layer Of(int pen) const { const int slot = pen >> 8 & 127; return slot == dusk && (pen & 255) < 64 && kRoofs >> (pen & 63) & 1 ? kLitL : layer[size_t(slot)]; }
+    Layer Of(int pen) const { const int slot = pen >> 8 & 127; const bool hill = stage == Stage::hidden; return slot == dusk && (pen & 255) < 64 && (hill ? ~kHills : kRoofs) >> (pen & 63) & 1 ? hill ? kMoonL : kLitL : layer[size_t(slot)]; }
     // above: in a passage (risen) the arena over `stage`, painted too; low: `stage` is that one itself, the lower one the arcade's own.
     // The stage's rows down the page: the vertical camera rises (negative) from 0; once the arena above is in, it counts from that one's 0.
     int Fall(int camera) const { return (Apart(camera) ? kPassage : 0) - camera - (low ? kPassage : 0); }
@@ -98,7 +105,7 @@ struct Frame {
         unsigned was = 0, now = 0; std::array<float, 128> lit{}; std::vector<float> scene;
         for (unsigned s = 0; s < 128; ++s) if (const uint32_t p = held[s]; p && (layer[s] = Booked(p)) != kOut) {
             const unsigned was0 = was, now0 = now;
-            if (stage == Stage::bridge && p == kDusk) dusk = int(s);
+            if ((stage == Stage::bridge && p == kDusk) || (stage == Stage::hidden && p == kHill)) dusk = int(s);
             for (unsigned k = 0, count = std::min(unsigned(rom(p)), 256u); k < count; ++k) { was += mk5look::Sum(rom(p + 16 + 16 * k)); now += mk5look::Sum(palette[s * 256 + k]); }
             if (was > was0 && layer[s] != kSkyL && layer[s] < kCloudL) scene.push_back(lit[s] = float(now - now0) / float(was - was0));
         }

@@ -61,7 +61,7 @@ def run(all_replays,table):
             name,(rows,frames)=item
             tape=p.temp/f'{name}.tape';tape.write_text(mk3_tapes.text(rows),encoding='utf-8')
             options=('--edition','remastered','--hashes','--state-hash','--frames',frames,'--tape',tape)
-            stages={'MK3_DARK_STAGES':os.environ.get('MK3_DARK_STAGES','2047')}   # in both runs: `scenery` and `fighters` hash what is shown
+            stages={'MK3_DARK_STAGES':os.environ.get('MK3_DARK_STAGES','4095')}   # in both runs: `scenery` and `fighters` hash what is shown
             both=ThreadPoolExecutor(2);plain=both.submit(p.run,*options,timeout=14400,output_limit=1<<30,window_env=stages)
             wide=both.submit(p.run,*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**stages,**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
                        **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {}),

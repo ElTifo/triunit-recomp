@@ -883,7 +883,7 @@ struct Mk5Window::Impl {
             state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};state.RTVFormats[0]=DXGI_FORMAT_R10G10B10A2_UNORM;
             checked(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&hdr_pipeline)),"D3D12 HDR10 pipeline");
         }
-        if(stage_gpu_wanted)stage_gpu=std::make_unique<mk5stagegpu::Pipeline>(device.Get(),paint_queue.Get(),[](uint32_t bit){mk5stage::gpu_stages.fetch_or(bit);});
+        if(stage_gpu_wanted)stage_gpu=std::make_unique<mk5stagegpu::Pipeline>(device.Get(),paint_queue.Get(),[](uint64_t bit){mk5stage::gpu_stages.fetch_or(bit);});
         if(scalefx_amount)scalefx=std::make_shared<mk5sfx::Pipeline>(device.Get());
         if(smaa_enabled)smaa=std::make_shared<mk5smaa::Pipeline>(device.Get());
     }

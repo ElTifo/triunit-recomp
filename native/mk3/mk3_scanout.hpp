@@ -180,7 +180,8 @@ struct Scanout {
     std::function<bool()> wide_fight;   // the build is a fight's (the frame record's fight)
     const mk5draw::Frame& draw_frame() const { draw_frame_.Resolve(); return draw_frame_; }   // the last complete wide frame's record (serial 0: none)
     const mk5draw::Frame& draw_record() const { return draw_frame_; }   // the same as sampled (mk5draw::Frame::raw): the window resolves its copy on its own thread
-    std::vector<uint16_t> wide_under;   // beside wide_pens, in a frame whose window is moved: what a screen-fixed draw covers
+    static constexpr uint16_t kOpen = 0xfffe;
+    std::vector<uint16_t> wide_under;   // beside wide_pens: the scenery's pen a draw over it covers (mk5wide::Layer::kOver; from 0x8000: none known); kOpen: none lies there
     std::vector<uint32_t> wide_pens, wide_frame;   // kWideWidth x kFrameHeight: pen codes; 0xffRRGGBB (raw colours, soft sides)
     std::vector<int16_t> wide_source;
     std::vector<uint16_t> wide_blood;              // the floor stain on a kRaw pixel (RGB555 | 8000h; 0: none)
@@ -230,8 +231,8 @@ struct Scanout {
         const uint16_t* pens = have ? layer.pens.data() + base : nullptr;
         const uint8_t* marks = have ? layer.fixed.data() + base : nullptr;
         const uint16_t* stains = have && !layer.blood.empty() ? layer.blood.data() + base : nullptr;
-        const uint16_t* under = have && wide_shift_work && !layer.under.empty() ? layer.under.data() + base : nullptr;
-        if (under) wide_under.resize(size_t(kWideWidth) * kFrameHeight, 0xffff);
+        const uint16_t* under = have && !layer.under.empty() ? layer.under.data() + base : nullptr;
+        if (under || !wide_under.empty()) wide_under.resize(size_t(kWideWidth) * kFrameHeight, kOpen);
         uint32_t* out = wide_pens.data() + line;
         int16_t* sources = wide_source.data() + line;
         uint16_t* bloods = wide_blood.data() + line;
@@ -243,6 +244,7 @@ struct Scanout {
                 const bool arcade = on && hud >= 0 && hud < kFrameWidth;
                 out[x] = arcade ? uint32_t(row[(col + unsigned(hud)) & 0x1ff] & 0x7fff) : kWideBlank;
                 sources[x] = arcade ? int16_t(hud) : kBlank; bloods[x] = 0;
+                if (!wide_under.empty()) wide_under[line + size_t(x)] = kOpen;
                 if (record) draw_sampler.Blank(line + size_t(x), arcade);
                 continue;
             }
@@ -257,7 +259,7 @@ struct Scanout {
                             : (pen & 0x8000 && !layer.rom_palette[page].empty() ? kWideColour | uint32_t(pen >> 8 & 127) << 24 | layer.rom_palette[page][pen & 0x7fff] : uint32_t(pen & 0x7fff)) |
                               (soft ? kWideSoftFlag : !same && layer.Shadow(base + size_t(x)) ? kWideShade : 0);
             sources[x] = same && shown && !soft ? int16_t(at) : kRaw;
-            if (under && marks[x] & mk5wide::Layer<uint16_t>::kFixed) wide_under[line + size_t(x)] = under[x];
+            if (!wide_under.empty()) wide_under[line + size_t(x)] = under && marks[x] & mk5wide::Layer<uint16_t>::kOver ? under[x] : kOpen;
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
             if (record) draw_sampler.Pixel(layer.book, line + size_t(x), base + size_t(x), pen, shown);
             // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
@@ -304,8 +306,15 @@ struct Scanout {
         // (Where painted stages fill the page the margins keep the build's own pixels: a passage's falling stones, what flies in the Pit's fall; the rest is painted.)
         const auto dot = [&](size_t i) {
             // (past the wide camera's stop the counters stand elsewhere over the scenery than the arcade's do, by each plane its own way: what they cover there; a scenery that stands as still, the Graveyard's moon, covers nothing)
-            if (const size_t a = i / kWideWidth * kFrameWidth + size_t(wide_source[i]); wide_source[i] >= 0)
-                return wide_shift_work && wide_source[i] == int(i % kWideWidth) - mk5wide::kWideMargin && i < wide_under.size() && !Scenery(a) ? mk3art::Dot{wide_under[i] < 0x8000 ? int(wide_under[i]) : -1, true} : StageDot(a);
+            const bool over = i < wide_under.size() && wide_under[i] != kOpen; const int covered = over && wide_under[i] < 0x8000 ? int(wide_under[i]) : -1;
+            if (wide_source[i] >= 0) {
+                const size_t a = i / kWideWidth * kFrameWidth + size_t(wide_source[i]);
+                if (wide_shift_work && over && wide_source[i] == int(i % kWideWidth) - mk5wide::kWideMargin && !Scenery(a)) return mk3art::Dot{covered, true};
+                mk3art::Dot d = StageDot(a);
+                if (wide_shift_work && covered >= 0 && d.pen >= 0 && art_.Of(d.pen) != mk3art::kOut) d.pen = covered;   // (a fighter stands with the world, what is behind him by its plane's own way)
+                return d;
+            }
+            if (covered >= 0) { const bool shade = wide_pens[i] & kWideShade; return mk3art::Dot{covered, !shade, shade}; }
             const uint32_t code = wide_pens[i] & ~kWideFlags;
             const uint32_t layer = (code & 0xf0000) == kWideColour && wide ? uint32_t(art_.Booked(wide->booked_pointer[code >> 24 & 127])) : 0u;
             return mk3art::Dot{code < 0x8000 ? int(code) : -1, false, (wide_pens[i] & kWideShade) != 0, layer ? layer << 24 | (wide_frame[i] & 0xffffff) : 0u, (code & 0xf0000) >= kWideMasked}; };

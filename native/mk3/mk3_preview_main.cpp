@@ -370,7 +370,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         std::vector<mk5training::Box> frame_boxes;
 
         std::unique_ptr<Mk5Window> window;
-        mk5stage::gpu_width = window_on && remastered ? widescreen ? 534 : 400 : 0; mk5stage::gpu_wanted = ((1u << (unsigned(mk3art::Stage::count) - 1)) - 1) << mk5stage::kStages3 | 1u << (mk5select::kArena3 - 1);   // the arenas, then the select screen
+        mk5stage::gpu_width = window_on && remastered ? widescreen ? 534 : 400 : 0; mk5stage::gpu_wanted = ((uint64_t(1) << (unsigned(mk3art::Stage::count) - 1)) - 1) << mk5stage::kStages3 | 1u << (mk5select::kArena3 - 1);   // the arenas, then the select screen
         if (window_on) {
             mk5pause::source = {3, &program.bytes, &b.o.blitter.gfx, remastered};
             window = widescreen ? std::make_unique<Mk5Window>(false, mk5wide::kAcross, mk5wide::kDown) : std::make_unique<Mk5Window>();

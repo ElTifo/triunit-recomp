@@ -223,7 +223,7 @@ struct Mk5Window::Impl {
         SDL_GPUGraphicsPipeline *lattice=nullptr,*masks=nullptr,*actors=nullptr,*level=nullptr;std::array<std::array<SDL_GPUGraphicsPipeline*,3>,mk5stagegpu::kStages+1> stage{};
         std::array<SDL_GPUGraphicsPipeline*,5> select{};SDL_GPUTexture *sheet=nullptr,*text=nullptr,*rock=nullptr;std::array<SDL_GPUTexture*,3> baked{};decltype(mk5select::Screen::sheet) held{};   // the select screen (mk5_select.hpp): Scene, Floor, Text, Post, Bake;
         bool sheet_fresh=false,stone=false,lettered=false;std::array<int,4> cursors{};unsigned rw=0,rh=0;   // its sheet, whether the levels are due, baked holds its lit stone and text its letters
-        std::thread maker;std::atomic<uint32_t> ready{0};std::atomic<bool> stop{false};
+        std::thread maker;std::atomic<uint64_t> ready{0};std::atomic<bool> stop{false};
         SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*light=nullptr,*colours=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
         std::array<SDL_GPUTexture*,mk5stagegpu::kStages+1> art{};   // a stage's picture of figures (mk5stagegpu::LoadArt), nullptr: it has none
         SDL_GPUSampler *clamp=nullptr,*wrap=nullptr;SDL_GPUTransferBuffer* upload=nullptr;
@@ -451,7 +451,7 @@ struct Mk5Window::Impl {
                     SDL_GPUShader* ps=shader(name+".fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,textures,1,entry);
                     try{auto* made=pipeline(vs,ps,false,format,targets);SDL_ReleaseGPUShader(device,ps);return made;}catch(...){SDL_ReleaseGPUShader(device,ps);throw;}};
                 g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);g.level=make("stage-level","Level",half);
-                const auto arrived=[&](unsigned arena){g.ready.fetch_or(1u<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(1u<<(arena-1));};
+                const auto arrived=[&](unsigned arena){g.ready.fetch_or(uint64_t(1)<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(uint64_t(1)<<(arena-1));};
                 for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){const std::string name=k==mk5select::kArena2?"select2-":k==mk5select::kArena3?"select3-":"select-";g.select={make(name+"scene","Scene",half),make(name+"floor","Floor",half),make(name+"text","Text",rgba),make(name+"post","Post",rgba),make(name+"bake","Bake",half,3)};arrived(k);}
                 for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k)if(gpu::kStage[k].source&&mk5stage::Wanted(k)){
                     if(gpu::kStage[k].art[0])try{const gpu::Art a=gpu::LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");g.art[k]=picture_of(a);}
