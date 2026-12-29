@@ -729,6 +729,11 @@ int main(int argc,char** argv) {
         graphics_budget.sport_deadline_ticks_ = 180976570;
         check(graphics_budget.MainBudget(11310681) == 354,
               "FILL restarts at the pending SPORT timer before the next scanline");
+        graphics_budget.sliced_ = true; graphics_budget.main_limit_ = 11310684;
+        check(graphics_budget.MainBudget(11310681) == 3,
+              "FILL restarts at the end of the slice that follows a sound command");
+        graphics_budget.main_limit_ = 11310681;
+        rejected([&] { graphics_budget.MainBudget(11310681); });
         mk2::DcsBootMachine machine(real_boot,u2); std::copy(boot.begin(),boot.end(),machine.dsp.pm.begin());
         machine.dsp.pc = 0x40;
         machine.MainInstruction(5928);

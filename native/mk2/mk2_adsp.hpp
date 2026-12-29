@@ -335,9 +335,11 @@ public:
         dma_deadline_subticks_ = (last_main_+instruction_cycle_offset) * 160 + uint64_t(pixels) * 41;
     }
     unsigned MainBudget(uint64_t cycles) const {
-        const auto deadline = NextTimerTicks() / 16;
-        if (cycles != last_main_ || sliced_ || deadline <= cycles)
-            throw std::runtime_error("MK2 graphics budget outside synchronized unboosted scope");
+        // For 5 us after a sound command the CPUs run in short slices: what is left of this one is all the instruction may
+        // take before it restarts (m_icount; MK3's slice_end).
+        const auto deadline = sliced_ ? std::min(NextTimerTicks() / 16, main_limit_) : NextTimerTicks() / 16;
+        if (cycles != last_main_ || deadline <= cycles)
+            throw std::runtime_error("MK2 graphics budget outside the synchronized slice");
         return unsigned(deadline - cycles);
     }
 };
