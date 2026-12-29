@@ -185,7 +185,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         const auto start=rows_*width_;
         fighter_work.Line(presentation->FighterVideo(),rows_,row,col,work.data()+start,
                           backdrop_work.empty()?nullptr:backdrop_work.data()+start,
-                          shown,enabled);
+                          shown,enabled,wide_present?mk5presentation::fighter_reach:mk5presentation::fighter_margin);
         for(unsigned x=0;x<width_;++x)
             if(presentation->FighterVideo().Blood(row+((col+x)&511)))fighter_blood.push_back(rows_*width_+x);
     }
@@ -325,6 +325,8 @@ void Mk5Scanout::ComposeWide()const{
         if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;f.covered[i]=0;if(fighter_backdrop)f.backdrop[i]=scenery;}
         ++x;
     }
+    if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}
+    if(fighters)mk5presentation::ShowBeyond(f,sources,wide_presentation_.data(),move,int(width_),int(kWideWidth),int(height_));
     if(backdrop)mk5wide::SeamBackdrop(sources,wide_presentation_.data(),wide_backdrop_.data(),kWideWidth,height_);
     if(fighter_backdrop)mk5wide::SeamBackdrop(sources,f.underlay.data(),f.backdrop.data(),kWideWidth,height_);
     if(art_done && art_complete.size()==size_t(width_)*height_ && wide_art.size()==n){   // the looks by place: the kinds as the pixels came
@@ -338,7 +340,6 @@ void Mk5Scanout::ComposeWide()const{
         Bleed(move);f.dressing=art_cache.dressing;
     }
     if(select_done)ShowSelect(f.dressing.stage,wide_presentation_,kWideWidth);
-    if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}
 }
 void Mk5Scanout::SavePpm(const std::filesystem::path& path)const{
     if(!frames_)throw std::runtime_error("MK5 no complete scanout frame");

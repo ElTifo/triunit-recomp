@@ -68,12 +68,42 @@ int main(){
         {std::ifstream file(folder/"seen.txt");std::string key;uint64_t frames=0;while(file>>key>>frames)seen[key]=frames;}
         verify(seen[name(mk5presentation::LayerKey(a))]==3,"a later session adds its frames to seen.txt");
         for(const char* const game:{"mk1","mk2"}){   // MK1's and MK2's own folders: the picture of before stands in and the layer is asked for refined, until <key>-2.png is there
-            const auto own=folder/game;fs::create_directories(own);const auto key=name(mk5presentation::LayerKey(a)),asked=(own/"pending"/(key+".layer")).string();
+            const auto own=folder/game;fs::create_directories(own);const auto key=name(mk5presentation::LayerKey(a)),asked=(own/"pending"/(name(std::min(mk5presentation::LayerKey(a),mk5presentation::TurnedKey(a.width,a.height,a.pixels)))+".layer")).string();
             picture(own,a,0xff102030u);
             {LargeStore store(own,read);store.Find(a);store.Settle();const auto old=store.Find(a);verify(old&&old->pixels.front()==0xff102030u,"refined: the picture of before is drawn meanwhile");}
             {std::ifstream file(asked,std::ios::binary);uint32_t magic=0;file.read(reinterpret_cast<char*>(&magic),4);verify(magic==0x3258384cu,"refined: the layer is left as L8X2");}
             fs::remove(asked);picture(own,a,0xff405060u);fs::rename(own/(key+".png"),own/(key+"-2.png"));picture(own,a,0xff102030u);
             {LargeStore store(own,read);store.Find(a);store.Settle();const auto now=store.Find(a);verify(now&&now->pixels.front()==0xff405060u&&!fs::exists(asked),"refined: the refined picture is drawn and nothing is asked");}
+        }
+        {
+            // A fighter who faces the other way: one refined picture for both, one request under the smaller key with the frames of
+            // both; a pose cut by the frame's edge is asked for only once it stayed there.
+            using namespace mk5presentation;
+            const auto own=folder/"turn"/"mk1",wait=own/"pending";fs::create_directories(own);
+            const auto left=layer(10,20,31);auto right=left;Turn(right.pixels,right.width);
+            verify(TurnedKey(10,20,left.pixels)==LayerKey(right)&&LayerKey(right)!=LayerKey(left),"a turned pose has a key of its own");
+            const bool first=LayerKey(left)<LayerKey(right);const auto small=name(first?LayerKey(left):LayerKey(right)),large=name(first?LayerKey(right):LayerKey(left));
+            {LargeStore store(own,read);store.Find(left);store.Find(right);store.Find(right);store.Settle();}
+            verify(fs::exists(wait/(small+".layer"))&&!fs::exists(wait/(large+".layer")),"both sides are asked for once");
+            {std::ifstream file(wait/(small+".layer"),std::ios::binary);uint32_t head[3]{};file.read(reinterpret_cast<char*>(head),sizeof head);std::vector<uint32_t> argb(200);file.read(reinterpret_cast<char*>(argb.data()),800);
+             verify(argb==(first?left:right).pixels,"with the pixels its key names");}
+            {std::ifstream file(own/"seen.txt");std::string key;uint64_t frames=0;file>>key>>frames;verify(key==small&&frames==3&&!(file>>key),"and the frames of both");}
+            fs::remove(wait/(small+".layer"));
+            const auto marked=[](const fs::path& path)->std::shared_ptr<LargeFighter>{   // its first column marked
+                auto art=std::make_shared<LargeFighter>();art->width=14*8;art->height=24*8;art->pixels.assign(size_t(14*8)*(24*8),0xff202020u);if(!fs::exists(path))return nullptr;
+                for(size_t at=0;at<art->pixels.size();at+=art->width)art->pixels[at]=0xff0000ffu;
+                return art;};
+            for(const auto& made:{small,large}){   // whichever side has the picture
+                std::ofstream(own/(made+"-2.png"))<<"x";
+                LargeStore store(own,marked);store.Find(left);store.Find(right);store.Settle();const auto l=store.Find(left),r=store.Find(right);
+                const bool is_left=(made==small)==first;const auto& same=is_left?l:r;const auto& other=is_left?r:l;
+                verify(same&&other&&same->pixels.front()==0xff0000ffu&&other->pixels.front()==0xff202020u&&other->pixels[14*8-1]==0xff0000ffu,"the other side is drawn from the picture turned");
+                verify(fs::is_empty(wait),"and nothing is asked");fs::remove(own/(made+"-2.png"));
+            }
+            LargeStore store(own,read);for(uint64_t k=1;k<kCutFrames;++k)store.Find(left,false);
+            store.Settle();verify(fs::is_empty(wait),"a pose cut by the edge is not asked for as it passes");
+            store.Find(left,false);store.Settle();verify(fs::exists(wait/(small+".layer")),"one that stays there is");
+            auto passed=layer(10,20,32);store.Find(passed,false);store.Settle();store.Find(passed);store.Settle();verify(std::distance(fs::directory_iterator(wait),fs::directory_iterator())==2,"nor is one whole later forgotten");
         }
         {
             // A budget of one picture of a: reading c drops the least recently drawn (a), which is asked for again when drawn.

@@ -408,6 +408,17 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
                 layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
+    // The game cuts a fighter at the arcade's sides (the skips, XSTART moved past the first one). His layer keeps the rest for
+    // the wide picture, in the VRAM columns nobody shows, each texel with its side.
+    if(owner&&r[0]&&wide.Enabled()&&fighters.enabled()){
+        auto whole=r;const unsigned skipped=(r[1]&64)?(r[0]&255)*256/d.xstep:0;
+        whole[0]=0;whole[4]=uint16_t((r[1]&16)?r[4]+skipped:r[4]-skipped);whole[16]=0;whole[17]=1023;
+        Blit(whole,d,gfx,[&](size_t at,uint16_t pen){
+            const int c=int(at&1023),x=(c>=768?c-1024:c)-mk5wide::kMargin;const bool left=x<0;
+            if(left?x>=-mk5presentation::fighter_reach:x>=mk5wide::kVisible&&x<mk5wide::kVisible+mk5presentation::fighter_reach)
+                fighters.Write(draw,(at>>10)*512+size_t(c&511),pen,0,left?fighters.kLeft:fighters.kRight);
+        },1024);
+    }
 }
 // The shadow pass's DMA registers: a command is staged for the wide layer, with no timing, no interrupt and no effect on
 // VRAM or the Remastered layers. False when the board's DMA would refuse the command.

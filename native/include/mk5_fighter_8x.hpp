@@ -22,14 +22,22 @@ inline constexpr unsigned kDrawnCell=64;
 
 // What names a layer's 8x version: its size and pixels (FNV-1a), wherever it is on the screen.
 // shortcut: 64 bits and the pixels are not compared; a clash would draw another pose's picture, take a longer key if one is ever seen.
-inline uint64_t LayerKey(const FighterLayer& layer){
+inline uint64_t LayerKey(unsigned width,unsigned height,const std::vector<uint32_t>& pixels){
     uint64_t hash=14695981039346656037ull;
     const auto mix=[&hash](uint32_t value){hash=(hash^value)*1099511628211ull;};
-    mix(layer.width);mix(layer.height);
-    if(layer.width==55&&layer.height==70)mix(2);   // MK2's select portraits: drawn by a rule of their own since 24/12/2026 (sprites.py's portrait); the pictures of before are not theirs
-    for(const auto pixel:layer.pixels)mix(pixel);
+    mix(width);mix(height);
+    if(width==55&&height==70)mix(2);   // MK2's select portraits: drawn by a rule of their own since 24/12/2026 (sprites.py's portrait); the pictures of before are not theirs
+    for(const auto pixel:pixels)mix(pixel);
     return hash;
 }
+inline uint64_t LayerKey(const FighterLayer& layer){return LayerKey(layer.width,layer.height,layer.pixels);}
+// A fighter who faces the other way is the same pose: one refined picture serves both, read turned for the other. The two keys'
+// smaller one names what is left for the tool and its frames in seen.txt.
+inline void Turn(std::vector<uint32_t>& pixels,unsigned width){for(size_t row=0;row+width<=pixels.size();row+=width)std::reverse(pixels.begin()+ptrdiff_t(row),pixels.begin()+ptrdiff_t(row+width));}
+inline uint64_t TurnedKey(unsigned width,unsigned height,std::vector<uint32_t> pixels){Turn(pixels,width);return LayerKey(width,height,pixels);}
+// A pose cut by a side of the picture (FighterLayer::cut) is another one at every step: a session left hundreds that no other asked
+// for again. It is left for the tool once a session showed it for kCutFrames frames (a body lying at the edge); StandIn draws it until then.
+inline constexpr uint64_t kCutFrames=60;
 
 // The fighters of the three games (fighters_8x/mk1, mk2, mk3) are drawn refined since 27/12/2026: the game asks with "L8X2" and reads <key>-2.png; until the
 // tool made it, the <key>.png of before stands in and the layer is asked for all the same (tools/remaster/sprites.py's FINE).
@@ -224,7 +232,7 @@ inline std::shared_ptr<const LargeFighter> StandIn(const FighterLayer& layer){
 // than one of them.
 template<class Store> LargeFighters FindAll(Store& store,const std::vector<FighterLayer>& layers){
     LargeFighters large(layers.size());const unsigned count=unsigned(layers.size());unsigned fresh=0;
-    const auto find=[&](unsigned i){if(layers[i].smooth)large[i]=store.Find(layers[i]);};
+    const auto find=[&](unsigned i){if(layers[i].smooth)large[i]=store.Find(layers[i],!layers[i].cut);};
     for(const auto& l:layers)fresh+=l.smooth&&store.New(l);
     if(fresh<2){for(unsigned i=0;i<count;++i)find(i);return large;}
     mk5stage::ForRows(count,find,1);
@@ -291,7 +299,7 @@ inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
         for(int y=std::max(0,a.y-fighter_margin);y<std::min(int(height),a.y+int(a.height)+fighter_margin);++y)
             for(int x=std::max(0,a.x-fighter_margin);x<std::min(int(width),a.x+int(a.width)+fighter_margin);++x)
                 if(auto& o=order[size_t(y)*width+x];o>=a.order&&o<b.order&&!solid(b,x,y))o=b.order;
-        FighterLayer whole;whole.x=std::min(a.x,b.x);whole.y=std::min(a.y,b.y);whole.smooth=true;whole.order=b.order;
+        FighterLayer whole;whole.x=std::min(a.x,b.x);whole.y=std::min(a.y,b.y);whole.smooth=true;whole.order=b.order;whole.cut=a.cut||b.cut;
         whole.width=unsigned(std::max(a.x+int(a.width),b.x+int(b.width))-whole.x);whole.height=unsigned(std::max(a.y+int(a.height),b.y+int(b.height))-whole.y);
         whole.pixels.assign(size_t(whole.width)*whole.height,0);
         for(const auto* l:{&a,&b})for(unsigned y=0;y<l->height;++y)for(unsigned x=0;x<l->width;++x)

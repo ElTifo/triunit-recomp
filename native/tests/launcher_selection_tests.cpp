@@ -306,21 +306,27 @@ int wmain(int argc,wchar_t** argv){
     recount();
     verify(app.backend.fighterShelf(0).drawn==2,"a refined picture beside the one of before is one pose; alone, one too");
     for(const auto* name:{L"b-2.png",L"d-2.png"})fs::remove(root/L"fighters_8x/mk1"/name);
+    std::ofstream(root/L"fighters_8x/mk1/a.png")<<"x";std::ofstream(root/L"fighters_8x/mk1/pending/k.tmp")<<"x";recount();
+    {const auto& s=app.backend.fighterShelf(0);verify(s.left==1&&s.drawn==1&&s.older==1,"a pose built again counts once, as left; a file half written is none");}
+    fs::remove(root/L"fighters_8x/mk1/a.png");fs::remove(root/L"fighters_8x/mk1/pending/k.tmp");
     recount();}
    app.backend.holdFighters(true);app.backend.drawFighters();
    {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the page offers RESUME");}
    {Backend later(root);later.drawFighters();verify(later.fightersProgress().state==P::held,"the pause outlives the launcher");}
-   app.act(1);app.openGame();app.key('5');{const auto a=app.actions();verify(std::find(a.begin(),a.end(),fightersHoldControl)!=a.end(),"HI-RES ART reaches RESUME from the keyboard");}
+   app.act(1);app.openGame();app.key('5');verify(app.fightersState()==L"PAUSED","the page says what the open game's poses do");{const auto a=app.actions();verify(std::find(a.begin(),a.end(),fightersHoldControl)!=a.end(),"HI-RES ART reaches RESUME from the keyboard");}
    app.act(fightersHoldControl);verify(!app.backend.fightersHeld()&&!fs::exists(root/L"fighters_8x/paused"),"RESUME ends the pause");
    if(!app.backend.drawingFighters())std::cout<<"SKIP: no Python on PATH for the 8x fighter queue\n";
    else{
-    verify(app.backend.fightersNote().find(L"2 left")!=std::wstring::npos,"the note counts the poses left in every game");
+    verify(app.backend.fightersNote().find(L"1 left")!=std::wstring::npos&&app.backend.fightersNote(true).find(L"2 left")!=std::wstring::npos,"the note counts the open game's poses, the question at closing every game's");
+    app.fighters=app.backend.fightersProgress();verify(app.fightersState()==L"BUILDING ON THIS PC","MK1's page: its poses are being built");
+    app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(std::wstring(L"1 left. ")+compatibleGames[0].name+L"'s are built first")!=std::wstring::npos,"MK2's page: its poses wait for MK1's");app.backend.selectGame(0,false);
     {const auto p=app.backend.fightersProgress();verify(p.state==P::drawing&&p.game==0&&p.total==2&&p.done==0&&p.left==2,"the first game's run of the whole queue");}
     app.close();verify(app.finishing==1,"closing while poses are drawn asks first");
     app.key(VK_RETURN);verify(app.finishing==2,"Enter chooses to finish them");app.finishing=0;
     for(int wait=0;wait<400&&app.backend.drawingFighters();++wait){Sleep(50);app.backend.poll();}
     verify(!app.backend.drawingFighters()&&fs::is_empty(root/L"fighters_8x/mk1/pending")&&fs::is_empty(root/L"fighters_8x/mk2/pending"),"both folders were drawn, one run after the other");
     verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
+    app.fighters=app.backend.fightersProgress();verify(app.fightersState()==L"READY","READY is said with nothing left");
     {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full,"the poses are ready and a folder is full");}
     verify(!app.backend.fighterShelf(0).locked&&fs::exists(root/L"fighters_8x/complete-mk1")&&fs::exists(root/L"fighters_8x/complete-mk2"),"a queue that ended releases HI-RES for good");
     app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"10 GB")!=std::wstring::npos,"MK2's note says the disk is at its reserve");app.backend.selectGame(0,false);

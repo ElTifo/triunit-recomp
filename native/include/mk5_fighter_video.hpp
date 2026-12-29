@@ -127,6 +127,7 @@ class FighterCapture {
         template<class A> friend void Fields(A& a,Layer& l){a(l.left,l.right,l.top,l.bottom,l.samples);if constexpr(kStateArchive<A>)if(a.snapshot)a(l.thrown);}   // a file keeps its layout: one frame without it
     };
     unsigned width_=0,height_=0,rows_=0;
+    int reach_=fighter_margin;   // of the last line (not state)
     bool valid_=false;
     FighterFrame frame_; // After Complete it holds the swapped-out frame, whose buffers the next Begin reuses.
     std::map<uint64_t,Layer> layers_;
@@ -170,6 +171,7 @@ public:
     void Line(const FighterSurface& surface,unsigned y,size_t row,unsigned column,
               const uint32_t* presented,const uint32_t* backdrop,Palette rgb,bool enabled=true,int reach=fighter_margin){   // reach: columns beyond the picture's sides a layer may keep
         if(!valid_)return;
+        reach_=reach;
         constexpr unsigned stride=FighterSurface::stride;
         if(y!=rows_ || y>=height_ || row%stride || width_>stride || row/stride>=surface.rows_.size()){
             valid_=false;
@@ -229,6 +231,8 @@ public:
             if(!CanContribute(layer,order))continue;
             const unsigned width=unsigned(layer.right-layer.left),height=layer.bottom-layer.top;
             FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};pose.thrown=layer.thrown;
+            // Cut at what the capture keeps, or at the picture's own sides (MK2's board draws nothing past them).
+            pose.cut=layer.left<=-reach_||layer.left==0||layer.right==int(width_)||layer.right>=int(width_)+reach_||layer.top==0||layer.bottom>=height_;
             pose.pixels.assign(size_t(width)*height,0);
             for(const auto& p:layer.samples)
                 pose.pixels[size_t(p.y-layer.top)*width+unsigned(p.x-layer.left)]=p.rgb;

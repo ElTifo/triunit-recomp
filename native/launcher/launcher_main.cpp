@@ -553,7 +553,7 @@ struct App {
     }
     void close(){
         if(backend.running()){closing=true;ShowWindow(window,SW_MINIMIZE);}   // the game stays: the launcher leaves when it closes
-        else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote();invalidate();}
+        else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote(true);invalidate();}
         else DestroyWindow(window);
     }
     Rect finishBox(bool leave)const{return {layoutWidth()/2+(leave?10:-330),560,320,54};}
@@ -768,7 +768,7 @@ struct App {
         if(now<nextPoll)return;
         nextPoll=now+200;bool was=backend.running();backend.poll();
         if((finishing||(settings&&editingGame&&category==4))&&now>=fightersDue){   // the 8x poses left, only while they are shown
-            fightersDue=now+1000;backend.countFighters(false);fightersNote=backend.fightersNote();fighters=backend.fightersProgress();
+            fightersDue=now+1000;backend.countFighters(false);fightersNote=backend.fightersNote(finishing);fighters=backend.fightersProgress();
         }
         if(finishing&&!backend.drawingFighters()){DestroyWindow(window);return;}
         // Setup queue: advance it, show its status, and re-check the games once a run ends.
@@ -1149,32 +1149,36 @@ struct App {
         g.fill({cx-26,r.y+512,52,34},tone(.018f));g.fill({cx-4,r.y+520,8,18},{hue.r*.6f,hue.g*.6f,hue.b*.6f,1});
         g.fill({r.x+r.w*.04f,r.y+614,r.w*.92f,18},tone(.03f));
     }
-    // HI-RES ART, under its rows: what is being built and the time left, PAUSE / RESUME, and each game's poses with what they
-    // do to the HI-RES of its cabinet (poll refreshes it).
+    // HI-RES ART, under its rows: the open game's poses alone, how far they are, and PAUSE / RESUME (poll refreshes it). READY is
+    // said of nothing left; the cabinet's HI-RES opens with the first queue that ended (FighterShelf::locked).
     static constexpr float fightersTop=430;
-    bool fightersHoldable()const{using P=Backend::FightersProgress;return fighters.state==P::drawing||fighters.state==P::held;}
+    bool fightersHoldable()const{using P=Backend::FightersProgress;return fighters.state==P::held||(fighters.state==P::drawing&&backend.fighterShelf(selected).left);}
     Rect fightersHoldBox()const{return {valueRight()-150,fightersTop,150,38};}
+    std::wstring fightersState()const{
+        using P=Backend::FightersProgress;const auto& s=backend.fighterShelf(selected);
+        if(!s.files)return L"FILES NEEDED";
+        if(!s.left)return s.drawn?L"READY":L"NO POSES YET";
+        return fighters.state==P::drawing?fighters.game==selected?L"BUILDING ON THIS PC":L"NEXT IN THE QUEUE":fighters.state==P::held?L"PAUSED":fighters.state==P::failed?L"STOPPED":L"WAITING";
+    }
     void fightersPanel(){
-        using P=Backend::FightersProgress;const auto& p=fighters;auto& g=*graphics;const float right=valueRight();const Color green{.45f,.85f,.55f,1};
-        const bool building=p.state==P::drawing;
-        g.text(building?L"BUILDING ON THIS PC":p.state==P::held?L"PAUSED":p.state==P::failed?L"STOPPED":p.left?L"WAITING":L"POSES",515,fightersTop,16,building?gold:p.state==P::failed?redHot:white,.8f);
-        const std::wstring line=!fightersNote.empty()?fightersNote:p.left?std::to_wstring(p.left)+L" poses left.":L"Nothing left to build. New poses you play are built after the game closes.";
-        g.text(fit(line,13,right-190-515),515,fightersTop+24,13,p.state==P::failed?gold:muted,.1f);
-        if(fightersHoldable())face(fightersHoldControl,fightersHoldBox(),p.state==P::held?L"RESUME":L"PAUSE",true,p.state==P::held,13);
-        for(int i=0;i<supportedGames;++i){
-            const auto& s=backend.fighterShelf(i);const float y=fightersTop+72+float(i)*88;const size_t all=s.left+s.drawn;const float share=all?float(s.drawn)/float(all):0;
-            const bool now=building&&p.game==i;const Rect box{515,y,right-515,76};
-            g.rounded(box,8,fieldFill);g.rounded(box,8,now?red:panelEdge,1.2f);
-            g.text(compatibleGames[size_t(i)].name,box.x+18,y+14,18,white,.6f);
-            const std::wstring state=now?L"BUILDING":s.locked?(s.files?(p.state==P::held?L"PAUSED":building?L"NEXT IN THE QUEUE":L"WAITING"):L"FILES NEEDED"):!all?L"NO POSES YET":L"READY";
-            g.text(state,box.x+18,y+43,12,now?gold:!s.locked&&all?green:muted,1);
-            const std::wstring count=!all?L"Play the Remastered edition with HI-RES on: the poses you see are built here."
-                :std::to_wstring(s.drawn)+L" built"+(s.left?L"  /  "+std::to_wstring(s.left)+L" left":L"")+(s.locked?L"  /  HI-RES locked on its cabinet":L"  /  HI-RES released on its cabinet");
-            g.text(fit(count,13,box.w-330),box.x+220,y+16,13,white,.1f);
-            const Rect bar{box.x+220,y+46,box.w-330,10};g.rounded(bar,5,{.012f,.012f,.016f,1});g.rounded(bar,5,panelEdge,1);
-            if(share>0)g.rounded({bar.x,bar.y,std::max(bar.w*share,10.f),bar.h},5,now?red:s.locked?muted:green);
-            const std::wstring percent=all?std::to_wstring(int(share*100))+L"%":L"-";g.text(percent,box.x+box.w-22-g.textWidth(percent,18,.2f),y+27,18,all?white:muted,.2f);
-        }
+        using P=Backend::FightersProgress;auto& g=*graphics;const float right=valueRight();const Color green{.45f,.85f,.55f,1};
+        const auto& s=backend.fighterShelf(selected);const size_t all=s.left+s.drawn;
+        const bool building=s.left&&fighters.state==P::drawing&&fighters.game==selected,failed=s.left&&fighters.state==P::failed,done=s.files&&all&&!s.left;
+        g.text(fightersState(),515,fightersTop,16,building?gold:failed?redHot:done?green:white,.8f);
+        const std::wstring line=!fightersNote.empty()?fightersNote:!all?L"Play the Remastered edition with HI-RES on: the poses you see are built here."
+            :s.left?std::to_wstring(s.left)+L" poses left.":L"Every pose you played is built. One you see for the first time is built after the game closes.";
+        g.text(fit(line,13,right-190-515),515,fightersTop+24,13,failed?gold:muted,.1f);
+        if(fightersHoldable())face(fightersHoldControl,fightersHoldBox(),fighters.state==P::held?L"RESUME":L"PAUSE",true,fighters.state==P::held,13);
+        if(!all)return;
+        const Rect box{515,fightersTop+72,right-515,s.older?124.f:100.f},bar{box.x+18,box.y+48,box.w-36,10};
+        g.rounded(box,8,fieldFill);g.rounded(box,8,building?red:panelEdge,1.2f);
+        g.text(std::to_wstring(s.drawn)+L" poses built"+(s.left?L"  /  "+std::to_wstring(s.left)+L" left":L""),box.x+18,box.y+16,16,white,.3f);
+        const std::wstring percent=std::to_wstring(s.drawn*100/all)+L"%";g.text(percent,box.x+box.w-18-g.textWidth(percent,18,.2f),box.y+14,18,white,.2f);   // 100 only with nothing left
+        g.rounded(bar,5,{.012f,.012f,.016f,1});g.rounded(bar,5,panelEdge,1);
+        if(s.drawn)g.rounded({bar.x,bar.y,std::max(bar.w*float(s.drawn)/float(all),10.f),bar.h},5,building?red:s.left?muted:green);
+        g.text(fit(s.locked?L"HI-RES opens on this game's cabinet when these are built.":s.left?L"HI-RES is open on this game's cabinet: play now, the game draws the poses left by itself meanwhile."
+            :L"HI-RES is open on this game's cabinet.",13,box.w-36),box.x+18,box.y+70,13,muted,.1f);
+        if(s.older)g.text(fit(std::to_wstring(s.older)+L" are from before the refined look: each is built again after a game shows it.",13,box.w-36),box.x+18,box.y+94,13,muted,.1f);
     }
     void scene(float dt,bool deterministic){
         auto& g=*graphics;float t=deterministic||launcher.reducedMotion?0:float(frameTicks()-started)/ticksPerSecond;

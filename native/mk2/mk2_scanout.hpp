@@ -161,8 +161,9 @@ class Scanout {
         if(backdrop)mk5wide::SeamBackdrop(sources,shown_to,backdrop_to,kWideWidth,height_);
         if(fighter_backdrop)mk5wide::SeamBackdrop(sources,underlay_to,fighter_backdrop_to,kWideWidth,height_);
         if(fighters)for(auto layer:fighters_.layers){layer.x+=move;f.layers.push_back(std::move(layer));}   // the fighters are world
-        // What a pose of the select screen has beyond the arcade's sides (BootVideo::SelectScreen) shows in the margins.
-        if(fighters)for(const auto& l:f.layers)for(int side=0;side<2;++side){
+        if(fighters)mk5presentation::ShowBeyond(f,sources,shown_to,move,int(width_),int(kWideWidth),int(height_));
+        // What a pose of the select screen has beyond the arcade's sides (BootVideo::SelectScreen) shows in the margins: the wide layer has none of it.
+        if(fighters&&(mode_==4||mode_==13))for(const auto& l:f.layers)for(int side=0;side<2;++side){
             constexpr int m=mk5presentation::fighter_margin;const int edge=side?move+int(width_):move,from=side?std::max(edge,l.x-m):std::max(0,l.x-m),
                 to=side?std::min(int(kWideWidth),l.x+int(l.width)+m):std::min(edge,l.x+int(l.width)+m);
             if(side?l.x+int(l.width)<=edge+m:l.x>=edge-m)continue;
@@ -556,7 +557,7 @@ public:
                     const auto start=size_t(y)*width_;
                     fighter_work_.Line(surface,y,base,x,blood_work_.data()+start,
                                        backdrop_work_.empty()?nullptr:backdrop_work_.data()+start,
-                                       [&](uint16_t pen){return ExpandRgb555(wet_(pen,video.palette_ram.data()));},on,wide_present_&&video.SelectScreen()?mk5wide::kMargin:mk5presentation::fighter_margin);
+                                       [&](uint16_t pen){return ExpandRgb555(wet_(pen,video.palette_ram.data()));},on,wide_present_?mk5presentation::fighter_reach:mk5presentation::fighter_margin);
                 };
                 if(!fighter_capture_started_){
                     fighter_work_.Begin(width_,height_);

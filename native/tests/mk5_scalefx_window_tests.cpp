@@ -364,6 +364,7 @@ int main(int argc,char** argv){try{
   const auto folder=std::filesystem::temp_directory_path()/("mk5-fighters-8x-"+std::to_string(GetCurrentProcessId()));
   struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove_all(path,ignored);}} remove{folder};
   SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",folder.c_str());
+  for(auto& pixel:frame.layers.front().pixels)pixel|=0xff000000u;   // no empty pixel: StandIn makes none, so only a file's version is drawn at 8x
   wchar_t key[17];swprintf(key,17,L"%016llx",static_cast<unsigned long long>(LayerKey(frame.layers.front())));
   const auto pending=folder/L"pending"/(std::wstring(key)+L".layer");
   const auto shown_large=[&](bool plain,bool version){
@@ -421,6 +422,16 @@ int main(int argc,char** argv){try{
    if(report.find("\"large_fighter_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_mismatches\":0")==std::string::npos||
       report.find("\"large_fighter_frames\":0")!=std::string::npos||(plain&&report.find("\"gpu_validation_tolerance\":0")==std::string::npos))
     throw std::runtime_error(std::string("The fighter's 8x version was not shown with ")+look+": "+report);
+  }
+  // A game's own folder: the fighter turned the other way has the refined picture. It is drawn, and nothing is asked for.
+  {
+   const auto own=folder/L"mk1";std::filesystem::create_directories(own);SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",own.c_str());
+   const auto& pose=frame.layers.front();wchar_t other[17];swprintf(other,17,L"%016llx",static_cast<unsigned long long>(TurnedKey(pose.width,pose.height,pose.pixels)));
+   if(std::wstring(other)==key)throw std::runtime_error("the test's fighter is its own mirror");
+   write_png(own/(std::wstring(other)+L"-2.png"),56,48,art);
+   const auto report=shown_large(false,true);
+   if(report.find("\"large_fighter_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_mismatches\":0")==std::string::npos||std::filesystem::exists(own/L"pending"))
+    throw std::runtime_error("The refined picture of the turned fighter was not used: "+report);
   }
   SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",nullptr);
   std::cout<<"PASS DX12 fighter at native 4x, layer removal, effects with scenery and the 8x version\n";

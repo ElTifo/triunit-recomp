@@ -139,22 +139,23 @@ public:
  // (tools/setup/setup.py --fighters-8x) or else the user's Python on PATH, and the two network files in fighters_8x/ (never
  // shipped). Starting a game or closing the launcher ends that run; what is left stays pending. fightersNote: the run's
  // progress, or why new poses cannot be drawn; empty with nothing to say.
- std::wstring fightersNote()const;bool drawingFighters()const{return fightersProcess_!=nullptr;}void drawFighters();
+ // queue: of every game's poses (the question at closing), else of the selected game's.
+ std::wstring fightersNote(bool queue=false)const;bool drawingFighters()const{return fightersProcess_!=nullptr;}void drawFighters();
  // PAUSE on the HI-RES ART page (hold true) ends the run and starts none until RESUME (false), across launcher sessions: the
  // choice is the file fighters_8x/paused. The poses left stay pending; the game keeps showing them at 4x meanwhile.
  void holdFighters(bool hold);bool fightersHeld()const{return fightersHeld_;}
- // Each game's pictures and the poses to draw, as last counted. locked: the cabinet's HI-RES waits, and PLAY starts without the
+ // Each game's poses with a picture (older: only the one from before the refined look), and to draw, as last counted. locked: the cabinet's HI-RES waits, and PLAY starts without the
  // 8x pictures, until the network files are there and the game's first queue has ended (the file fighters_8x/complete-<game>);
  // new poses after that do not lock it again. With nothing drawn and nothing to draw it is free: playing is what leaves poses.
  // countFighters: again, in the background, or now (wait).
- struct FighterShelf{size_t left=0,drawn=0;bool files=false,locked=true;};
+ struct FighterShelf{size_t left=0,drawn=0,older=0;bool files=false,locked=true;};
  void countFighters(bool wait);const FighterShelf& fighterShelf(int game)const{return shelves_.at(size_t(game));}
  // The queue for the HI-RES ART page: drawing (game: the folder being drawn), paused by a running game, held by PAUSE, ready
  // (nothing left; full: the disk is at the tool's reserve (sprites.py's RESERVE, 10 GB free); said for readyMs after the queue ends, then idle) or
  // failed; done of total since the queue started, minutes left at this run's pace (0 before its first pose). Idle while no queue ran since the launcher opened and nothing is held.
  struct FightersProgress{enum State{idle,drawing,paused,ready,failed,held}state=idle;int game=0;size_t done=0,total=0,left=0,minutes=0;bool full=false;
   static constexpr ULONGLONG readyMs=15000;};
- FightersProgress fightersProgress()const;
+ FightersProgress fightersProgress(int only=-1)const;   // only: left and minutes of that game alone
  bool launch(unsigned frames=0);void poll();bool running() const;
  void requestStop();
  const std::wstring& status() const;const std::filesystem::path& root() const;DWORD exitCode() const;

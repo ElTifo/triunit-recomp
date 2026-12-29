@@ -7,12 +7,15 @@ needed, and the picture's content is not what is judged here). It checks:
   1. the game state is identical in the three runs (MK1: one hash of CPU, cycles, RAM, VRAM and palette of every frame;
      MK2: VRAM, palette and shown frame per frame, RAM, CPU and cycles per live chunk, and the replay's end; MK3: frame,
      palette, cycle, PCM and the hash of RAM, video RAM, CMOS and CPU per frame, and the run's end);
-  2. without pictures no frame is drawn at 8x (but the HUD, which needs none) and the folder receives the pending layers;
-     with them, frames are;
+  2. with the switch off no fighter is drawn at 8x; on an empty folder the game draws them itself (StandIn) and the folder
+     receives the pending layers; once those are made, the same replay asks for none again;
   3. the window's GPU readback agrees with its reference: it validates the first frame of each kind it draws (plain,
      4x scenery, 4x fighters, 8x fighters, 8x pictures under a fade, in a palette cycle) and reports the last one's mismatches, so the run with pictures must have
      validated a frame with 8x fighters and no run may end on a mismatch (the pixels of an 8x frame are judged one by
-     one, with negative controls, in native/tests/mk5_scalefx_window_tests.cpp).
+     one, with negative controls, in native/tests/mk5_scalefx_window_tests.cpp). The reference does not know the painted stages: a frame
+     over one is never validated, so the 8x fighters' frame is asked of --look arcade, and a native change needs both looks run.
+  4. the painted stages (the default, the new look) were on the screen in most of every run (MK3: in its last frame); with --look arcade, in none, and the
+     arcade scenery's 8x pictures, fades and stains are checked too.
 It prints, per game, the distinct layers the replay left pending and the frames drawn at 8x, and exits 1 on any failure.
 Needs the authenticated ROMs and the setup's generated code; nothing is written outside a temporary tree."""
 import argparse,json,os,sys
@@ -23,20 +26,35 @@ from tools.quality import run as q
 
 MK2_REPLAY='finisher_replays/case00'   # under tools/mk2
 WINDOW={'MK1_GAME_VOLUME':'0','MK1_FULLSCREEN':'0','MK1_BEZEL':'0','MK1_GRAPHICS_VALIDATE':'1'}
-# MK1 and MK2 replay harnesses have no window: this one is the product's, never closed (the process ends with it); its
+# MK1 and MK2 replay harnesses have no window: this one is the product's, closed as the process ends; its
 # counters, and MK1's state hash, are printed when the process ends.
 SHOWN=r'''#include "mk5_window.hpp"
+#include "mk5_stage_bicubic.hpp"
+#include "mk5_select.hpp"
 #include <windows.h>
+#undef near
+#undef far
 #include <iostream>
-struct Accept8x{Mk5Window* window;uint64_t state=14695981039346656037ull;
- Accept8x(unsigned across,unsigned down):window(new Mk5Window(false,across,down)){}
- ~Accept8x(){for(int wait=0;wait<40;++wait){window->Pump();Sleep(5);}std::cerr<<"fighters8x "<<state<<" "<<window->presentation_json()<<char(10);}};
+#include <map>
+struct Accept8x{Mk5Window* window;uint64_t state=14695981039346656037ull;unsigned shows=0,looked=0,painted=0;std::map<unsigned,unsigned> arenas;
+ void Look(){if(shows++%30)return;const auto j=window->presentation_json();const auto at=j.find("\"stage_painted\":");++looked;const unsigned arena=at==j.npos?0:std::strtoul(j.c_str()+at+16,nullptr,10);++arenas[arena];painted+=arena&&!mk5select::Is(arena);}   // one frame in 30: was its stage a painted one (the select screen, painted as one more, is no stage: MK1 paints it with the arcade's stages too)
+ // The painted stages as the games ask for them, before the window opens (their mains set gpu_width and gpu_wanted), and all of them
+ // ready before the first frame: without this the MK1 and MK2 runs showed the arcade's stages (29/12/2026).
+ static Mk5Window* Open(unsigned across,unsigned down,unsigned width,uint64_t wanted){
+  mk5stage::gpu_width=width;mk5stage::gpu_wanted=wanted;auto* window=new Mk5Window(false,across,down);
+  for(const auto end=GetTickCount64()+60000;(mk5stage::gpu_stages&wanted)!=wanted&&GetTickCount64()<end;Sleep(5))window->Pump();
+  return window;}
+ Accept8x(unsigned across,unsigned down,unsigned width,uint64_t wanted):window(Open(across,down,width,wanted)){}
+ ~Accept8x(){for(int wait=0;wait<40;++wait){window->Pump();Sleep(5);}std::cerr<<"fighters8x "<<state<<" {\"painted_arenas\":{";const char* comma="";for(const auto& [arena,n]:arenas){std::cerr<<comma<<char(34)<<arena<<char(34)<<":"<<n;comma=",";}std::cerr<<"},\"painted_share\":"<<double(painted)/std::max(1u,looked)<<","<<window->presentation_json().substr(1)<<char(10);delete window;}};   // closed: the store writes its frames per pose (seen.txt)
 '''
+
+
+LOOK='4095'   # every painted stage, what the user plays; --look arcade: '0'
 
 
 def settings(folder,scenery=False):
     """scenery: the scenery at 8x too (MK1_SCENERY_8X, plan 2026-11-30 F2; it turns the draw record on)."""
-    return dict(WINDOW,**({'MK1_FIGHTERS_8X':str(folder)} if folder else {}),**({'MK1_SCENERY_8X':'1'} if folder and scenery else {}))
+    return dict(WINDOW,**{f'MK{k}_DARK_STAGES':LOOK for k in (1,2,3)},MK1_STAGE_GPU='1',**({'MK1_FIGHTERS_8X':str(folder)} if folder else {}),**({'MK1_SCENERY_8X':'1'} if folder and scenery else {}))
 
 
 def shown(text):
@@ -58,8 +76,8 @@ def mk1(scratch):
     objects=json.loads((ROOT/'tools/mk1/runtime-inputs.json').read_text('utf-8'))['objects']
     source=(ROOT/'native/tests/mk5_widescreen_tests.cpp').read_text('utf-8')
     source=sub(source,'#include "mk5_widescreen.hpp"\n','#include "mk5_widescreen.hpp"\n'+SHOWN)
-    source=sub(source,'if(!widescreen)continue;','{static Accept8x shown(16,9);shown.state=Fnv(shown.state,std::array<uint64_t,1>{state});shown.window->Pump();'
-               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame(),{},screen.draw_record());}if(!widescreen)continue;')
+    source=sub(source,'if(!widescreen)continue;','{static const auto rom=program.bytes,art=graphics.graphics;mk5stage::gpu_program=&rom;mk5stage::gpu_graphics=&art;static Accept8x shown(16,9,W,mk5stage::gpu_wanted);shown.state=Fnv(shown.state,std::array<uint64_t,1>{state});shown.window->Pump();'
+               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame(),{},screen.draw_record());shown.Look();}if(!widescreen)continue;')
     test=scratch/'mk5_widescreen_tests.cpp';test.write_text(source,encoding='utf-8')
     exe,_=routes.build(scratch,[test,ROOT/'native/src/mk5_window.cpp']+[ROOT/p for p in objects if Path(p).stem not in routes.EXCLUDE],
                        libs=('-ld3d12','-ldxgi','-ld3dcompiler','-ldxguid','-lgdi32','-lwindowscodecs','-lole32','-luuid'))
@@ -80,12 +98,12 @@ def mk2(scratch):
     from tools.widescreen import mk2_acceptance
     mk2.inc_dir()
     source=SHOWN+mk2_acceptance.source()
-    source=sub(source,'mk2::Scanout scanout;if(accept_wide)','mk2::Scanout scanout(true);scanout.EnableWidePresentation();if(accept_wide)')
+    source=sub(source,'mk2::Scanout scanout;if(accept_wide)',f'mk2::Scanout scanout(true);scanout.EnableWidePresentation();scanout.stages={LOOK};if(accept_wide)')
     source=sub(source,'if(accept_wide)generated.OnVideoReady([](mk2::BootVideo& v){v.EnableWide();});',
                'generated.OnVideoReady([&](mk2::BootVideo& v){v.EnableWide();v.EnableBlood(program);v.EnableBackdrop();v.EnableFighters();});')
     source=sub(source,'const auto before=scanout.frames();scanout.Line(edge,video);','const auto before=scanout.frames();scanout.Line(edge,video);'
-               'if(scanout.frames()!=before){static Accept8x shown(mk5wide::kAcross,mk5wide::kDown);shown.window->Pump();'
-               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),{},scanout.draw_record());}')
+               'if(scanout.frames()!=before){static Accept8x shown(mk5wide::kAcross,mk5wide::kDown,mk2::Scanout::kWideWidth,1023u<<mk5stage::kStages2|1u<<(mk5select::kArena2-1));shown.window->Pump();'
+               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),{},scanout.draw_record());shown.Look();}')
     (scratch/'accept8x.cpp').write_text(source);exe=scratch/'accept8x.exe'
     b=q.command([q.DEFAULT_CC,*package.FLAGS,scratch/'accept8x.cpp',*[ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp'],
                  *package.LIBRARIES,'-o',exe],scratch,cwd=ROOT,env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']},timeout=3600)
@@ -115,15 +133,23 @@ def mk3(scratch,preview):
 
 def judge(name,play,scratch):
     from tools.remaster import sprites
-    folder=scratch/f'{name}-8x';folder.mkdir()
+    folder=scratch/'8x'/name.lower();folder.mkdir(parents=True)   # a game's own name: its refined pictures (mk5presentation::Refined)
     off=play(None);empty=play(folder)
-    pending=len(list((folder/'pending').glob('*.layer')));blocks=len(list((folder/'pending').glob('*.piece')))
+    frames=lambda:{k:int(n) for k,n in (l.split() for l in (folder/'seen.txt').read_text().splitlines())}
+    first=frames();pending=len(list((folder/'pending').glob('*.layer')));blocks=len(list((folder/'pending').glob('*.piece')))
     made=sprites.convert(folder)
     full=play(folder);bad=[]
+    # The window shows the latest frame and may skip one: a pose the run before never showed, or showed cut for too few frames, is new here.
+    second=frames();again={p.stem:(first.get(p.stem,0),second.get(p.stem,0)-first.get(p.stem,0),(folder/f'{p.stem}-2.png').exists()) for p in (folder/'pending').glob('*.layer')}
+    if again:print(name.upper(),'asked again {pose: (frames in the run before, in this one, has its picture)}',again)
+    if any(n[0]>=60 or n[2] for n in again.values()):bad.append('2: a pose the run before had left, or that has its picture, was asked for again')
     if not (off[0]==empty[0]==full[0]):bad.append('1: the 8x fighters changed the game')
-    if off[1]['large_fighter_frames'] or empty[1]['large_fighter_frames']:bad.append('2: a frame was drawn at 8x without pictures')
+    if off[1]['large_fighter_frames']:bad.append('2: a frame was drawn at 8x with the switch off')
     if not pending or made!=pending+blocks:bad.append(f'2: {pending} layers and {blocks} blocks were left pending and {made} became pictures')
-    if name in ('mk1','mk2','mk3'):   # the scenery at 8x: blocks left, drawn with their pictures, a frame of them validated
+    for label,(_,window) in (('off',off),('empty',empty),('pictures',full)):   # said by the window, not by the option: a run that never got it looked like the new look (29/12/2026)
+        share=window.get('painted_share',float(bool(window['stage_painted'])))   # MK3, the real program: its last frame, in the fight
+        if share<=.5 if LOOK!='0' else share:bad.append(f"4: {label}: painted stages in {share:.0%} of the frames looked at, look {LOOK}")
+    if LOOK=='0':   # the arcade's scenery at 8x: blocks left, drawn with their pictures, a frame of them validated
         if not blocks:bad.append('2: no scenery block was left pending')
         if empty[1].get('scenery_8x_pixels',0)-empty[1].get('hud_8x_pixels',0):bad.append('2: scenery was drawn at 8x without pictures')
         if not empty[1].get('hud_8x_pixels'):bad.append('2: the HUD was not drawn at 8x (F3: it needs no pictures)')
@@ -136,8 +162,8 @@ def judge(name,play,scratch):
     for label,(_,window) in (('off',off),('empty',empty),('pictures',full)):
         if window['gpu_validation_mismatches'] or not window['gpu_validation_frames']:
             bad.append(f"3: {label}: {window['gpu_validation_mismatches']} GPU mismatches in {window['gpu_validation_frames']} validated frames")
-    if not full[1]['large_fighter_validation_frames']:bad.append('3: no frame with 8x fighters was validated')
-    print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
+    if LOOK=='0' and not full[1]['large_fighter_validation_frames']:bad.append('3: no frame with 8x fighters was validated')
+    print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'look':'new' if LOOK!='0' else 'arcade','stage_painted':full[1]['stage_painted'],'painted_share':[w.get('painted_share') for _,w in (off,empty,full)],'painted_arenas':full[1].get('painted_arenas'),'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
               'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'stain_pixels':full[1].get('stain_8x_pixels'),'stain_shown':full[1].get('stain_shown_pixels'),'hud_pictures':full[1].get('hud_8x_pictures'),
@@ -147,7 +173,9 @@ def judge(name,play,scratch):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0]);parser.add_argument('--game',choices=('mk1','mk2','mk3'))
-    game=parser.parse_args().game;failures=[]
+    parser.add_argument('--look',choices=('new','arcade'),default='new')
+    args=parser.parse_args();game=args.game;failures=[]
+    global LOOK;LOOK='4095' if args.look=='new' else '0'
     with q.scratch_tree() as (scratch,cleanup):
         if game in (None,'mk1'):failures+=judge('mk1',mk1(scratch),scratch)
         if game in (None,'mk2'):failures+=judge('mk2',mk2(scratch),scratch)

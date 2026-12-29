@@ -287,6 +287,27 @@ int main(int argc,char**){
         if(f.layers.size()!=2||f.layers[0].x!=-67||f.layers[0].width!=8||f.layers[1].x!=400||f.layers[1].width!=67)
             throw std::runtime_error("A pose past the picture's side came out on the other");
     }
+    {   // a body over the picture's side: whole for the wide frame, the same pose at every step, and shown there but where something stands over it; cut where nothing past the side is kept
+        using namespace mk5presentation;using S=FighterSurface;const std::vector<uint32_t> line(400*4);
+        const auto need=[](bool good,const char* what){if(!good)throw std::runtime_error(what);};
+        const auto capture=[&](int from,int reach,int to){   // 20 columns by 2 lines, drawn up to column `to`; lines 1 and 2 of 4
+            S wide(512*4);auto body=wide.Draw(1);for(int y=1;y<3;++y)for(int x=from;x<std::min(from+20,to);++x)wide.Write(body,size_t(y)*512+unsigned(x&511),uint16_t(100+x-from));
+            FighterCapture c;c.Begin(400,4);FighterFrame f;for(unsigned y=0;y<4;++y)c.Line(wide,y,y*512,0,line.data()+y*400,nullptr,[](uint16_t pen){return uint32_t(pen);},true,reach);
+            c.Complete(1,f);return f;};
+        const auto inside=capture(200,fighter_reach,512),over=capture(390,fighter_reach,512),more=capture(395,fighter_reach,512),before=capture(-9,fighter_reach,512);
+        for(const auto* f:{&inside,&over,&more,&before})need(f->layers.size()==1&&!f->layers[0].cut&&f->layers[0].width==20&&LayerKey(f->layers[0])==LayerKey(inside.layers[0]),"a body over the side is another pose");
+        need(over.layers[0].x==390&&before.layers[0].x==-9,"a body over the side is out of its place");
+        for(const auto& f:{capture(390,fighter_margin,512),capture(-9,fighter_margin,512),capture(390,fighter_reach,400),capture(445,fighter_reach,512)})need(f.layers.size()==1&&f.layers[0].cut,"a body cut at a side passed for whole");
+        FighterFrame f=over;f.layers[0].x+=67;const size_t n=534*4;f.covered.assign(n,0);f.opaque_order.assign(n,UINT64_MAX);
+        std::vector<int16_t> source(n,-1);std::vector<uint32_t> shown(n,7);
+        for(unsigned y=0;y<4;++y)for(int x=0;x<400;++x){source[y*534+67+unsigned(x)]=int16_t(x);f.opaque_order[y*534+67+unsigned(x)]=0;}
+        for(int y=1;y<3;++y)for(int x=467;x<477;++x)shown[size_t(y)*534+unsigned(x)]=0xff000000u|unsigned(100+x-457);
+        shown[534+470]=9;   // something of the game's over the body
+        ShowBeyond(f,source.data(),shown.data(),67,400,534,4);
+        const auto at=[&](unsigned y,unsigned x){return f.opaque_order[y*534+x];};
+        need(!at(1,467)&&!at(2,476)&&f.covered[534+467]&&at(1,470)==UINT64_MAX&&!f.covered[534+470],"past the side: the body, less what stands over it");
+        need(!at(0,470)&&!at(1,478)&&at(1,479)==UINT64_MAX&&!f.covered[534+478],"and its smooth outline");
+    }
     painted_stage_test();hidden_scenery_test();
     try{
         check_outline();check_lights();check_pieces();

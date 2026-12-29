@@ -27,6 +27,8 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 namespace fs=std::filesystem;
 namespace {
@@ -254,26 +256,25 @@ bool fighterNetworksPresent(const fs::path& root){
 // and a fighter layer counted there waits for rareFrames frames; a layer without a line is drawn. The blocks wait while the
 // 8x scenery is off (TRIUNIT_SCENERY_8X unset: the games do not draw them), as in sprites.py's queue.
 bool sceneryOn(){const wchar_t* on=_wgetenv(L"TRIUNIT_SCENERY_8X");return on&&std::wstring(on)==L"1";}
-size_t pendingPoses(const fs::path& folder){
- std::set<std::string> layers,blocks;std::error_code failed;
+// Per pose one of the two: waiting (left), or with an 8x picture (drawn) and nothing asked of it. A refined picture (<key>-2.png,
+// sprites.py) beside the <key>.png of before is one pose; a picture of before alone (older) is asked for again once a game shows
+// it. Until 29/12/2026 a pose waiting with its picture of before counted in both. A folder holds some 25 thousand files.
+void countPoses(const fs::path& folder,mklauncher::Backend::FighterShelf& shelf){
+ std::unordered_set<std::string> waiting,blocks;std::error_code failed;
  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
-  if(file->path().extension()!=L".piece")layers.insert(file->path().stem().string());
-  else if(sceneryOn())blocks.insert(file->path().stem().string());
- size_t poses=layers.size();
+  if(const auto kind=file->path().extension();kind==L".layer")waiting.insert(file->path().stem().string());
+  else if(kind==L".piece"&&sceneryOn())blocks.insert(file->path().stem().string());
  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0;
- while(counts>>key>>frames){poses+=frames&&blocks.count(key);poses-=frames<mklauncher::rareFrames&&layers.count(key);}
- return poses;
-}
-// A game's poses with an 8x picture: what the HI-RES ART page counts. A folder holds up to some 20 thousand files (10 ms). A
-// refined picture (<key>-2.png, sprites.py) beside the <key>.png of before is one pose.
-size_t drawnPoses(const fs::path& folder){
- size_t drawn=0;std::error_code failed;std::vector<fs::path> refined;
+ while(counts>>key>>frames){if(frames<mklauncher::rareFrames)waiting.erase(key);if(frames&&blocks.count(key))waiting.insert(key);}
+ std::unordered_map<std::string,bool> pictures;   // its refined picture is there
  for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed)){
-  const auto kind=file->path().extension();if(kind.empty()||kind==L".txt")continue;   // seen.txt and pending/
-  const auto name=file->path().stem().wstring();if(name.size()>2&&name.compare(name.size()-2,2,L"-2")==0)refined.push_back(folder/(name.substr(0,name.size()-2)+kind.wstring()));else ++drawn;
+  if(const auto kind=file->path().extension();kind.empty()||kind==L".txt"||kind==L".tmp")continue;   // pending/, seen.txt, a picture half written
+  auto name=file->path().stem().string();const bool refined=name.size()>2&&name.compare(name.size()-2,2,"-2")==0;
+  if(refined)name.resize(name.size()-2);
+  pictures[name]|=refined;
  }
- for(const auto& before:refined)drawn+=!fs::exists(before,failed);
- return drawn;
+ shelf.left=waiting.size();shelf.drawn=shelf.older=0;
+ for(const auto& [name,refined]:pictures)if(!waiting.count(name)){++shelf.drawn;shelf.older+=!refined;}
 }
 fs::path finishedMark(const fs::path& root,int game){return fightersFolder(root)/(std::wstring(L"complete-")+fighterGames[game]);}
 void releaseFighters(const fs::path& mark){std::error_code failed;if(!fs::exists(mark,failed))std::ofstream(mark)<<"This game's first queue ended: its HI-RES button stays released.\n";}
@@ -510,23 +511,24 @@ void Backend::holdFighters(bool hold){
 Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHandle(setupProcess_);if(setupJob_)CloseHandle(setupJob_);stopFighters();}
 // Closing the job ends a run still going (kill on close); the poses it did not reach stay pending.
 void Backend::stopFighters(){for(HANDLE* handle:{&fightersProcess_,&fightersJob_})if(*handle){CloseHandle(*handle);*handle=nullptr;}}
-std::wstring Backend::fightersNote()const{
+std::wstring Backend::fightersNote(bool queue)const{
  if(!fighterNetworksPresent(root_))return L"Needs its files: PREPARE "+artTitle()+L" below.";
  if(fightersPython(root_).empty())return L"Needs Python on PATH to draw new poses; until then they stay at 4x.";
  if(fightersProcess_){
-  const auto p=fightersProgress();
+  const auto p=fightersProgress(queue?-1:gameIndex_);
+  if(!queue&&p.game!=gameIndex_)return p.left?std::to_wstring(p.left)+L" left. "+compatibleGames[size_t(p.game)].name+L"'s are built first, then these.":L"";
   return L"Building "+std::wstring(artName)+L": "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
  }
- if(fightersHeld_)return L"Paused: "+std::to_wstring(fightersProgress().left)+L" poses left. RESUME builds them.";
+ if(const size_t left=fightersProgress(queue?-1:gameIndex_).left;fightersHeld_)return left?L"Paused: "+std::to_wstring(left)+L" poses left. RESUME builds them.":L"Paused. RESUME builds the new poses after each game.";
  if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (PREPARE "+artTitle()+L" below?).";
  return fightersEnd_[size_t(gameIndex_)]==2?std::wstring(artName)+L" keeps 10 GB of this disk free: until there is more room, new poses stay at 4x.":L"";
 }
 // shortcut: the queue's total restarts with each launcher and after each game, so done counts only since then.
-Backend::FightersProgress Backend::fightersProgress()const{
+Backend::FightersProgress Backend::fightersProgress(int only)const{
  FightersProgress p;size_t here=0;
  for(int game=0;game<3;++game){
   p.full=p.full||fightersEnd_[size_t(game)]==2;if(fightersEnd_[size_t(game)])continue;
-  const size_t poses=shelves_[size_t(game)].left;p.left+=poses;if(game==fightersGame_)here=poses;
+  const size_t poses=shelves_[size_t(game)].left;if(only<0||game==only)p.left+=poses;if(game==fightersGame_)here=poses;
  }
  p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;
  if(fightersProcess_){
@@ -566,7 +568,7 @@ void Backend::countFighters(bool wait){
  if(!counting_.valid())counting_=std::async(std::launch::async,[root=root_,ready=fighterNetworksPresent(root_)]{
   std::array<FighterShelf,3> shelves;
   for(int game=0;game<3;++game){auto& s=shelves[size_t(game)];const auto folder=fightersFolder(root)/fighterGames[game];std::error_code failed;
-   s.left=pendingPoses(folder);s.drawn=drawnPoses(folder);s.files=ready;const auto mark=finishedMark(root,game);
+   countPoses(folder,s);s.files=ready;const auto mark=finishedMark(root,game);
    if(ready&&s.drawn&&!s.left)releaseFighters(mark);   // drawn before the mark existed: a new pose must not lock it again
    s.locked=!ready||(s.left&&!fs::exists(mark,failed));}
   return shelves;

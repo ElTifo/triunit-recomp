@@ -372,9 +372,10 @@ struct Scanout {
                 }
             }
         });
+        for (size_t k = 0; k < f.layers.size(); ++k) { f.layers[k] = fighters.layers[k]; f.layers[k].x += move; }   // the fighters are world
+        if (actors) mk5presentation::ShowBeyond(f, wide_source.data(), wide_presentation.data(), move, kFrameWidth, kWideWidth, kFrameHeight);
         if (scenery) mk5wide::SeamBackdrop(wide_source.data(), wide_presentation.data(), wide_backdrop.data(), kWideWidth, kFrameHeight);
         if (actor_backdrop) mk5wide::SeamBackdrop(wide_source.data(), f.underlay.data(), f.backdrop.data(), kWideWidth, kFrameHeight);
-        for (size_t k = 0; k < f.layers.size(); ++k) { f.layers[k] = fighters.layers[k]; f.layers[k].x += move; }   // the fighters are world
         const bool own = wide && wide_whole;   // the planes keep the arcade's place on a page copied from it
         mk3art::Hand(art_, kWideWidth, kFrameHeight, stood_[0], rose_, move, [&](int part, int camera) { return own ? wide->PlaneOff(part, camera, wide_shift) : 0; }, art_.Fall(stood_[1]), uint32_t(frames), colours.data(), dot, f.dressing.stage);
         // A round's end drops the arena's limits, which the planes' places come from, while the page stays as it was drawn.
@@ -458,7 +459,7 @@ struct Scanout {
             }
             layers->Flush();
             fighter_work.Line(layers->fighters, unsigned(top - kTop), row_base, row_col, row_pens.data(), row_back.data(),
-                              [](uint16_t pen) { return uint32_t(pen); }, enabled && heblnk == kLeft && hsblnk == kRight + 1);
+                              [](uint16_t pen) { return uint32_t(pen); }, enabled && heblnk == kLeft && hsblnk == kRight + 1, wide_present ? mk5presentation::fighter_reach : mk5presentation::fighter_margin);
         }
         if (wide) WideLine(top - kTop, enabled && heblnk == kLeft && hsblnk == kRight + 1, row_base, row_col, vram);
     }

@@ -199,11 +199,12 @@ longer.
   your sessions are drawn first, so what you play most turns 8x soonest, and
   the queue starts with the game selected in the app. A pose the game showed
   in fewer than 3 frames, over all your sessions, is not drawn until it is
-  seen more.
+  seen more. A fighter facing left and right is one pose, and one the edge of
+  the screen cuts is drawn only if it stays there for a second.
 - **The work is paused, never lost.** Starting a game or closing the app
   pauses it, and the app takes it up again when it opens. *GAME >
-  Hi-Res Art* shows what is being built, the time estimated and, for each game,
-  the poses built and left; its **PAUSE** button stops the drawing until you
+  Hi-Res Art* shows, for that game alone, the poses built and left and the time
+  estimated; 100% and READY mean that nothing you have played is left to build; its **PAUSE** button stops the drawing until you
   press **RESUME**, even across app sessions. A game's **HI-RES** is released
   when its first queue ends; new poses after that do not lock it again. Closing the app while poses are being
   drawn asks whether to finish them first: the app then waits minimized and

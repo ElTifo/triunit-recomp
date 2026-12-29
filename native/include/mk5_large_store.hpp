@@ -41,14 +41,16 @@ public:
     }
     bool New(const FighterLayer& layer){const auto key=LayerKey(layer);std::lock_guard<std::mutex> lock(mutex);return !known.count(key);}   // no call of Find for it yet (FindAll)
     // The layer's picture if it is in memory, else one made here (StandIn). The first call for a layer asks the worker for it.
-    Art Find(const FighterLayer& layer){
+    // whole: not cut by the frame's edge (kCutFrames).
+    Art Find(const FighterLayer& layer,bool whole=true){
         constexpr unsigned border=2*fighter_margin,scale=large_scale;
         const auto key=LayerKey(layer);
         std::unique_lock<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.push_back({key,layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
+        const bool leave=++shown[key]>=kCutFrames||whole||!refined;
+        if(fresh||(leave&&!entry->second.left)){asked.push_back({key,layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels,leave});reading.insert(key);wake.notify_one();}
         else if(entry->second.made&&reading.count(key))++fighter_waits;
-        entry->second.used=++clock;++shown[key];
+        entry->second.used=++clock;entry->second.left=leave||entry->second.left;
         if(!fresh)return entry->second.art;
         lock.unlock();auto made=StandIn(layer);lock.lock();
         auto& mine=known[key];if(!mine.art&&made){mine.art=made;mine.made=true;bytes+=made->pixels.size()*4;Fit(key);}   // the worker may have been faster
@@ -61,25 +63,26 @@ public:
     // Until the worker has taken every request made so far (the tests).
     void Settle(){std::unique_lock<std::mutex> lock(mutex);idle.wait(lock,[&]{return asked.empty()&&reading.empty();});}
 private:
-    struct Entry{Art art;uint64_t used=0;bool made=false;};   // made: StandIn's, until the worker brings the file's
-    struct Ask{uint64_t key;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
+    struct Entry{Art art;uint64_t used=0;bool made=false,left=false;};   // made: StandIn's, until the worker brings the file's; left: asked for with leave
+    struct Ask{uint64_t key;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;bool leave;};   // leave: for the tool, when it has no refined picture
     const std::filesystem::path folder;const bool refined=Refined(folder);const Reader read;const size_t budget;
     std::mutex mutex;std::condition_variable wake,idle;
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
     std::deque<Ask> asked;std::unordered_set<uint64_t> reading;
     std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for seen.txt
+    std::unordered_map<uint64_t,uint64_t> named;   // the turned key of the layers left under it (TurnedKey)
     size_t bytes=0;uint64_t clock=0;unsigned pending=0;bool stop=false;
     std::atomic<uint64_t> evicted{0},fighter_waits{0};
     std::thread worker;   // last: it starts once the members above exist
 
     static std::string Name(uint64_t key){char name[17];std::snprintf(name,sizeof name,"%016llx",static_cast<unsigned long long>(key));return name;}
     // The picture, colour times coverage: a file with more colour than coverage is cut to it. Its size must be the layer's.
-    Art Picture(const Ask& ask)const{
-        if(refined)if(auto art=Picture(ask,"-2.png"))return art;
-        return Picture(ask,".png");
+    Art Picture(const Ask& ask,uint64_t turned)const{
+        if(refined){if(auto art=Picture(ask,ask.key,"-2.png"))return art;if(auto art=Picture(ask,turned,"-2.png"))return art;}
+        return Picture(ask,ask.key,".png");
     }
-    Art Picture(const Ask& ask,const char* ending)const{
-        const auto path=folder/(Name(ask.key)+ending);
+    Art Picture(const Ask& ask,uint64_t key,const char* ending)const{
+        const auto path=folder/(Name(key)+ending);
         std::error_code missing;if(!std::filesystem::exists(path,missing))return nullptr;
         auto art=read(path);
         if(!art||art->width!=ask.large_w||art->height!=ask.large_h||art->pixels.size()!=size_t(art->width)*art->height)return nullptr;
@@ -88,10 +91,11 @@ private:
             for(unsigned shift=0;shift<24;shift+=8)cut|=std::min((pixel>>shift)&255,alpha)<<shift;
             pixel=cut;
         }
+        if(key!=ask.key)Turn(art->pixels,art->width);
         if(refined)KeepArcade(*art,ask.argb,ask.width,ask.height);
         return art;
     }
-    bool Made(const Ask& ask)const{std::error_code failed;return std::filesystem::exists(folder/(Name(ask.key)+"-2.png"),failed);}   // its refined picture
+    bool Made(uint64_t key)const{std::error_code failed;return std::filesystem::exists(folder/(Name(key)+"-2.png"),failed);}   // its refined picture
     // The layer as the tool reads it. Whole or absent.
     void Leave(const Ask& ask){
         if(ask.argb.empty())return;
@@ -122,9 +126,10 @@ private:
         while(wake.wait(lock,[&]{return stop||!asked.empty();}),!stop){
             Ask ask=std::move(asked.front());asked.pop_front();const uint64_t key=ask.key;
             lock.unlock();
-            Art art;
-            try{art=Picture(ask);if(!art||(refined&&!Made(ask)))Leave(ask);}catch(...){}   // an unreadable picture or a full disk leaves the layer at 4x
-            lock.lock();reading.erase(key);
+            Art art;const uint64_t turned=refined?TurnedKey(ask.width,ask.height,ask.argb):key;
+            try{art=Picture(ask,turned);
+                if(ask.leave&&(refined?!Made(key)&&!Made(turned):!art)){if(turned<key){Turn(ask.argb,ask.width);ask.key=turned;}Leave(ask);}}catch(...){}   // an unreadable picture or a full disk leaves the layer at 4x
+            lock.lock();reading.erase(key);if(turned<key)named[key]=turned;
             if(art){
                 auto& mine=known[key];if(mine.art)bytes-=mine.art->pixels.size()*4;
                 mine.art=art;mine.made=false;bytes+=art->pixels.size()*4;
@@ -138,7 +143,8 @@ private:
     // layers first and the launcher shows the share of those frames that already have a picture.
     void Count()const{
         const auto path=folder/"seen.txt",partial=folder/"seen.tmp";
-        std::unordered_map<uint64_t,uint64_t> total=shown;
+        std::unordered_map<uint64_t,uint64_t> total;
+        for(const auto& [key,frames]:shown){const auto other=named.find(key);total[other==named.end()?key:other->second]+=frames;}
         {std::ifstream old(path);std::string key;uint64_t frames=0;
          while(old>>key>>frames)total[std::strtoull(key.c_str(),nullptr,16)]+=frames;}
         {std::ofstream file(partial,std::ios::binary);char line[48];

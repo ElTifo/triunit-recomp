@@ -174,7 +174,7 @@ public:
 // shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
 class LargeStore {
     using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
-    struct Entry{Art art;uint64_t used=0;bool block=false,made=false;};   // made: StandIn's, until the worker brings the file's
+    struct Entry{Art art;uint64_t used=0;bool block=false,made=false,left=false;};   // made: StandIn's, until the worker brings the file's; left: asked for with leave
     // Bytes of pictures kept, the least recently drawn leaving first: the fighters' and, apart, the scenery blocks' (as
     // much as the GPU atlas holds), so that blocks never push a fighter out.
     static constexpr size_t kBudget=size_t(512)<<20,kBlockBudget=size_t(256)<<20;
@@ -185,9 +185,10 @@ class LargeStore {
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
     // What the worker reads and, without a picture, leaves: the 32-bit words magic, width, height, then the ARGB pixels
     // (none: nothing to leave), as <key><ext>; the picture must be large_w x large_h.
-    struct Ask{uint64_t key;uint32_t magic;const wchar_t* ext;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
+    struct Ask{uint64_t key;uint32_t magic;const wchar_t* ext;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;bool leave=true;};   // leave: for the tool, when it has no picture (refined, a fighter's)
     std::deque<Ask> asked,asked_blocks;   // the fighters' first: a block never makes a fighter wait
     std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for <folder>/seen.txt
+    std::unordered_map<uint64_t,uint64_t> named;   // the turned key of the layers left under it (mk5presentation::TurnedKey)
     size_t bytes=0,block_bytes=0;uint64_t clock=0;unsigned pending=0,pending_blocks=0;bool stop=false;
     std::unordered_set<uint64_t> offered;   // blocks whose context was handed (left at most once a session)
     // The contexts of blocks without a picture that no frame has shown yet: kept here, out of <folder>/pending, until a
@@ -199,7 +200,7 @@ class LargeStore {
     // Diagnostics (the log): pictures dropped for the budget; draws of a fighter layer whose picture was still being read.
     std::unordered_set<uint64_t> reading;std::atomic<uint64_t> evicted{0},fighter_waits{0};   // read under stats_mutex: never wait on `mutex` there
     std::thread worker;
-    static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const Ask& ask){
+    static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const Ask& ask,bool turn=false){
         if(!std::filesystem::exists(path))return nullptr;
         ComPtr<IWICBitmapDecoder> decoder;checked(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder),"8x fighter image");
         ComPtr<IWICBitmapFrameDecode> frame;checked(decoder->GetFrame(0,&frame),"8x fighter image frame");
@@ -214,6 +215,7 @@ class LargeStore {
             for(unsigned shift=0;shift<24;shift+=8)cut|=std::min((pixel>>shift)&255,alpha)<<shift;
             pixel=cut;
         }
+        if(turn)mk5presentation::Turn(art->pixels,w);
         if(ask.magic==mk5presentation::kRefinedMagic)mk5presentation::KeepArcade(*art,ask.argb,ask.width,ask.height);
         return art;
     }
@@ -267,13 +269,17 @@ class LargeStore {
             auto& queue=asked.empty()?asked_blocks:asked;
             Ask ask=std::move(queue.front());queue.pop_front();const uint64_t key=ask.key;
             lock.unlock();
-            wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
+            const auto named_as=[](uint64_t k){wchar_t text[17];swprintf(text,17,L"%016llx",static_cast<unsigned long long>(k));return std::wstring(text);};
+            const auto name=named_as(key);
             Art art;
             // An unreadable picture or a full disk leaves the layer at 4x.
-            const bool fine=ask.magic==mk5presentation::kRefinedMagic;const auto better=folder/(std::wstring(name)+L"-2.png");std::error_code none;
-            try{if(factory&&fine)art=Read(factory.Get(),better,ask);if(factory&&!art)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);
-                if((!art||(fine&&!std::filesystem::exists(better,none)))&&!Hold(ask))Leave(name,ask);}catch(...){}
-            lock.lock();reading.erase(key);
+            const bool fine=ask.magic==mk5presentation::kRefinedMagic;const uint64_t turned=fine?mk5presentation::TurnedKey(ask.width,ask.height,ask.argb):key;
+            const auto better=folder/(name+L"-2.png"),other=folder/(named_as(turned)+L"-2.png");std::error_code none;
+            try{if(factory&&fine)art=Read(factory.Get(),better,ask);if(factory&&fine&&!art)art=Read(factory.Get(),other,ask,true);if(factory&&!art)art=Read(factory.Get(),folder/(name+L".png"),ask);
+                if(ask.leave&&(fine?!std::filesystem::exists(better,none)&&!std::filesystem::exists(other,none):!art)&&!Hold(ask)){
+                    if(turned<key)mk5presentation::Turn(ask.argb,ask.width);
+                    Leave(named_as(std::min(key,turned)),ask);}}catch(...){}
+            lock.lock();reading.erase(key);if(turned<key)named[key]=turned;
             if(!art)continue;
             const bool block=ask.magic==kPieceMagic;auto& kept=block?block_bytes:bytes;
             auto& mine=known[key];if(mine.art)kept-=mine.art->pixels.size()*4;
@@ -287,7 +293,8 @@ class LargeStore {
     // pending layers first and the launcher shows the share of those frames that already have a picture.
     void Count()const{
         const auto path=folder/L"seen.txt",partial=folder/L"seen.tmp";
-        std::unordered_map<uint64_t,uint64_t> total=shown;
+        std::unordered_map<uint64_t,uint64_t> total;
+        for(const auto& [key,frames]:shown){const auto other=named.find(key);total[other==named.end()?key:other->second]+=frames;}
         {std::ifstream old(path);std::string key;uint64_t frames=0;
          while(old>>key>>frames)total[std::strtoull(key.c_str(),nullptr,16)]+=frames;}
         {std::ofstream file(partial,std::ios::binary);char line[48];
@@ -308,14 +315,16 @@ public:
     }
     bool New(const mk5presentation::FighterLayer& layer){const auto key=mk5presentation::LayerKey(layer);std::lock_guard<std::mutex> lock(mutex);return !known.count(key);}   // no call of Find for it yet (FindAll)
     // The layer's picture if it is in memory, else one made here (StandIn). The first call for a layer asks the worker for it.
-    Art Find(const mk5presentation::FighterLayer& layer){
+    // whole: not cut by the frame's edge (mk5presentation::kCutFrames).
+    Art Find(const mk5presentation::FighterLayer& layer,bool whole=true){
         constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
         const auto key=mk5presentation::LayerKey(layer);
         std::unique_lock<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.push_back({key,refined?mk5presentation::kRefinedMagic:kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
+        const bool leave=++shown[key]>=mk5presentation::kCutFrames||whole||!refined;
+        if(fresh||(leave&&!entry->second.left)){asked.push_back({key,refined?mk5presentation::kRefinedMagic:kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels,leave});reading.insert(key);wake.notify_one();}
         else if(entry->second.made&&reading.count(key))++fighter_waits;
-        entry->second.used=++clock;++shown[key];
+        entry->second.used=++clock;entry->second.left=leave||entry->second.left;
         if(!fresh)return entry->second.art;
         lock.unlock();auto made=mk5presentation::StandIn(layer);lock.lock();
         auto& mine=known[key];if(!mine.art&&made){mine.art=made;mine.made=true;bytes+=made->pixels.size()*4;Fit(false,key);}   // the worker may have been faster
