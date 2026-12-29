@@ -181,8 +181,9 @@ uint64_t Mk5LiveVideo::FighterOwner(uint32_t caller,uint16_t palette)const{
         }
     }
     // What a fighter throws (the world objects left but the blood). Its parts share its palette: one owner, one picture.
+    // Not in the continue (mode 3): nobody throws, and its own objects pile up past FighterSurface's row_limit.
     const auto mode=m.ram[(0x01051190-0x01000000)/16];const auto colours=WidePalette((palette>>8)&0x7f);
-    return (mode==2 || mode==3 || mode==5 || mode==6) && colours!=kBloodPalette?uint64_t(1)<<32|colours:0;
+    return (mode==2 || mode==5 || mode==6) && colours!=kBloodPalette?uint64_t(1)<<32|colours:0;
 }
 void Mk5LiveVideo::FighterRamWrite(uint32_t pc,uint32_t address,uint32_t value){
     if(!fighters.enabled())return;
