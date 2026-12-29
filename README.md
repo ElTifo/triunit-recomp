@@ -51,7 +51,7 @@ voices are the arcade's in both.
 
 | | |
 |---|---|
-| 🎨 **29 painted arenas** | Every arena of the table below is drawn by the graphics card at your screen's own resolution, with its own light, shadows, reflections and weather, in 4:3 and widescreen. |
+| 🎨 **30 painted arenas** | Every arena of the table below is drawn by the graphics card at your screen's own resolution, with its own light, shadows, reflections and weather, in 4:3 and widescreen. |
 | 🪨 **New select screens** | Carved stone by torchlight, bronze medals on a stone wall, marble and steel: one for each game, with the arcade's choices, timing and buttons. |
 | 🥋 **Hi-Res Art** | Fighters at eight times the arcade's size, made on your machine from the poses you play and held to the arcade's own pixels. |
 | 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, HDR with glowing light, VRR, high refresh, CRT presets, ScaleFX, CAS, SMAA and a TV frame. |
@@ -68,25 +68,27 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.47.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.47.0), the latest release**
+**[v0.48.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.48.0), the latest release**
 
-- **Hi-Res Art draws the fighters about five times faster on Windows:** 0.12 to
-  0.16 s a pose, from 0.75 s (RTX 4070 Ti SUPER). Its progress has a page of its
-  own, with a card for each game, and each game's **HI-RES** is released when its
-  first queue ends.
-- **A much lighter app:** standing still it takes 2% of a processor core and 1%
-  of the graphics card, from 19% and 30% (measured on the same PC).
-- **The app never closes a game.** Close the app while you play and it waits,
-  minimized, until you close the game.
-- **Options that do nothing say so,** on their own row: the picture filters in
-  the Remastered edition, for example.
-- **Shang Tsung claps wherever the fight ends** in the Throne Room (Mortal
-  Kombat, Remastered), and the word PAUSED is smaller in the three games.
+- **The painted arenas drawn again, in the three games:** clean walls and
+  floors, without grain, stains or streaks, and sharper. Lamps and fires light
+  what stands near them and no longer burn out. New looks among them: Palace
+  Gates by moonlight, rain in the Living Forest, stained glass on the Temple's
+  floor.
+- **The Hidden Portal is painted too** (Mortal Kombat 3), with its vortex
+  turning: 30 painted arenas in all.
+- **Fighters that belong in the scene:** smoother outlines, the arena's light on
+  them and a shadow at their feet, with the eyes and scars of the arcade's own
+  pixels. A pose without its 8x picture yet is smoothed on the spot.
+- **What the fighters throw is smooth too,** in its own colours.
+- **Clean continues:** the doors of Mortal Kombat II and Mortal Kombat 3 close
+  over the painted fight, in 4:3 and widescreen.
 
 **Earlier releases**
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.47.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.47.0) | Hi-Res Art about five times faster on Windows, with a page of its own. A much lighter app, which never closes a game. Options without effect say so on their row. |
 | [**v0.46.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.46.0) | A painted select screen in Mortal Kombat 3. A pause key in the three games. Mortal Kombat's sound board down to its filters. Noob's Dorfen and the Balcony painted. Save states of Mortal Kombat made before it do not load. |
 | [**v0.45.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.45.0) | All ten arenas of Mortal Kombat II and all eleven of Mortal Kombat 3 drawn by the graphics card; five of Mortal Kombat drawn again. A painted select screen in Mortal Kombat II. Wet blood lit by each arena. Run-ahead costs less and stays on. Smoother fights in Mortal Kombat 3, fewer sound gaps, and no more cut across the screen with VRR. |
 | [**v0.44.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.44.0) | Mortal Kombat's select screen carved in stone and its first arenas painted by the graphics card. Steadier motion at high refresh rates. The painting adapts to weaker graphics cards. |
@@ -106,7 +108,7 @@ Every release, with its fixes and known issues:
 | | Mortal Kombat | Mortal Kombat II | Mortal Kombat 3 |
 |---|:---:|:---:|:---:|
 | Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
-| Arenas painted by the graphics card (Remastered) | 7 | 10 | 12 |
+| Arenas painted by the graphics card (Remastered) | 7 | 10 | 13 |
 | Painted select screen (Remastered) | ✅ | ✅ | ✅ |
 | Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
@@ -143,9 +145,9 @@ light goes past paper white.
 
 | Game | Arenas |
 |------|--------|
-| **Mortal Kombat** | Courtyard (a full moon, incense, a crowd that claps) · Palace Gates (a misty morning, red maples, a floor that mirrors them) · Warrior Shrine · The Pit (a storm over the bridge) · Throne Room (black lacquer and gold under silk lanterns) · Goro's Lair (dark water, red eyes that blink in the tunnels) · Test Your Might |
-| **Mortal Kombat II** | Dead Pool · Kombat Tomb · Wasteland · The Tower (storm clouds with lightning) · Living Forest (mist between great trunks at night) · Armory · The Portal · Kahn's Arena · The Pit II, with its stage fatality · Goro's Lair |
-| **Mortal Kombat 3** | Subway · Street · Bank · Rooftop · Balcony · Bridge · Soul Chamber · Belltower · Temple · Graveyard · The Pit 3, with its fall · Noob's Dorfen. The uppercuts that lead from one arena to another are painted too. |
+| **Mortal Kombat** | Courtyard (at sunset, a crowd that claps) · Palace Gates (by moonlight) · Warrior Shrine (a full moon behind the statues) · The Pit (rain over the bridge) · Throne Room (red and gold by torchlight) · Goro's Lair (red eyes that blink in the tunnels and on the water) · Test Your Might |
+| **Mortal Kombat II** | Dead Pool · Kombat Tomb · Wasteland · The Tower (torches before a cloudy night) · Living Forest (rain among great trunks) · Armory · The Portal (a blue vortex under the moon) · Kahn's Arena (at sunset) · The Pit II, with its stage fatality · Goro's Lair |
+| **Mortal Kombat 3** | Subway · Street · Bank · Rooftop · Balcony · Bridge · Soul Chamber · Belltower · Temple (candles, stained glass on the floor) · Graveyard (under a full moon) · The Pit 3, with its fall · the Hidden Portal · Noob's Dorfen. The uppercuts that lead from one arena to another are painted too. |
 
 - **It adapts to the graphics card.** When a card takes too long, the arena is
   painted at a lower internal resolution and goes back up when there is room.
@@ -153,8 +155,8 @@ light goes past paper white.
   ready, the arcade's scenery is shown, in widescreen too.
 - **Each arena can be switched off.** `darkstages` under `[Video.Remastered]`
   in each game's `launcher.ini` holds one bit an arena, in the game's order:
-  2047 is all of them (the default), 0 is the arcade's scenery. In Mortal
-  Kombat 3, 2043 is all but the Bank, the third.
+  4095 is all of them (the default), 0 is the arcade's scenery. In Mortal
+  Kombat 3, 4091 is all but the Bank, the third.
 
 ### Select screens, HUD and text (Remastered)
 
@@ -179,17 +181,17 @@ In the Remastered edition the fighters can be drawn from pictures eight times
 the arcade's size, made on your machine from the poses the game shows
 (**HI-RES** under the cabinet on the Play page, or *GAME > Hi-Res Art > Fighters
 at 8x*; off by default). Two image networks
-enlarge each pose and the result is then held to two rules against the
-arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
-value leaves the range of that pixel's neighbourhood. The networks only choose
-where an outline passes inside each original pixel; they cannot add a shape or
-a colour. It is a presentation layer: the game's state, rules and timing do
+enlarge each pose, its outline and the borders between its colours are smoothed
+along their own course, and the result is held to the arcade's own pixels: every
+colour stays within a set reach of the original's, and a small mark the smoothing
+lost (an eye, a scar) gets the arcade's colour back. No shape and no detail is
+invented. It is a presentation layer: the game's state, rules and timing do
 not change. The networks run on the GPU through DirectML on Windows and Core ML
 on macOS (Apple silicon), and on the processor on Linux, where a pose takes far
 longer.
 
-- **The game never runs a network.** A pose without a picture is drawn as
-  before and left in `fighters_8x/<game>/pending`. While no game is running,
+- **The game never runs a network.** A pose without a picture is smoothed by
+  the game itself meanwhile and left in `fighters_8x/<game>/pending`. While no game is running,
   the app draws the pending poses in the background (0.12 to 0.16
   seconds a pose on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
   longer without a GPU); the game shows a
