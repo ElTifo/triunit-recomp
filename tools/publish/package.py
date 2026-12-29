@@ -77,6 +77,9 @@ def package(version,out_dir,ref='HEAD'):
     asset=out_dir/f'TriUnit-Recomp-{version}-{SUFFIX}'
     with q.scratch_tree() as (scratch,cleanup):
         launcher=build_launcher(ref,scratch/'source')
+        resource=scratch/'source/native/launcher/launcher.rc'   # absent up to v0.48.0
+        if resource.is_file() and f'"ProductVersion", "{version.removeprefix("v")}"' not in resource.read_text():
+            raise SystemExit(f'launcher.rc does not say {version}: set its version in the release commit')
         if q.SYSTEM=='windows':git('archive','--format=zip',f'--add-file={launcher}','-o',str(asset.resolve()),ref)
         else:
             mtime=int(git('log','-1','--format=%ct',ref))

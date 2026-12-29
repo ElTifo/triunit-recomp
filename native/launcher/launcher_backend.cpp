@@ -825,7 +825,7 @@ fs::path Backend::operatorRoms()const{
  if(gameIndex_==2)return mk3Spec(root_,false).roms;
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }
-// The CMOS a game boots from while its profile has no cmos.bin (MK1 session.ps1 $seed, MK2 PrepareCmosProfile, MK3 CmosProfile::Load).
+// The CMOS a game boots from while its profile has no cmos.bin (MK1 session.py seed, MK2 PrepareCmosProfile, MK3 CmosProfile::Load).
 fs::path Backend::operatorSeed()const{
  if(gameIndex_==0)return root_/stage/L"product/factory-default-control-input.bin";
  if(gameIndex_==1&&publicNativePresent(root_))return nativeSpec(root_,publicNativeManifest(root_),false).seed;
@@ -992,7 +992,7 @@ bool Backend::available(int index)const{
  try{
   const auto product=root_/stage/L"product";
 #ifdef _WIN32
-  for(const auto* name:{L"mk5-native-audio.exe",L"session.ps1",L"manifest.json",L"factory-default-control-input.bin",L"LogStore.cs"})if(!ordinary(product/name))return false;
+  for(const auto* name:{L"mk5-native-audio.exe",L"session.py",L"manifest.json",L"factory-default-control-input.bin"})if(!ordinary(product/name))return false;
 #else
   for(const auto* name:{L"mk5-native-audio",L"session.py",L"manifest.json",L"factory-default-control-input.bin"})if(!ordinary(product/name))return false;
 #endif
@@ -1112,23 +1112,21 @@ bool Backend::launch(unsigned frames){
  if(!available(gameIndex_)){status_=L"Game unavailable: build it again on the Build page.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  if(config.remastered&&!remasteredAvailable()){status_=L"The Remastered edition is not available for this game.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  try{
+  validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.py";unlinked(script);
 #ifdef _WIN32
-  validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.ps1";unlinked(script);
   auto expectedPath=mk5path::Absolute(root_/stage/L"product/mk5-native-audio.exe");
 #else
-  validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.py";unlinked(script);
   auto expectedPath=mk5path::Absolute(root_/stage/L"product/mk5-native-audio");
 #endif
   if(!expectedPath.is_absolute()||!ordinary(expectedPath))throw std::runtime_error("game executable");
   expectedPath.make_preferred();
-#ifdef _WIN32
-  wchar_t system[32768];const UINT n=GetSystemDirectoryW(system,32768);if(!n||n>=32768)throw std::runtime_error("system directory");
-  const auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
-#else
-  // session.py takes session.ps1's parameters; "powershell" here is the Python that runs it (the first python3 on PATH).
-  const auto python=interpreters();if(python.empty())throw std::runtime_error("python3 not found on PATH");
-  const fs::path powershell=posixwin::arguments(python.front().c_str()).front();
-#endif
+  // The Python that built MK1 (tools/mk1/product/build.py). The first on PATH may be the Microsoft Store alias (issue #33),
+  // so it only serves when that one is gone and the Build page has not checked another.
+  std::wstring python=interpreter_;tinyjson::Value package;
+  if(readObject(script.parent_path()/L"manifest.json",package)){
+   const auto recorded=fs::u8path(text(package,"python"));std::error_code error;
+   if(recorded.is_absolute()&&fs::is_regular_file(recorded,error))python=quote(recorded.wstring());}
+  if(python.empty()){const auto found=interpreters();if(found.empty())throw std::runtime_error("Python 3 not found");python=found.front();}
   const auto& v=config.video();const auto& preset=mk5video::presets[size_t(v.scanlines)];
   static const std::regex videoProfiles("\"video_profiles\"\\s*:\\s*1\\s*[,}]");
   const bool modernVideo=std::regex_search(smallFile(script.parent_path()/L"manifest.json",65536),videoProfiles);
@@ -1136,19 +1134,13 @@ bool Backend::launch(unsigned frames){
    status_=L"Build MK1 again to use this video profile.";exitCode_=ERROR_INVALID_DATA;return false;
   }
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
-  std::vector<std::wstring> args={powershell.wstring(),
-#ifdef _WIN32
-L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",
-#else
-L"-I",
-#endif
-script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
+  std::vector<std::wstring> args={L"-I",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
    L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{
    L"-ScaleMode",std::to_wstring(v.scaleMode),L"-Cas",std::to_wstring(v.cas),L"-Bilateral",std::to_wstring(v.bilateral),
    L"-Smaa",v.smaa?L"1":L"0",L"-GameFullscreen",v.fullscreen?L"1":L"0"});
-  std::wstring command;for(const auto& arg:args){if(!command.empty())command+=L' ';command+=quote(arg);}
+  std::wstring command=python;for(const auto& arg:args)command+=L' '+quote(arg);
   const auto log=root_/L"logs/temporaria-8/launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
   output.h=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -1156,11 +1148,11 @@ script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstrin
   if(output.h==INVALID_HANDLE_VALUE||input.h==INVALID_HANDLE_VALUE)throw std::runtime_error("startup log");
   STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;si.wShowWindow=SW_HIDE;si.hStdInput=input.h;si.hStdOutput=output.h;si.hStdError=output.h;
   PROCESS_INFORMATION pi{};
-  // MK1: session.ps1 sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
+  // MK1: session.py sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
   fighters_=config.remastered&&v.fighters8x&&!shelves_[0].locked?fightersFolder(root_)/L"mk1":fs::path{};
   auto environment=nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
                                      config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,fighters_,config.remastered?v.darkStages:-1,L"MK1_DARK_STAGES");
-  if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
+  if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
                      environment.empty()?nullptr:environment.data(),root_.c_str(),&si,&pi))throw std::runtime_error("start session");
   CloseHandle(pi.hThread);process_=pi.hProcess;processId_=pi.dwProcessId;exitCode_=STILL_ACTIVE;stopping_=false;gameWindow_=nullptr;gamePid_=0;nextDiscovery_=0;
   gameExecutable_=std::move(expectedPath);

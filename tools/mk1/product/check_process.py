@@ -36,10 +36,8 @@ def main():
    if mode=='failure':
     (product/'manifest.json').unlink()
     (product/'manifest.json').write_text(json.dumps({key:value for key,value in manifest.items() if key!='video_profiles'}))
-    (product/'session.ps1').unlink()
-    legacy=('ProjectRoot','WindowFrames','GameMode','VisualMode','Scanlines','Filter','CrtPreset','SyncMode',
-            'ColorMode','Brightness','Bezel','HighRefresh','AudioLatency','ScaleFX','GameVolume','DswWord','CmosCoinage')
-    (product/'session.ps1').write_text('[CmdletBinding()]\nparam('+','.join('[string]$'+name for name in legacy)+')\nexit 19\n')
+    (product/'session.py').unlink()
+    (product/'session.py').write_text('raise SystemExit(19)\n')
    if mode=='timeout':
     harness=subprocess.Popen([str(temp/'process-tests.exe'),str(root),mode],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
     end=time.monotonic()+25

@@ -19,9 +19,9 @@ SOURCES=('launcher_main.cpp','launcher_renderer.cpp','launcher_backend.cpp') if 
 LIBRARIES=('d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid','gdi32','user32','shell32','xinput9_1_0')
 
 
-def command(cc,output,arch=()):
+def command(cc,output,arch=(),resources=()):
     return [cc,*arch,'-std=c++17','-O2','-ffp-contract=off','-s','-Wall','-Wextra','-Werror','-static','-municode','-mwindows',
-            *[ROOT/'native/launcher'/p for p in SOURCES],*['-l'+n for n in LIBRARIES],*arguments(ROOT),
+            *[ROOT/'native/launcher'/p for p in SOURCES],*resources,*['-l'+n for n in LIBRARIES],*arguments(ROOT),
             *([] if q.SYSTEM=='windows' else [*q.SDL_FLAGS,'-pthread',*q.SDL_LIBRARIES]),
             '-Wl,--no-insert-timestamp','-o',output]
 
@@ -30,7 +30,11 @@ def build(destination=ROOT/NAME,cc=q.DEFAULT_CC,arch=()):
     env={'PATH':str(Path(cc).parent)+os.pathsep+os.environ.get('PATH','')}
     with q.scratch_tree() as (scratch,cleanup):
         exe=scratch/NAME
-        result=q.command(command(cc,exe,arch),scratch,cwd=ROOT,env=env,timeout=240)
+        resources=[scratch/'launcher.res.o'] if q.SYSTEM=='windows' else []
+        if resources:   # a relative source: windres runs the preprocessor through a shell that splits a path with spaces
+            result=q.command([Path(cc).with_name('windres.exe'),'native/launcher/launcher.rc','-O','coff','-o',resources[0]],scratch,cwd=ROOT,env=env,timeout=60)
+            if not result['passed']:raise RuntimeError(str(result)[-4000:])
+        result=q.command(command(cc,exe,arch,resources),scratch,cwd=ROOT,env=env,timeout=240)
         if not result['passed']:raise RuntimeError(result['stdout'][-4000:])
         if destination.is_symlink():raise RuntimeError('linked launcher destination')
         shutil.copy2(exe,destination)
@@ -41,7 +45,7 @@ def stale(destination=ROOT/NAME):
     """True when the launcher is missing or older than a source it is built from (the native tree or these scripts)."""
     if not destination.is_file():return True
     built=destination.stat().st_mtime
-    sources=[p for p in (ROOT/'native').rglob('*') if p.suffix in ('.cpp','.hpp','.h','.inc')]
+    sources=[p for p in (ROOT/'native').rglob('*') if p.suffix in ('.cpp','.hpp','.h','.inc','.rc')]
     return any(p.stat().st_mtime>built for p in [*sources,Path(__file__),ROOT/'tools/launcher_backend_build.py'])
 
 

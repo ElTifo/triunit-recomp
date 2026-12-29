@@ -1,5 +1,5 @@
 """Bounded real MK1 sessions using disposable operator CMOS; no user profile writes."""
-import hashlib,json,os,sys
+import hashlib,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from tools.quality import run as q
@@ -19,14 +19,13 @@ def main():
  try:
   with q.scratch_tree()as(s,cleanup):
    receipt['cleanup']=cleanup
-   ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
    for n,(difficulty,price,free,blood,violence,mode,volume,crt) in enumerate(CASES):
     root=s/str(n);(root/'profile').mkdir(parents=True);image=bytearray(seed.read_bytes());table=(0xfffaeed0-0xff800000)//8+(price-1)*56
     for i,index in enumerate((2,3,4,5,6,7,8,11,12,9,10)):parameter(image,index,int.from_bytes(program[table+i*2:table+i*2+2],'little',signed=True))
     for index,value in ((1,price),(14,difficulty),(18,int(free)),(21,1)):parameter(image,index,value)
     check=(~sum(image[0x1000:0x1150:2]))&65535;image[0x1150]=check>>8;image[0x1152]=check&255
     (root/'profile/cmos.bin').write_bytes(image);dsw=(0xfeff&~0xc000)|(0x4000 if blood else 0)|(0x8000 if violence else 0)
-    args=[ps,'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',q.PRODUCT/'session.ps1','-ProjectRoot',q.ROOT,'-DataRoot',root,'-WindowFrames','113','-CmosCoinage','1','-DswWord',str(dsw),'-GameMode',mode,'-GameVolume',str(volume),'-VisualMode','presentation','-CrtPreset',crt]
+    args=[sys.executable,'-I',q.PRODUCT/'session.py','-ProjectRoot',q.ROOT,'-DataRoot',root,'-WindowFrames','113','-CmosCoinage','1','-DswWord',str(dsw),'-GameMode',mode,'-GameVolume',str(volume),'-VisualMode','presentation','-CrtPreset',crt]
     run=q.command(args,s,cwd=q.ROOT,timeout=90);row={'difficulty':difficulty,'coinage':price,'free_play':free,'blood':blood,'violence':violence,'mode':mode,'volume':volume,'crt':crt,'execution':q.compact(run)};receipt['cases'].append(row)
     if not run['passed']:raise RuntimeError('session failed: '+str(row))
     summaries=list((root/'logs').glob('**/summary.json'));assert len(summaries)==1

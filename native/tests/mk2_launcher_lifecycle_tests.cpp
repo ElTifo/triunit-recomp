@@ -18,9 +18,9 @@ int gameWindow(){
 void package(const fs::path& root,const fs::path& stage,const fs::path& self){
  const auto product=root/stage/L"product";fs::create_directories(product);
  const auto executable=product/L"mk5-native-audio.exe";fs::copy_file(self,executable);
- write(product/L"session.ps1","param([string]$ProjectRoot,[Parameter(ValueFromRemainingArguments=$true)][object[]]$Rest)\n"
-  "$ErrorActionPreference='Stop'\n$p=Start-Process -FilePath (Join-Path $PSScriptRoot '"+executable.filename().string()+"') -ArgumentList '--game-window' -WorkingDirectory $ProjectRoot -WindowStyle Hidden -PassThru -Wait\nexit $p.ExitCode\n");
- write(product/L"factory-default-control-input.bin","");write(product/L"LogStore.cs","");
+ write(product/L"session.py","import subprocess,sys\nfrom pathlib import Path\n"
+  "sys.exit(subprocess.call([str(Path(__file__).with_name('"+executable.filename().string()+"')),'--game-window']))\n");
+ write(product/L"factory-default-control-input.bin","");
  std::string manifest="[";for(unsigned i=0;i<17u;++i){
   const auto name=std::to_string(i)+".rom";write(root/L"roms"/name,"x");
   if(i)manifest+=",";

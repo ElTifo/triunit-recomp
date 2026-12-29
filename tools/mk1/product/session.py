@@ -1,16 +1,24 @@
-"""MK1 game session off Windows: session.ps1 + LogStore.cs for Linux and macOS (same arguments, files and rules).
+"""MK1 game session, started by the launcher on every system.
 
 Copied into the product by tools/mk1/product/build.py with the engine SHA-256 filled in. It checks the package and the
 user's ROMs, runs the engine with the profile CMOS, writes the session logs (logs/temporaria-8/sessao-*) and commits the
 CMOS only when the engine reports a clean stop whose live CMOS hash matches the output. Save states are the engine's own
 (F5/F7). A logger failure never ends a game in progress.
 """
-import argparse, datetime, fcntl, hashlib, json, os, secrets, signal, subprocess, sys, threading, time, uuid
+import argparse, datetime, hashlib, json, os, secrets, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
+
+WINDOWS = os.name == 'nt'
+if WINDOWS: import ctypes, msvcrt
+else: import fcntl
 
 HERE = Path(__file__).resolve().parent
 ENGINE_SHA256 = '@@ENGINE_SHA256@@'
-ENGINE = HERE / ('mk5-native-audio' + ('.exe' if os.name == 'nt' else ''))
+ENGINE = HERE / ('mk5-native-audio' + ('.exe' if WINDOWS else ''))
+
+
+def linked(path):
+    return path.is_symlink() or path.is_junction()
 
 
 def unlinked(path, top):
@@ -18,7 +26,7 @@ def unlinked(path, top):
     links on macOS, as in mk3_host.cpp)."""
     path, top = Path(os.path.abspath(path)), Path(os.path.abspath(top))
     for part in (path, *path.parents):
-        if part.is_symlink(): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
+        if linked(part): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
         if part == top: return
     raise RuntimeError('Caminho fora da raiz: ' + str(path))
 
@@ -35,7 +43,7 @@ def write_json(path, value):
 
 
 def read_live(path):
-    """live.json is rewritten in place (pwrite + ftruncate): a torn read is skipped, as Read-Live does."""
+    """live.json is rewritten in place: a torn read is skipped."""
     try:
         text = Path(path).read_bytes()
         return None if len(text) > 4096 else json.loads(text.decode('utf-8'))
@@ -49,7 +57,7 @@ def write_raw(path, data):
 
 
 class BoundedLog:
-    """LogStore.cs: JSON lines, `slots` files of at most `limit` bytes (rotating when more than one, dropping when one)."""
+    """JSON lines, `slots` files of at most `limit` bytes (rotating when more than one, dropping when one)."""
     def __init__(self, folder, stem, limit, slots):
         if limit < 128 or not 1 <= slots <= 4: raise ValueError('bounded log')
         self.folder, self.stem, self.limit, self.slots = Path(folder), stem, limit, slots
@@ -72,9 +80,24 @@ class BoundedLog:
         if self.stream: self.stream.close(); self.stream = None
 
 
-def process_sample(pid):
-    """CPU ms and resident bytes of the engine from /proc (Linux); None where there is no /proc (macOS)."""
+def lock_file(fd):
+    """Held until fd closes; raises when another session holds it. On Windows the open handle also keeps out
+    mk2_profile.cpp, which opens the file unshared."""
+    if WINDOWS: msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def process_sample(proc):
+    """CPU ms and resident bytes of the engine; None where there is no /proc (macOS)."""
+    pid = proc.pid
     try:
+        if WINDOWS:
+            kernel, handle = ctypes.WinDLL('kernel32'), ctypes.c_void_p(int(proc._handle))
+            times = [ctypes.c_uint64() for _ in range(4)]   # creation, exit, kernel, user: FILETIME, 100 ns
+            memory = (ctypes.c_size_t * 9)()                # PROCESS_MEMORY_COUNTERS: two DWORDs, peak, working set, ...
+            if not kernel.GetProcessTimes(handle, *map(ctypes.byref, times)): return None, None
+            if not kernel.K32GetProcessMemoryInfo(handle, memory, ctypes.sizeof(memory)): return None, None
+            return (times[2].value + times[3].value) // 10000, memory[2]
         fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
         ticks = os.sysconf('SC_CLK_TCK'); pages = int(Path(f'/proc/{pid}/statm').read_text().split()[1])
         return (int(fields[11]) + int(fields[12])) * 1000 // ticks, pages * os.sysconf('SC_PAGE_SIZE')
@@ -119,7 +142,7 @@ def main(argv=None):
                       MK1_GAME_VOLUME=str(a.GameVolume), MK1_CRT_PRESET=a.CrtPreset, MK1_FILTER=a.Filter,
                       MK1_SCALEFX=str(a.ScaleFX), MK1_SCALE_MODE=str(a.ScaleMode), MK1_CAS=str(a.Cas),
                       MK1_BILATERAL=str(a.Bilateral), MK1_SMAA=str(a.Smaa))
-    visual = dict(game_mode=a.GameMode, renderer='SDL_GPU', mode=a.VisualMode, scalefx=a.ScaleFX, filter=a.Filter,
+    visual = dict(game_mode=a.GameMode, renderer='D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU', mode=a.VisualMode, scalefx=a.ScaleFX, filter=a.Filter,
                   scale_mode=a.ScaleMode, cas=a.Cas, bilateral=a.Bilateral, smaa=a.Smaa, fullscreen=a.GameFullscreen,
                   crt_preset=a.CrtPreset, sync=a.SyncMode, color=a.ColorMode, brightness=a.Brightness, bezel=a.Bezel,
                   high_refresh=a.HighRefresh, audio_latency=a.AudioLatency, source_resolution='400x254',
@@ -153,7 +176,7 @@ def main(argv=None):
         return 0
     logs.mkdir(parents=True, exist_ok=True); profile.mkdir(parents=True, exist_ok=True)
     for folder in (logs, profile):   # the folders written into, and their files below (mk2_profile.cpp's rule)
-        if folder.is_symlink(): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
+        if linked(folder): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
     sid = f"sessao-{datetime.datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}-{secrets.token_hex(3)}"
     session = logs / sid; session.mkdir()
     live, pending = session / 'live.json', profile / f'cmos-pending-{uuid.uuid4().hex}.bin'
@@ -169,15 +192,17 @@ def main(argv=None):
     # CMOS. A Python handler, unlike SIG_IGN, is not inherited by the engine.
     def forward(number, _):
         if proc and proc.poll() is None: proc.send_signal(number)
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(number, forward)
+    # Windows sends none: the launcher closes the game's own window.
+    if not WINDOWS:
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(number, forward)
     try:
         lock_path = profile / 'session.lock'
-        if lock_path.is_symlink(): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
-        lock = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # the lock mk2_profile.cpp takes; the file stays
+        if linked(lock_path): raise RuntimeError('Caminho de sessao nao aceita links ou junctions.')
+        lock = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)   # not inherited by the engine
+        lock_file(lock)   # the lock mk2_profile.cpp takes; the file stays
         cmos = seed
         if current.exists():
-            if current.is_symlink() or current.stat().st_size != 16384: raise RuntimeError('CMOS do perfil deve ter 16 KB.')
+            if linked(current) or current.stat().st_size != 16384: raise RuntimeError('CMOS do perfil deve ter 16 KB.')
             cmos = current
         events = BoundedLog(session, 'events', 1048576, 1); timeline = BoundedLog(session, 'timeline', 2097152, 2)
         args = native + ['--cmos-input', str(cmos), '--cmos-output', str(pending), '--live-status', str(live)]
@@ -187,7 +212,8 @@ def main(argv=None):
                    events_limit_bytes=1048576, rules_changed=False))
         (logs / 'ULTIMA-SESSAO.txt').write_text(f'EM ANDAMENTO\n{session}\n', encoding='utf-8')
         events.write(dict(event='session-start', utc=started, engine_sha256=summary['engine_sha256']))
-        proc = subprocess.Popen([str(ENGINE), *args], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen([str(ENGINE), *args], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         for name, stream in (('stdout', proc.stdout), ('stderr', proc.stderr)):   # drained while the game runs
             readers.append(threading.Thread(target=lambda n=name, s=stream: outputs.__setitem__(n, s.read()), daemon=True))
             readers[-1].start()
@@ -208,9 +234,11 @@ def main(argv=None):
                                             'tower_slot', 'credits')] + [presentation.get('exclusive'), presentation.get('mode_errors')]
             if signature != last_signature:
                 events.write(dict(event='game-transition', elapsed_ms=ms, state=s)); last_signature = signature
-            cpu, resident = process_sample(proc.pid)
+            cpu, resident = process_sample(proc)
             timeline.write(dict(elapsed_ms=ms, cpu_ms=cpu, working_set_bytes=resident, state=s))
-        summary['child_exit_code'] = summary['exit_code'] = proc.returncode
+        # A Windows crash is an NTSTATUS above 2^31, which sys.exit only takes as the signed value.
+        code = proc.returncode; code -= 1 << 32 if code >= 1 << 31 else 0
+        summary['child_exit_code'] = summary['exit_code'] = code
         for reader in readers: reader.join()
         stdout, stderr = outputs.get('stdout', b''), outputs.get('stderr', b'')
         summary['stdout_truncated'] = write_raw(session / 'stdout.log', stdout)
@@ -228,9 +256,9 @@ def main(argv=None):
         if summary['exit_code'] == 0 and game and game.get('cmos_saved') and game.get('stop') in ('window-closed', 'window-frame-limit'):
             if not pending.is_file() or pending.stat().st_size != 16384 or sha(pending) != game.get('live_cmos_sha256'):
                 raise RuntimeError('Saida CMOS nao coincide com o estado vivo informado pelo jogo.')
-            fd = os.open(pending, os.O_RDONLY); os.fsync(fd); os.close(fd)
-            os.replace(pending, current)   # atomic, like File.Replace
-            fd = os.open(profile, os.O_RDONLY); os.fsync(fd); os.close(fd)
+            fd = os.open(pending, os.O_RDWR); os.fsync(fd); os.close(fd)
+            os.replace(pending, current)   # atomic
+            if not WINDOWS: fd = os.open(profile, os.O_RDONLY); os.fsync(fd); os.close(fd)   # a folder cannot be opened there
             summary['cmos_committed'] = True
     except Exception as exc:
         summary['error'] = str(exc); summary['logger_failed'] = True; summary['exit_code'] = 4

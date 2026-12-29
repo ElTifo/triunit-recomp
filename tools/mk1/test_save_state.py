@@ -127,7 +127,7 @@ class WindowStateTests(unittest.TestCase):
 class CmosGuardTests(unittest.TestCase):
     """The CMOS profile after a real D3D12 session: the product loop with the shared window (mk5_window.cpp, windowed,
     GPU pixel validation on) and a silent PCM sink stops at its frame limit and writes the live CMOS image; the product
-    session (tools/mk1/product/session.ps1) commits it only when it matches live_cmos_sha256."""
+    session (tools/mk1/product/session.py) commits it only when it matches live_cmos_sha256."""
     @unittest.skipUnless((ROOT/'roms/mk1').is_dir(),'requires authenticated ROMs')
     def test_window_session_writes_the_live_cmos(self):
         from tools.setup import mk1

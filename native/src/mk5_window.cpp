@@ -2359,7 +2359,7 @@ std::string Mk5Window::presentation_json(bool live)const{
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
       <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made;
-    if(impl->validate_graphics)s   // validation only: MK1's live status (session.ps1) holds at most 4096 bytes
+    if(impl->validate_graphics)s   // validation only: MK1's live status (session.py) holds at most 4096 bytes
       <<",\"hud_hash\":["<<impl->hud_hash_frames<<","<<impl->hud_hash<<"]"<<",\"hud_reference_diffs\":"<<impl->hud_reference_diffs<<",\"pieces_unscaled_frames\":"<<impl->pieces_unscaled;
     if(impl->validate_graphics&&!live)s   // the lists and counters: the final report only
       <<",\"hud_mask_check\":["<<[&]{std::string s;for(const auto& n:impl->hud_check)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"]"<<",\"hud_frames\":\""<<impl->hud_frames<<"\""<<",\"hud_fade\":["<<[&]{std::string s;for(const auto& n:impl->hud_fade)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"]"<<",\"hud_mask_samples\":\""<<impl->hud_samples<<"\"";

@@ -877,6 +877,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
                 scripts.append((part, script, group, limit, bool(CLOCKED & {part, name})))
     if not graphics:
         scripts.append(("setup-cli", ROOT / "tools/setup/test_setup.py", [], 60, False))
+        scripts.append(("mk1-session", ROOT / "tools/mk1/product/test_session.py", [], 60, False))
 
     def script_memory(name, script, limit):
         return CASE_MEMORY if PYTHON_ONLY & {name, script.name} else CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY
@@ -955,15 +956,14 @@ def full(scratch, selftest=False):
 
 
 def smoke(scratch):
-    launcher = ROOT / "triunit.exe"
-    paths = [launcher, PRODUCT / "mk5-native-audio.exe", PRODUCT / "manifest.json"]
+    paths = [PRODUCT / "mk5-native-audio.exe", PRODUCT / "manifest.json"]
     identities = {str(p.relative_to(ROOT)): sha(p) for p in paths}
     rows = []
     for mode, frames in (("original", 113), ("remastered", 127)):
         data = scratch / mode
         data.mkdir()
-        run = command([launcher, "--smoke-frames", str(frames), "--game-mode", mode,
-                       "--data-root", data], scratch, timeout=40)
+        run = command([sys.executable, "-I", PRODUCT / "session.py", "-ProjectRoot", ROOT, "-WindowFrames", str(frames),
+                       "-GameMode", mode, "-DataRoot", data], scratch, timeout=40)
         row = {"name": mode, **compact(run)}
         if run["passed"]:
             try:

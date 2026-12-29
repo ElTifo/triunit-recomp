@@ -431,7 +431,7 @@ def play(game, pictures, data, frames, scenery, tape=None, beside=None, weights=
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('MK1_', 'MK2_WIDESCREEN', 'MK3_WIDESCREEN', 'MK2_DARK_STAGES', 'MK3_DARK_STAGES'))}
     env.update(settings, **({'MK1_FIGHTERS_8X': str(pictures)} if pictures else {}), **({'MK1_SCENERY_8X': '1'} if scenery else {}))
     if game == 'mk1':
-        s = settings; command = ['powershell', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(product / 'session.ps1'), '-ProjectRoot', str(ROOT),
+        s = settings; command = [sys.executable, '-I', str(product / 'session.py'), '-ProjectRoot', str(ROOT),
                                  '-DataRoot', str(data), '-WindowFrames', str(frames), '-GameMode', 'remastered', '-VisualMode', 'presentation',
                                  '-Filter', s['MK1_FILTER'], '-CrtPreset', s['MK1_CRT_PRESET'], '-SyncMode', s['MK1_SYNC'], '-ColorMode', s['MK1_COLOR'], '-Brightness', s['MK1_BRIGHTNESS'],
                                  '-Bezel', s['MK1_BEZEL'], '-HighRefresh', s['MK1_HIGH_REFRESH'], '-AudioLatency', s['MK1_AUDIO_LATENCY'], '-ScaleFX', s['MK1_SCALEFX'], '-GameVolume', '0',

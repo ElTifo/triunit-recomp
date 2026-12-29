@@ -1,6 +1,6 @@
 """Build the native launcher and package the separately built CRT engine."""
 from pathlib import Path
-import argparse,hashlib,importlib.util,json,os,shutil,subprocess,uuid
+import argparse,hashlib,importlib.util,json,os,shutil,subprocess,sys,uuid
 ROOT=Path(__file__).resolve().parents[3];HERE=Path(__file__).resolve().parent
 import runpy
 backend_arguments=runpy.run_path(ROOT/'tools/launcher_backend_build.py')['arguments']
@@ -73,22 +73,11 @@ def main(action,engine=None):
     assert Path(name).name==name and sha(OLD/name)==want,'Predecessor integrity: '+name
    for name in ('LICENSE-audio.txt','LICENSE-ymfm.txt','LICENSE-video.txt'):shutil.copy2(ROOT/'native/runtime'/name,PRODUCT/name)
    seed=SEED();shutil.copy2(seed,PRODUCT/'factory-default-control-input.bin')   # CMOS seed written by the setup
-   if not WINDOWS:   # Linux/macOS: the Python session (session.ps1 + LogStore.cs), same files and rules
-    template=(HERE/'session.py').read_text(encoding='utf-8');assert template.count('@@ENGINE_SHA256@@')==1
-    (PRODUCT/'session.py').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8')
-   else:
-    template=(HERE/'session.ps1').read_text(encoding='utf-8-sig');assert template.count('@@ENGINE_SHA256@@')==1
-    (PRODUCT/'session.ps1').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8-sig')
-    shutil.copy2(HERE/'LogStore.cs',PRODUCT/'LogStore.cs')
-    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    # Precompile the bounded logger once, avoiding C# compilation on each game start.
-    compile_script=temp/'compile.ps1'
-    compile_script.write_text("$ErrorActionPreference='Stop'\nAdd-Type -Path '"+str(HERE/'LogStore.cs').replace("'","''")+"' -OutputAssembly '"+str(temp/'LogStore.dll').replace("'","''")+"' -OutputType Library\n",encoding='utf-8-sig')
-    run=subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(compile_script)],capture_output=True,text=True,env=env,timeout=60)
-    assert run.returncode==0,run.stderr[-3000:]
-    shutil.copy2(temp/'LogStore.dll',PRODUCT/'LogStore.dll')
+   template=(HERE/'session.py').read_text(encoding='utf-8');assert template.count('@@ENGINE_SHA256@@')==1
+   (PRODUCT/'session.py').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8')
+   for name in ('session.ps1','LogStore.cs','LogStore.dll'):(PRODUCT/name).unlink(missing_ok=True)   # the session up to v0.48.0
    rec['player_cmos']=player_cmos(seed,temp)
-   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
+   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'python':sys.executable,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
    write(PRODUCT/'manifest.json',manifest)
    source_paths=[p for directory in (ROOT/'native',HERE) for p in directory.rglob('*') if p.is_file() and '__pycache__' not in str(p)]
    write(STAGE/'source-manifest.json',{'files':{p.relative_to(ROOT).as_posix():sha(p) for p in sorted(source_paths)},'engine_source_changed':True,'game_rules_changed':False})

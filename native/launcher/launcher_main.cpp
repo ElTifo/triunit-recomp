@@ -123,9 +123,6 @@ void eventLog(const fs::path& root,const std::string& value){
     if(fs::exists(path)&&fs::file_size(path)>65536){std::ofstream clear(path,std::ios::trunc);}
     std::ofstream out(path,std::ios::app);out<<GetTickCount64()<<" "<<value<<"\n";
 }
-#ifdef _WIN32   // the diagnostics command line
-std::wstring quote(const std::wstring& s){std::wstring o=L"\"";unsigned slashes=0;for(wchar_t c:s){if(c==L'\\'){++slashes;continue;}if(c==L'\"'){o.append(slashes*2+1,L'\\');o+=c;}else{o.append(slashes,L'\\');o+=c;}slashes=0;}o.append(slashes*2,L'\\');return o+L'\"';}
-#endif
 std::wstring clockText(double seconds){const int t=int(seconds+.5);return std::to_wstring(t/60)+(t%60<10?L":0":L":")+std::to_wstring(t%60);}
 // Setup step (index into stepLabels) of a setup.py progress step.
 int stepOf(const std::string& s){return s=="decoder"||s=="generate"?2:s=="accept"?3:s=="compile"||s=="seed"||s=="install"?4:1;}
@@ -1660,18 +1657,6 @@ struct App {
 #endif
 };
 
-#ifdef _WIN32
-int diagnostics(const fs::path& root,const std::vector<std::wstring>& args){
-    wchar_t system[MAX_PATH];if(!GetSystemDirectoryW(system,MAX_PATH))throw std::runtime_error("system path");auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
-    std::vector<std::wstring> command={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",(root/L"build/native/manual-temporary-8-20261025/product/session.ps1").wstring(),L"-ProjectRoot",root.wstring()};
-    fs::path log=root/L"logs/temporaria-8/launcher-diagnostic.log";
-    for(size_t i=0;i<args.size();++i){std::wstring flag;if(args[i]==L"--game-mode")flag=L"-GameMode";else if(args[i]==L"--smoke-frames")flag=L"-WindowFrames";else if(args[i]==L"--data-root")flag=L"-DataRoot";else if(args[i]==L"--plan-output")flag=L"-PlanOutput";else if(args[i]==L"--visual-mode")flag=L"-VisualMode";else if(args[i]==L"--filter")flag=L"-Filter";else if(args[i]==L"--scalefx")flag=L"-ScaleFX";else if(args[i]==L"--scale-mode")flag=L"-ScaleMode";else if(args[i]==L"--cas")flag=L"-Cas";else if(args[i]==L"--bilateral")flag=L"-Bilateral";else if(args[i]==L"--smaa")flag=L"-Smaa";else if(args[i]==L"--game-fullscreen")flag=L"-GameFullscreen";else if(args[i]==L"--crt-preset")flag=L"-CrtPreset";else if(args[i]==L"--sync")flag=L"-SyncMode";else if(args[i]==L"--color")flag=L"-ColorMode";else if(args[i]==L"--brightness")flag=L"-Brightness";else if(args[i]==L"--bezel")flag=L"-Bezel";else if(args[i]==L"--high-refresh")flag=L"-HighRefresh";else if(args[i]==L"--audio-latency")flag=L"-AudioLatency";else throw std::runtime_error("unknown diagnostic argument");if(i+1>=args.size())throw std::runtime_error("missing diagnostic argument");command.push_back(flag);command.push_back(args[++i]);if(flag==L"-PlanOutput")log=args[i]+L".launcher.log";}
-    std::wstring line;for(auto& s:command){if(!line.empty())line+=L' ';line+=quote(s);}rejectLinks(log);fs::create_directories(log.parent_path());SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE output=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(output==INVALID_HANDLE_VALUE||input==INVALID_HANDLE_VALUE){if(output!=INVALID_HANDLE_VALUE)CloseHandle(output);if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);throw std::runtime_error("diagnostic log");}
-    STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;startup.wShowWindow=SW_HIDE;startup.hStdInput=input;startup.hStdOutput=output;startup.hStdError=output;PROCESS_INFORMATION info{};BOOL ok=CreateProcessW(powershell.c_str(),line.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,root.c_str(),&startup,&info);CloseHandle(input);CloseHandle(output);if(!ok)throw std::runtime_error("diagnostic process");CloseHandle(info.hThread);WaitForSingleObject(info.hProcess,INFINITE);DWORD code=4;GetExitCodeProcess(info.hProcess,&code);CloseHandle(info.hProcess);return int(code);
-}
-#else
-int diagnostics(const fs::path&,const std::vector<std::wstring>&){throw std::runtime_error("unknown launcher argument");}
-#endif
 // --prepare --roms <folder> [--confirm-roms]: the setup without a window, for other launchers (RecompLauncher). The same queue
 // as the ROM Setup and Build pages: every game is verified against the folder, then the games it holds are built. Prints
 // "progress <0..1> <text>" lines on stdout. --confirm-roms is the Legal page confirmation, ticked by the player there.
@@ -1765,7 +1750,7 @@ int launcherMain(){
                 if(args.size()>at){const auto& name=args[at];
                     if(gameShot||captureSettings){captureTab=-1;for(int k=gameShot?0:launcherTab;k<(gameShot?gameTabs:tabCount);++k)if(name==tabs[size_t(k)])captureTab=k;if(captureTab<0)throw std::runtime_error("unknown capture section");}
                     else{for(int k=0;k<5;++k)if(name==pages[size_t(k)])capturePage=k;if(capturePage<0)throw std::runtime_error("unknown capture page");}}}
-            else return diagnostics(root,args);}
+            else throw std::runtime_error("unknown launcher argument");}
         HANDLE singleton=nullptr;if(capture.empty()){singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
         struct MutexGuard{HANDLE h;~MutexGuard(){if(h){ReleaseMutex(h);CloseHandle(h);}}} mutexGuard{singleton};
 #ifdef _WIN32
