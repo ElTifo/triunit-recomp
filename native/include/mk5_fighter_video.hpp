@@ -142,6 +142,7 @@ class FighterCapture {
     bool CanContribute(const Layer& layer,uint64_t order)const{
         const int left=std::max(0,layer.left-fighter_margin);
         const int right=std::min(int(width_),layer.right+fighter_margin);
+        if(left>=right)return true;   // wholly beyond a side: only the wide margins show it
         const int top=std::max(0,int(layer.top)-fighter_margin);
         const int bottom=std::min(int(height_),int(layer.bottom)+fighter_margin);
         for(int y=top;y<bottom;++y){

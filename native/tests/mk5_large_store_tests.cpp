@@ -39,9 +39,11 @@ int main(){
         fs::create_directories(folder);
         const auto a=layer(10,20,1),b=layer(6,6,2),c=layer(5,7,3),wrong=layer(9,9,4);
         picture(folder,a,0x80ff4010u);picture(folder,c,0xff102030u);picture(folder,wrong,0xffffffffu,8);   // wrong: 8 columns too wide
+        std::atomic<bool> looked{false};   // a file is read only once the first look was taken: the worker may be faster than it
+        const auto after=[&](const fs::path& path){while(!looked)std::this_thread::yield();return read(path);};
         {
-            LargeStore store(folder,read);
-            verify(!store.Find(a),"the first frame of a layer draws it at 4x: its picture is asked for, not waited on");
+            LargeStore store(folder,after);
+            const bool none=!store.Find(a);looked=true;verify(none,"the first frame of a layer draws it at 4x: its picture is asked for, not waited on");
             store.Find(b);store.Find(wrong);store.Settle();
             const auto art=store.Find(a);
             verify(art&&art->width==(10+4)*8&&art->height==(20+4)*8,"a picture of the layer's 8x size is drawn once read");
@@ -75,10 +77,10 @@ int main(){
         }
         {
             // A budget of one picture of a: reading c drops the least recently drawn (a), which is asked for again when drawn.
-            LargeStore store(folder,read,size_t(14*8)*(24*8)*4);
+            LargeStore store(folder,after,size_t(14*8)*(24*8)*4);
             store.Find(a);store.Settle();verify(bool(store.Find(a)),"a is in memory");
             store.Find(c);store.Settle();verify(bool(store.Find(c)),"c is read");
-            verify(store.Evicted()==1&&!store.Find(a),"over the budget the least recently drawn picture leaves");
+            looked=false;const bool left=store.Evicted()==1&&!store.Find(a);looked=true;verify(left,"over the budget the least recently drawn picture leaves");
             store.Settle();verify(bool(store.Find(a)),"and is read again when drawn again");
         }
         {
