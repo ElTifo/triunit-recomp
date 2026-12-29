@@ -1,7 +1,7 @@
 // What Windows shows in the file's Properties. The version is the release's: tools/publish/package.py refuses another one.
 1 VERSIONINFO
-FILEVERSION 0,49,0,0
-PRODUCTVERSION 0,49,0,0
+FILEVERSION 0,49,1,0
+PRODUCTVERSION 0,49,1,0
 FILEOS 0x40004
 FILETYPE 0x1
 {
@@ -11,12 +11,12 @@ FILETYPE 0x1
   {
    VALUE "CompanyName", "TriUnit Recomp contributors"
    VALUE "FileDescription", "TriUnit Recomp launcher"
-   VALUE "FileVersion", "0.49.0"
+   VALUE "FileVersion", "0.49.1"
    VALUE "InternalName", "triunit"
    VALUE "LegalCopyright", "Copyright (c) 2026, TriUnit Recomp contributors. BSD 3-Clause License."
    VALUE "OriginalFilename", "triunit.exe"
    VALUE "ProductName", "TriUnit Recomp"
-   VALUE "ProductVersion", "0.49.0"
+   VALUE "ProductVersion", "0.49.1"
   }
  }
  BLOCK "VarFileInfo"

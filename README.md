@@ -68,7 +68,13 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.49.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0), the latest release**
+**[v0.49.1](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1), the latest release**
+
+- **Mortal Kombat II no longer closes** when the game clears the screen right
+  after a sound command, as it could at the end of a fight. It was rare, and in
+  every earlier release.
+
+With [v0.49.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0), of the same day:
 
 - **Hi-Res Art stops asking for the same poses after every match:** a fighter
   facing left and right is one pose, and a body crossing the edge of the screen
