@@ -12,6 +12,7 @@
 #include <map>
 
 const std::vector<uint32_t>& DiagnosticRawRaster(const Mk5Scanout&);
+void DiagnosticSchedule(const Mk5Scanout&,size_t,unsigned);
 struct Evidence{
  std::vector<std::string> pcm_chunks;
  uint64_t pcm_samples=0,pit_bottom_frames=0;
@@ -73,6 +74,8 @@ static Evidence run(const std::filesystem::path& root,const std::filesystem::pat
  runner.AttachVideo(graphics,remastered);
  std::cerr<<"video attached"<<std::endl;
  Mk5Scanout screen(irq,m,remastered?&runner.Video():nullptr);
+ const size_t stride=end==4000?125:std::max(23u,(end+127)/128);
+ DiagnosticSchedule(screen,stride,end);
  in.active_di=released;
  in.stop_after_decompression=true;
  TaskBodyResult result;
@@ -83,7 +86,6 @@ static Evidence run(const std::filesystem::path& root,const std::filesystem::pat
  require(result.stop==TaskBodyStop::DecompressorComplete,"original decompression did not complete");
  in.stop_after_decompression=false;in.instruction_budget=10000;
  
- const size_t stride=end==4000?125:std::max(23u,(end+127)/128);
  const bool exact_pcm=end<=12000;
  const auto flush_pcm=[&]{
   const auto& pcm=audio.Pcm();

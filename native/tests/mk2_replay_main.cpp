@@ -61,6 +61,7 @@ public:
 template<class V> std::string Words(const V& values) { Digest d; d.Add(values.data(), values.size() * sizeof(values[0])); return d.Hex(); }
 std::string Raster(const mk2::Scanout& s) {
     std::vector<uint8_t> rgb;
+    rgb.reserve(s.pixels().size() * 3);
     for (uint32_t p : s.pixels()) { rgb.push_back(uint8_t(p >> 16)); rgb.push_back(uint8_t(p >> 8)); rgb.push_back(uint8_t(p)); }
     return Words(rgb);
 }
@@ -70,7 +71,7 @@ struct Route { std::string name; uint64_t end = 0; std::string cmos; std::vector
 struct Heard { Digest dac, speaker, pcm; std::map<uint64_t, std::string> rasters; size_t mutated = 0; };
 struct Point { std::vector<uint8_t> state, audio; Heard heard; };
 struct Node { std::shared_ptr<const Point> at; uint64_t cycle = 0; std::vector<const Route*> routes; };
-struct Shared { mk2::Program program; std::vector<uint8_t> rom; std::vector<uint32_t> boot; std::set<uint64_t> frames; };
+struct Shared { mk2::Program program; std::vector<uint8_t> rom; std::vector<uint32_t> boot; };
 
 class Cabinet {
     const Shared& game_;
@@ -80,6 +81,7 @@ class Cabinet {
     std::unique_ptr<mk2::DcsAudio> pcm_;
     std::optional<mk2::LiveHostContinuation> live_;
     Heard heard_;
+    std::set<uint64_t> frames_;
     std::vector<Row> rows_;
     size_t row_ = 0;
     uint32_t inputs_ = 0xffffffffu;
@@ -87,6 +89,12 @@ public:
     explicit Cabinet(const Shared& game) : game_(game) {}
     bool Booted() const { return bool(live_); }
     uint64_t Cycle() const { return live_->State().ready.cycles; }
+    // Before a fork collect the union for all descendants. Each child inherits the
+    // prefix through Heard and only needs to hash frames requested on its branch.
+    void Samples(const std::vector<const Route*>& routes) {
+        frames_.clear();
+        for (const auto* r : routes) frames_.insert(r->frames.begin(), r->frames.end());
+    }
     void Tape(const Route& r, size_t shared) { rows_.assign(r.rows.begin(), r.rows.begin() + ptrdiff_t(shared)); row_ = 0; inputs_ = 0xffffffffu; }
     void Boot(const std::string& cmos) {
         std::ifstream file(cmos, std::ios::binary);
@@ -104,7 +112,7 @@ public:
         machine_->SetScanlineObserver([this](const auto& edge, const auto& video) {
             const auto before = scanout_->frames();
             scanout_->Line(edge, video);
-            if (scanout_->frames() != before && game_.frames.count(scanout_->frames())) heard_.rasters[scanout_->frames()] = Raster(*scanout_);
+            if (scanout_->frames() != before && frames_.count(scanout_->frames())) heard_.rasters[scanout_->frames()] = Raster(*scanout_);
         });
         mk2::GeneratedBoot generated(game_.program, *machine_, &image, 0xfc7d);
         const auto draw = mk2::DeliverAs<mk2::ValidCmosContinuation>(generated);
@@ -184,6 +192,7 @@ struct Tree {
 
     static uint64_t Left(const Node& n) { uint64_t c = 0; for (const Route* r : n.routes) c = std::max(c, r->end); return c - n.cycle; }
     void Follow(Cabinet& cabinet, Node n) {
+        cabinet.Samples(n.routes);
         if (!n.at || !cabinet.Booted()) { cabinet.Tape(*n.routes[0], 0); cabinet.Boot(n.routes[0]->cmos); }
         if (n.at) cabinet.Load(*n.at);
         while (!n.routes.empty()) {
@@ -211,6 +220,7 @@ struct Tree {
             const auto split = std::stable_partition(n.routes.begin(), n.routes.end(), with);
             other.routes.assign(split, n.routes.end());
             n.routes.erase(split, n.routes.end());
+            cabinet.Samples(n.routes);
             other.at = cabinet.Save();
             other.cycle = cabinet.Cycle();
             const std::lock_guard<std::mutex> hold(lock);
@@ -244,7 +254,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (argc != 3) throw std::runtime_error("usage: mk2-replay ROM_DIRECTORY SPEC");
         const auto rom = mk2::LoadDcsDataRoms(argv[1]);
-        Shared game{mk2::LoadProgram(argv[1]), {rom.begin(), rom.end()}, {}, {}};
+        Shared game{mk2::LoadProgram(argv[1]), {rom.begin(), rom.end()}, {}};
         const auto boot = mk2::DecodeDcsBoot({rom.begin(), rom.begin() + 0x1000});
         game.boot.assign(boot.begin(), boot.end());
         std::ifstream spec{std::filesystem::path(argv[2])};
@@ -259,7 +269,7 @@ int wmain(int argc, wchar_t** argv) {
             if (key == "workers") ok = bool(row >> workers) && workers;
             else if (key == "route") { routes.emplace_back(); ok = bool(row >> routes.back().name >> routes.back().end >> std::ws) && std::getline(row, routes.back().cmos); }
             else if (routes.empty()) ok = false;
-            else if (key == "frame") { ok = bool(row >> a); routes.back().frames.push_back(a); game.frames.insert(a); }
+            else if (key == "frame") { ok = bool(row >> a); routes.back().frames.push_back(a); }
             else if (key == "input") { ok = bool(row >> a >> b); routes.back().rows.push_back({a, uint32_t(b), 0}); }
             else if (key == "mutate") { ok = bool(row >> a >> b >> c) && b; routes.back().rows.push_back({c * 16, uint32_t(a), uint32_t(b)}); }
             else ok = false;

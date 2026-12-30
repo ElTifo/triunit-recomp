@@ -41,10 +41,10 @@ def tree_spec(receipts, fields, mutations=None, workers=None):
     return spec
 
 
-def mk3(native, receipts, mutations=None):
+def mk3(native, receipts, mutations=None, *, workers=None):
     """One verdict (explore.verdict) per receipt."""
     from tools.mk3 import explore
-    rows = [json.loads(line) for line in native.execute(tree_spec(receipts, native.fields(), mutations), 600).splitlines()]
+    rows = [json.loads(line) for line in native.execute(tree_spec(receipts, native.fields(), mutations, workers), 600).splitlines()]
     runs = {r['route']: r for r in rows if 'route' in r}
     if sorted(runs) != sorted(r['name'] for r in receipts):
         raise RuntimeError('Replay: routes without a result: ' + ' '.join(sorted({r['name'] for r in receipts} - set(runs))))
@@ -65,14 +65,14 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def mk2(captures, mutations=None, timeout=600):
+def mk2(captures, mutations=None, timeout=600, *, workers=None):
     """({name: the route's result, `cpu34` and `sha256` of each file}, build seconds). mutations: {name: (word, xor, cycle)}, seeded faults of the tests."""
     from tools.mk2 import package_native as package
     from tools.quality import run as q
     from tools.setup import mk2 as setup
     setup.inc_dir()
     with q.scratch_tree() as (scratch, cleanup):
-        env, exe, spec = {'PATH': str(q.DEFAULT_CC.parent) + os.pathsep + os.environ['PATH']}, scratch / 'mk2-replay.exe', [f'workers {os.cpu_count() or 1}']
+        env, exe, spec = {'PATH': str(q.DEFAULT_CC.parent) + os.pathsep + os.environ['PATH']}, scratch / 'mk2-replay.exe', [f'workers {workers or os.cpu_count() or 1}']
         built = q.command([q.DEFAULT_CC, *package.FLAGS, ROOT / 'native/tests/mk2_replay_main.cpp',
                            *[ROOT / p for p in package.SOURCES if p != 'native/mk2/mk2_native_check.cpp'], *package.LIBRARIES, '-o', exe],
                           scratch, cwd=ROOT, env=env, timeout=timeout)
@@ -123,7 +123,7 @@ def main_mk2(args, parser):
     chosen = {n: c for n, c in captures.items() if picked(n) and (args.pin or n in expected)}
     if not chosen:
         parser.error('No route of these has an expectation in ' + str(MK2_EXPECTED))
-    rows, built = mk2(chosen)
+    rows, built = mk2(chosen, workers=args.workers)
     got = {n: digest(r) for n, r in rows.items()}
     if args.pin:
         proved = original_digests(args.pin)
@@ -144,15 +144,19 @@ def main():
     parser.add_argument('--long', action='store_true', help='the routes the battery leaves out')
     parser.add_argument('--names', nargs='+')
     parser.add_argument('--pin', nargs='+', type=Path, help='mk2: reports of tools/mk2/replay.py --original that approve the routes')
+    parser.add_argument('--workers', type=int, help='parallel routes (MK1 runs two presentations per route)')
     parser.add_argument('--low', action='store_true', help='Windows: take only the processor time that the other proofs leave')
     args = parser.parse_args()
+    if args.workers is not None and not 1 <= args.workers <= (os.cpu_count() or 1):
+        parser.error('--workers must be between one and the number of logical processors')
     if args.low and not ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000):   # BELOW_NORMAL; its children inherit it
         raise ctypes.WinError()
     if args.pin and args.game != 'mk2':
         parser.error('--pin is for mk2')
     if args.game == 'mk1':
         from tools.mk1 import routes
-        return routes.main(args.names or [])
+        options = ['--workers', str(args.workers)] if args.workers else []
+        return routes.main((args.names or []) + options)
     if args.game == 'mk2':
         return main_mk2(args, parser)
     from tools.mk3 import explore, replay
@@ -167,7 +171,7 @@ def main():
     started = time.perf_counter()
     with replay.Native(profile='game') as native:
         built = time.perf_counter() - started
-        rows = mk3(native, chosen)
+        rows = mk3(native, chosen, workers=args.workers)
     failed = [r for r in rows if not r['passed'] or r['recapture_needed']]
     print(json.dumps(dict(game=args.game, passed=not failed, routes=len(rows), failed=failed,
                           first_executions_changed=[r['name'] for r in rows if r['first_executions_changed']],

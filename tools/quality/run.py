@@ -939,19 +939,27 @@ def full(scratch, selftest=False):
     faults those proofs must catch and the MK3 generator's kept units, for a change in a harness or in that generator."""
     from concurrent.futures import ThreadPoolExecutor
     proof = ROOT / "tools/quality/replay_check.py"
-    # MK1 and MK2 have the long single roads; MK3 divides well and fills the processors they leave.
-    jobs = [("mk2-routes", [proof, "mk2"]), ("mk1-routes", [proof, "mk1"]), ("mk3-routes", [proof, "mk3", "--low"])]
+    from tools.quality.cpp_build import available_memory
+    # Each MK1 tape already runs two presentations. Keep both branching replays
+    # at normal priority so neither build waits for the other games to finish.
+    cores = os.cpu_count() or 1
+    jobs = [("mk2-routes", [proof, "mk2", "--workers", str(max(1, cores * 5 // 8))]),
+            ("mk1-routes", [proof, "mk1", "--workers", str(max(1, min(3, cores // 4)))]),
+            ("mk3-routes", [proof, "mk3", "--workers", str(max(1, cores // 2))])]
     if selftest:
         jobs = [*((f"seeded-faults-{n}", [ROOT / "tools/quality/test_replay_check.py", *names]) for n, names in
                   enumerate(test_groups(ROOT / "tools/quality/test_replay_check.py", 5), 1)),
                 ("mk3-kept-units", [ROOT / "tools/mk3/test_kept_units.py"])]
+    # Share one compiler memory budget across child processes.
+    build_memory = max(1, int(available_memory() * 0.8) // len(jobs))
     started = time.perf_counter()
 
     def run(job):
         name, arguments = job
         own = scratch / name
         own.mkdir()
-        result = command([sys.executable, "-B", *arguments], own, timeout=2 * FULL_LIMIT, env={"TRIUNIT_OWNER": name})
+        result = command([sys.executable, "-B", *arguments], own, timeout=2 * FULL_LIMIT,
+                         env={"TRIUNIT_OWNER": name, "TRIUNIT_BUILD_MEMORY": str(build_memory)})
         text = result["stdout"].replace("\r\n", "\n")
         try:
             missing = json.loads(text[text.index("{\n"):]).get("not_checked", "")

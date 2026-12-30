@@ -36,15 +36,27 @@ def tap_source():
     cpp=(ROOT/'native/src/mk5_scanout.cpp').read_text()
     marker='Mk5Scanout::Mk5Scanout('
     if cpp.count(marker)!=1:raise ValueError('mk5_scanout.cpp constructor marker')
-    cpp=cpp.replace(marker,'''struct DiagnosticRaster{std::vector<uint32_t> work,complete;};
+    cpp=cpp.replace(marker,'''struct DiagnosticRaster{
+    std::vector<uint32_t> work,complete;
+    uint64_t stride=1,end=0,frame=0;
+    bool sampled(uint64_t n)const{return n%stride==0 || n==end;}
+};
 static thread_local std::map<const Mk5Scanout*,DiagnosticRaster> raw_rasters;   // each presentation runs on its own thread
-const std::vector<uint32_t>& DiagnosticRawRaster(const Mk5Scanout& screen){return raw_rasters.at(&screen).complete;}
+void DiagnosticSchedule(const Mk5Scanout& screen,size_t stride,unsigned end){
+    auto& raw=raw_rasters.at(&screen);raw.stride=stride;raw.end=end;
+}
+const std::vector<uint32_t>& DiagnosticRawRaster(const Mk5Scanout& screen){
+    const auto& raw=raw_rasters.at(&screen);
+    if(raw.frame!=screen.frames())throw std::runtime_error("missing diagnostic raster");
+    return raw.complete;
+}
 '''+marker)
     for marker,insertion in [
-        ('work.resize(width_*height_);','raw_rasters[this]=DiagnosticRaster{std::vector<uint32_t>(work.size()),{}};'),
+        ('work.resize(width_*height_);','raw_rasters[this]=DiagnosticRaster{work,work};'),
         ('void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){','\n    auto& raw=raw_rasters.at(this);'),
-        ('complete.swap(work);','raw.complete=raw.work;'),
-        ('work.at(pixel)=blood?blood:pen_rgb;','raw.work.at(pixel)=expand_rgb(enabled?memory.palette.at(pen&0x7fff):0);')]:
+        ('complete.swap(work);','if(raw.sampled(frames_+1)){raw.complete.swap(raw.work);raw.frame=frames_+1;}'),
+        ('const bool hud_line=hud&&hud.Line(row>>9);','const bool sample_raw=raw.sampled(frames_+1);'),
+        ('work.at(pixel)=blood?blood:pen_rgb;','if(sample_raw)raw.work.at(pixel)=expand_rgb(enabled?memory.palette.at(pen&0x7fff):0);')]:
         if cpp.count(marker)!=1:raise ValueError('mk5_scanout.cpp marker: '+marker)
         cpp=cpp.replace(marker,marker+insertion)
     return cpp
@@ -101,7 +113,8 @@ def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('routes',nargs='*');ap.add_argument('--report',type=Path);ap.add_argument('--workers',type=int,default=max(1,(os.cpu_count() or 2)//2))
     ap.add_argument('--seed',type=Path,help='CMOS image instead of the setup seed (diagnostics; expectations are for the setup seed)')
-    a=ap.parse_args(argv);names=a.routes or list(expected()['routes'])
+    a=ap.parse_args(argv);routes=expected()['routes'];names=a.routes or list(routes)
+    order=sorted(range(len(names)),key=lambda i:-routes[names[i]]['end_frame'])
     from tools.setup import mk1
     mk1.inc_dir();seed=(a.seed or mk1.seed_path()).resolve()
     receipt=dict(schema='mk1-routes/1',passed=False,generated=mk1.files(),seed_sha256=q.sha(seed),cases={})
@@ -112,7 +125,10 @@ def main(argv=None):
                  'MK1_MUSIC_MODE':'original','MK1_GAME_VOLUME':'0','MK1_AUDIO_LATENCY':'safe'}
             exe,seconds=build(scratch);receipt.update(executable_sha256=q.sha(exe),build_seconds=seconds)
             with ThreadPoolExecutor(max_workers=max(1,a.workers)) as pool:
-                for name,row in zip(names,pool.map(lambda n:run(exe,n,scratch,env,seed),names)):
+                # Start long tapes first, but keep the requested order in both reports.
+                pending={i:pool.submit(run,exe,names[i],scratch,env,seed) for i in order}
+                for i,name in enumerate(names):
+                    row=pending[i].result()
                     receipt['cases'][name]=row
                     print(name,'PASS' if row['passed'] else 'FAIL',row['seconds'],row['state_sha256'],flush=True)
         receipt['passed']=all(r['passed'] for r in receipt['cases'].values()) and cleanup.get('exists_after') is False

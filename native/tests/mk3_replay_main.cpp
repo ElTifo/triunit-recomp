@@ -68,10 +68,20 @@ constexpr uint32_t kPixbltRestart = 0x02000000;   // ST.P: a PIXBLT restart re-e
 uint64_t Fnv(uint64_t h, uint32_t v) { return (h ^ v) * 0x100000001b3ull; }
 constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
 // Little-endian 32-bit words of a 16-bit word image (the MAME share bytes read as u32).
-uint64_t HashWords(const uint16_t* w, size_t n) {
-    uint64_t h = kFnvBasis;
-    for (size_t i = 0; i + 1 < n; i += 2) h = Fnv(h, uint32_t(w[i]) | uint32_t(w[i + 1]) << 16);
-    return h;
+uint32_t WordPair(const uint16_t* w) { return uint32_t(w[0]) | uint32_t(w[1]) << 16; }
+// Interleave two independent accumulators, preserving the order of every word in each image.
+template<class A, class B>
+std::pair<uint64_t, uint64_t> HashImages(const A& a, const B& b) {
+    uint64_t x = kFnvBasis, y = kFnvBasis;
+    const size_t common = std::min(a.size(), b.size());
+    size_t i = 0;
+    for (; i + 1 < common; i += 2) {
+        x = Fnv(x, WordPair(a.data() + i));
+        y = Fnv(y, WordPair(b.data() + i));
+    }
+    for (size_t j = i; j + 1 < a.size(); j += 2) x = Fnv(x, WordPair(a.data() + j));
+    for (; i + 1 < b.size(); i += 2) y = Fnv(y, WordPair(b.data() + i));
+    return {x, y};
 }
 
 std::vector<uint8_t> LoadGraphics(const char* list) {   // ROM_LOAD32_BYTE, stride 4, sizes checked (as mk3_cosim_tests.cpp)
@@ -350,8 +360,9 @@ struct Session {
         for (unsigned a = 0; a < 0x4000; ++a) if (DmMapped(a)) dm = Fnv(dm, b.dcs.DebugData(uint16_t(a)));
         for (unsigned a = 0; a < 0x2000; ++a) if (PmMapped(a)) pm = Fnv(pm, b.dcs.DebugProgram(uint16_t(a)));
         for (size_t k = pcm_seen; k < b.dcs.pcm.size(); ++k) { pcm = Fnv(pcm, uint16_t(b.dcs.pcm[k])); nonzero += b.dcs.pcm[k] != 0; }
-        const std::array<uint64_t, 7> hash{HashWords(b.o.ram.data(), b.o.ram.size()), HashWords(b.o.cmos.data(), b.o.cmos.size()),
-            HashWords(b.o.palette.data(), b.o.palette.size()), HashWords(b.o.vram.data(), b.o.vram.size()), dm, pm, pcm};
+        const auto [ram, vram] = HashImages(b.o.ram, b.o.vram);
+        const auto [cmos, palette] = HashImages(b.o.cmos, b.o.palette);
+        const std::array<uint64_t, 7> hash{ram, cmos, palette, vram, dm, pm, pcm};
         if (!spec.digest.empty()) { Digest(b, at, hash); pcm_seen = b.dcs.pcm.size(); return; }
         Put(out, "{\"spec\":%s,\"cycle\":%llu,\"pc\":%u,\"status\":%u,\"instructions\":%llu,\"registers\":[", at,
             (unsigned long long)b.Cycles(), s.pc, s.status, (unsigned long long)s.instructions);
@@ -380,9 +391,7 @@ struct Session {
     void Finish(mk3::Board& b, const std::string& frontier);
 };
 // digest: the one line of a run that ended, what tools/mk3/explore.py verdict compares with the receipt.
-void FinishDigest(mk3::Board& b, Session& z, const std::string& name, const std::string& frontier, std::string& out) {
-    z.Emit(b, "\"end\"");
-    if (z.records % 64) z.Link();
+void PrintDigest(const mk3::Board& b, const Session& z, const std::string& name, const std::string& frontier, std::string& out) {
     Put(&out, "{\"route\":\"%s\",\"records\":%zu,\"end_cycle\":%llu,\"frontier\":\"%s\",\"links\":[", name.c_str(), z.records, (unsigned long long)b.Cycles(), frontier.c_str());
     for (size_t k = 0; k < z.links.size(); ++k) Put(&out, "%s\"%s\"", k ? "," : "", z.links[k].c_str());
     Put(&out, "],\"regions\":{");
@@ -569,10 +578,12 @@ struct Tree {
         return z.forked ? "" : frontier;
     }
     void Print(Node& n, const std::string& frontier) {   // more than one route here: all of them ended before they differ
+        auto& z = n.at->session;
+        z.Emit(n.at->board, "\"end\"");
+        if (z.records % 64) z.Link();
         for (const Route* r : n.routes) {
-            Snapshot copy{n.at->board, n.at->session, 0};
             std::string line;
-            FinishDigest(copy.board, copy.session, r->name, frontier, line);
+            PrintDigest(n.at->board, z, r->name, frontier, line);
             const std::lock_guard<std::mutex> hold(lock);
             std::fwrite(line.data(), 1, line.size(), stdout);
             std::fflush(stdout);
