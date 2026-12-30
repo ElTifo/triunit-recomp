@@ -354,7 +354,7 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
            secret_actor()==mk5secret::Green)v=mk5secret::Base+1;
         if(pc==0xffd995f0 && width==32 && (a==0xffd99c30 || a==0xffd99ed0) && secret_actor()==mk5secret::Green)
             v=read(pc,a+32,width,sign); // the two otherwise empty button entries
-        if(a>=0xff800000u)v=secrets->data(pc,a,width,v,s.a,m.ram,p.bytes);
+        if(a>=0xff800000u)v=secrets->data(pc,a,width,v,s.a,m.ram,p.bytes,s.b[3]);
     }
     if(sign && width<32 && (main_mode || boot_graph || width==8 || (s.status&0x20)) && (v&(1u<<(width-1))))v|=~((1u<<width)-1);
     (void)pc;return v;

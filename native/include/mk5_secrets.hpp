@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <vector>
 #include "mk5_controls.hpp"
+#include "mk5_secret_costume.hpp"
 #include "../launcher/launcher_legal.hpp"
 
 // Remastered only. The arcade's seven IDs still index all of its fighter tables.
 namespace mk5secret {
-enum Choice : unsigned { Normal, Green, Red };
 constexpr unsigned Base = 4, First = 8;
 constexpr uint32_t Fighter[2] = {0x01051290,0x01051570}, State[2] = {0x01051200,0x010514e0};
 using namespace mk5controls;
@@ -20,46 +20,6 @@ template<class Read> char letter(Choice c,unsigned i,Read byte){
     if(c==Green && i<7)return char(byte(0xffcac920+8*i));
     if(c==Red && i<5)return mklauncher::redFighterName[i];
     return ' ';
-}
-// Portrait and fighter sheets have different indexed palettes. No skin,
-// background or trim colours are chosen by RGB similarity.
-constexpr bool cloth(unsigned i){
-    return i==42 || i==46 || (i>=49 && i<=55) || (i>=57 && i<=59);
-}
-constexpr unsigned dye(Choice pick,unsigned colour){
-    const unsigned bright=colour>>10&31, shine=(colour&31)>>1;
-    return pick==Red ? (bright<<10)|(shine*33) : (bright<<5)|(shine*1025);
-}
-constexpr uint32_t GreenPalette=0xffc83e60,RedPalette=0xffc852b0;
-// Rev 5.0 graphics bit addresses, after bank selection. Only the head
-// components use the costume ramp as bone shading, never the hood in hand.
-constexpr bool skull(uint32_t source){
-    return source==0x15df130 || source==0x15e8de4 || source==0x15efae0;
-}
-constexpr unsigned bone(unsigned pen){
-    switch(pen){
-    case 34:return 15;
-    case 35:return 16;
-    case 36:return 17;
-    case 39:return 18;
-    case 47:return 19;
-    case 60:return 63;
-    default:return pen;
-    }
-}
-// Warm edge pixels share the arm ramp. Only replace isolated flecks
-// surrounded by indexed cloth, using the closest local cloth shade.
-template<class Sample>
-unsigned fabric(unsigned pen,int x,int y,int w,int h,Sample sample){
-    if(pen<28 || pen>33)return pen;
-    unsigned threads=0,skin=0,total=0;
-    for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
-        if((!dx && !dy) || x+dx<0 || y+dy<0 || x+dx>=w || y+dy>=h)continue;
-        const unsigned n=sample(x+dx,y+dy);
-        if(n>=34 && n<63){++threads;total+=n;}
-        else if(n>=20 && n<=33)++skin;
-    }
-    return threads>=4 && skin<=1 ? (total+threads/2)/threads : pen;
 }
 struct Player {
     Choice cursor = Normal, picked = Normal;
@@ -172,7 +132,7 @@ struct Session {
     // View of the authenticated ROM tables used by an unlocked player. The
     // board, original palette slots and input image remain owned by the runner.
     uint32_t data(uint32_t pc,uint32_t a,unsigned width,uint32_t v,const std::array<uint32_t,16>& regs,
-                  const std::vector<uint16_t>& ram,const std::vector<uint8_t>& rom) const {
+                  const std::vector<uint16_t>& ram,const std::vector<uint8_t>& rom,uint32_t b3) const {
         if(width==32 && (a==0xffc83a20 || a==0xffc83b40 || a==0xfff4cf80 || a==0xffc83c80 || a==0xffc83dc0)){
             const auto index=(regs[13]+32-0x01000000u)/16;
             const unsigned id=index<ram.size()?ram[index]:0;
@@ -193,22 +153,34 @@ struct Session {
                 else if(palette==RedPalette)v=(v&~(0xffffu<<bit))|(dye(Red,(v>>bit)&0xffff)<<bit);
             }
         }
-        // Mode 7 never uses the selection's two confirmed ninja palettes.
-        // Give the player cards their own slots so the opponent can stay yellow.
-        if(ram[(0x01051190-0x01000000u)/16]==7 && active()){
-            constexpr unsigned faces[]={0xffdb9d70,0xffdba590};
-            if(width==32 && v==0xffea1510 && (pc==0xffdccbe0 || (pc==0xffdd02c0 && regs[6]==0x75))){
+        // The ladder and Test Your Might can reuse the two selection palette
+        // slots. Keep the base costume separate even in a two-player challenge.
+        constexpr unsigned slots[]={0xffdb9d70,0xffdba590};
+        const unsigned mode=ram[(0x01051190-0x01000000u)/16];
+        if((mode==7 || mode==9) && active()){
+            if(mode==7 && width==32 && v==0xffea1510 && (pc==0xffdccbe0 || (pc==0xffdd02c0 && regs[6]==0x75))){
                 const unsigned player=pc==0xffdccbe0 ? unsigned(regs[2]>200) : unsigned(!side[0].picked);
                 const auto pick=side[player].picked;
-                if(pick)v=faces[pick-1];
+                if(pick)v=slots[pick-1];
             }
-            for(unsigned k=0;k<2;++k)if((width==16 || width==32) && a>faces[k] && a+width<=faces[k]+65*16){
+            // FFDBB930 / FFDBBF20 set B3 to the side before building the
+            // multipart actor. Only its costume descriptor uses this pointer.
+            if(mode==9 && pc==0xffc83250 && width==32 && a==0xfff9cf00 && b3<2 && side[b3].picked)
+                v=slots[side[b3].picked-1];
+            for(unsigned k=0;k<2;++k)if((width==16 || width==32) && a>=slots[k]+16 && a<=slots[k]+65*16-width){
                 v=0;
                 for(unsigned bit=0;bit<width;bit+=16){
-                    const unsigned pen=(a+bit-faces[k])/16-1;
-                    const unsigned off=(0xffea1510-0xff800000u)/8+2*(pen+1);
-                    const unsigned c=rom[off]|(unsigned(rom[off+1])<<8);
-                    v|=(cloth(pen)?dye(k?Red:Green,c):c)<<bit;
+                    const unsigned pen=(a+bit-slots[k])/16-1;
+                    const auto colour=[&](uint32_t palette){
+                        const unsigned off=(palette-0xff800000u)/8+2*(pen+1);
+                        return rom[off]|(unsigned(rom[off+1])<<8);
+                    };
+                    const auto pick=k?Red:Green;
+                    if(mode==9)v|=mightDye(pick,colour(0xffea50d0),colour(0xffea54e0))<<bit;
+                    else{
+                        const auto c=colour(0xffea1510);
+                        v|=(cloth(pen)?dye(pick,c):c)<<bit;
+                    }
                 }
             }
         }

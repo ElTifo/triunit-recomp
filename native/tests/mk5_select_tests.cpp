@@ -174,7 +174,35 @@ int main() try {
         for(unsigned p=0;p<2;++p)game.input(p,4,4,Base,0);
         view.state={2,2};Secrets(view,game);
         verify(view.cell[8]==kPicked && view.cell[9]==kPicked && game.visible(0)==Green && game.visible(1)==Red,"independent choices");
-        game.input(0,1,0,Base,0);
+        {
+            std::vector<uint16_t> ram(0x5200);
+            auto& mode=ram[(0x1051190-0x1000000)/16];
+            mode=9;
+            std::vector<uint8_t> rom(1<<20);
+            const auto put=[&](uint32_t address,unsigned c){
+                const auto i=(address-0xff800000u)/8;
+                rom.at(i)=uint8_t(c);rom.at(i+1)=uint8_t(c>>8);
+            };
+            constexpr unsigned gold=0x7e83,neutral=0x4210;
+            put(0xffea50e0,gold);put(0xffea50f0,neutral);
+            put(0xffea54f0,neutral);
+            const auto read=[&](unsigned player,uint32_t address,unsigned width=32){
+                return game.data(0xffc83250,address,width,0xffea50d0,{},ram,rom,player);
+            };
+            const auto left=read(0,0xfff9cf00),right=read(1,0xfff9cf00);
+            verify(left!=right && left!=0xffea50d0 && right!=0xffea50d0,"challenge palettes are per contestant");
+            verify(read(0,left+16)==(neutral<<16|0x0fe3) && read(1,right+16)==(neutral<<16|0x7c63),"challenge fabric and shared trim");
+            verify(read(1,right+16,16)==0x7c63 && read(0,left+32,16)==neutral,"single challenge colour reads");
+            verify(read(0,0xfff9ce80)==0xffea50d0 && read(1,0xfff9cf80)==0xffea50d0,"other sheets are untouched");
+            mode=2;
+            verify(read(0,0xfff9cf00)==0xffea50d0,"only during the challenge");
+            mode=9;
+            std::swap(game.side[0],game.side[1]);
+            verify(read(0,0xfff9cf00)==right && read(1,0xfff9cf00)==left,"costumes follow players when reversed");
+            std::swap(game.side[0],game.side[1]);
+            game.input(0,1,0,Base,0);
+            verify(read(0,0xfff9cf00)==0xffea50d0 && read(1,0xfff9cf00)==right,"a regular costume can share the challenge");
+        }
         verify(game.visible(0)==Normal && game.unlocked==3 && Session{}.unlocked==0,"only the session retains unlocks");
         // Every entry, every single wrong button, both controllers. No clock-based shortcut.
         for(unsigned p=0;p<2;++p)for(unsigned from:{0u,2u,4u,6u}){
