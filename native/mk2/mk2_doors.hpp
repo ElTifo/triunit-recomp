@@ -5,7 +5,7 @@
 // columns the arcade shows of it, with the finished screen's soft side behind it, over the fight as it stood before them.
 // Presentation alone: nothing of the game is read or changed but the pens shown.
 #include "../include/mk5_draw_record.hpp"
-#include "../include/mk5_fighter_bicubic.hpp"
+#include "../include/mk5_fighter_frame.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <vector>

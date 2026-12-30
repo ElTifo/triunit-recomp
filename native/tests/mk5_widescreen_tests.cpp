@@ -22,6 +22,7 @@
 // covers at least (the edge coverage table). Inputs: the tape (tools/mk1/tapes, rendered by the caller), the setup's seed.
 #include "mk5_task_body.hpp"
 #include "mk5_scanout.hpp"
+#include "mk5_fighter_bicubic.hpp"
 #include "mk5_live_video.hpp"
 #include "mk5_audio.hpp"
 #include "mk5_audio_link.hpp"

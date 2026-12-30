@@ -1,5 +1,5 @@
 #pragma once
-#include "mk5_fighter_bicubic.hpp"
+#include "mk5_fighter_frame.hpp"
 #include <map>
 #include <utility>
 #include <type_traits>

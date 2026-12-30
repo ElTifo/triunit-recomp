@@ -5,6 +5,7 @@
 #pragma once
 #include "mk3_dma.hpp"
 #include "mk3_scanout.hpp"
+#include "../include/mk5_fighter_bicubic.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include <cstdio>
 #include <functional>

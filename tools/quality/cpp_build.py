@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import shutil
+import subprocess
 import sys
 import time
 import urllib.request
@@ -199,6 +200,28 @@ def failed(message, timed_out=False):
 PROGRAMS = {}   # what `g++ -print-prog-name` answered, by compiler bytes and PATH
 
 
+def cached_compile(command, tool, args, cwd, deadline):
+    """Serialize competing fills, even from separate test processes. Each still calls ccache to validate its inputs."""
+    if sys.platform != 'win32':
+        return command([tool, *args], cwd=cwd)
+    import _winapi
+    if not hasattr(_winapi, 'CreateMutexW'):
+        return command([tool, *args], cwd=cwd)
+    # Everything through the source name, without the test's private -o path.
+    key = hashlib.sha256(os.fsencode(subprocess.list2cmdline([cwd, *args[:-2]]))).hexdigest()
+    mutex = _winapi.CreateMutexW(0, False, 'Local\\TriUnitBuild-' + key)
+    try:
+        wait = _winapi.WaitForSingleObject(mutex, max(0, int((deadline - time.perf_counter()) * 1000)))
+        if wait == _winapi.WAIT_TIMEOUT:
+            return failed('Shared compilation deadline expired', True)
+        try:
+            return command([tool, *args], cwd=cwd)
+        finally:
+            _winapi.ReleaseMutex(mutex)
+    finally:
+        _winapi.CloseHandle(mutex)
+
+
 def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None,
           timeout=240, workers=None, use_cache=None, cache_directory=CACHE_DIRECTORY,
           compile_from_scratch=False):
@@ -322,7 +345,8 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                 with memory(max(UNIT_MEMORY, int(weights[number] * BYTES_MEMORY))):
                     if stop:
                         return {'passed': False, 'skipped': True, 'source': str(source), 'stdout': ''}, output
-                    execution = command(([tool] if enabled else []) + args, cwd=scratch if local else q.ROOT)
+                    cwd = scratch if local else q.ROOT
+                    execution = cached_compile(command, tool, args, cwd, deadline) if enabled else command(args, cwd=cwd)
                 execution['source'] = str(source)
                 execution['object_bytes'] = output.stat().st_size if output.is_file() else 0
                 if not execution['passed']:

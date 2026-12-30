@@ -91,6 +91,24 @@ class CppBuildTests(unittest.TestCase):
         self.assertLessEqual(second['compiler_cache']['bytes'], 64000000)
         self.assertFalse(list(self.scratch.rglob('*.o')))
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows concurrent builds')
+    def test_concurrent_builds_compile_each_cold_unit_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import _winapi
+        if not hasattr(_winapi, 'CreateMutexW'):
+            self.skipTest('no Windows mutex API in this Python')
+        # Initialize ownership before starting workers. Both units still have cold keys.
+        setup, _ = self.build(name='setup', flags=[*self.flags, '-O0'], cached=True)
+        self.assertTrue(setup['passed'], setup['stdout'])
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            builds = list(pool.map(lambda n: self.build(name='app'+str(n), cached=True), range(3)))
+        for result, exe in builds:
+            self.assertTrue(result['passed'], result['stdout'])
+            self.assertEqual(self.output(exe), '42')
+        self.assertEqual(sum(r['compiler_cache']['misses'] for r, _ in builds), 2)
+        self.assertEqual(sum(r['compiler_cache']['hits'] for r, _ in builds), 4)
+        self.assertFalse(list(self.scratch.rglob('*.o')))
+
     def test_recreated_generated_unit_hits_the_shared_cache(self):
         if builder.ccache_tool() is None if q.SYSTEM != 'windows' else not builder.CCACHE.is_file():
             self.skipTest('Pinned compiler cache executable unavailable')

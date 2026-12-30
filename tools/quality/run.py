@@ -612,7 +612,7 @@ CASE_MEMORY, SCRIPT_MEMORY = 600 << 20, 1 << 30   # one unit; a script's build
 CLOSURE_MEMORY = 2 * CASE_MEMORY   # a whole-program build, two units at a time: 93 s with a cold cache (22/12), the tests give it 240
 # The longest scripts by the clock (22/12, side by side), in the order they start: none is left for the end. A split script's
 # part goes by its own title. The light ones (PYTHON_ONLY) go before the other whole-program ones, or the first minute has idle cores.
-LONGEST = ("mk2-test_valid_cmos_startup-1", "test_executor.py", "test_profile_session.py", "test_live_suspend.py",
+LONGEST = ("test_live_suspend.py", "mk2-test_valid_cmos_startup-1", "test_executor.py", "test_profile_session.py",
            "mk2-test_save_state-1", "mk2-test_save_state-5", "test_valid_host_edges.py",
            "test_valid_cmos_draw_generator.py", "test_host_runtime.py", "test_reference.py",
            "mk2-test_valid_cmos_startup-4", "test_first_fight_ops.py",

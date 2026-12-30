@@ -1,5 +1,4 @@
 """Genuine valid-CMOS dynamic edges and conservative ROM closure, without new runtime decoding."""
-from copy import deepcopy
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -11,49 +10,60 @@ class ValidHostEdgeTests(unittest.TestCase):
     def test_exact_generated_dispatch_and_counterfactual_rejection(self):
         rom=shared.load_program(shared.ROOT/'roms/mk2')
         import json
-        data=json.loads(host.PATH.read_text(encoding='utf8'))
+        manifest_text=host.PATH.read_text(encoding='utf8')
+        def fresh():return json.loads(manifest_text)
+        data=fresh()
         base=fight.generate(rom)
         self.assertEqual(base,(__import__('tools.setup.mk2',fromlist=['inc_dir']).inc_dir()/'mk2_first_fight.inc').read_text(encoding='utf8'))
         host.validate(rom,fight.PCS,fight.SUCCESSORS)
         with self.assertRaisesRegex(ValueError,'base dispatch case text changed'):
             host.apply(rom,base,fight.PCS,fight.SUCCESSORS)
         self.assertEqual((len(set(fight.PCS)|{int(pc,16)for pc in data['nodes']}),len(fight.STATIC_CFG_FRONTIERS)+sum(bool(v['frontier_sha256'])for v in data['nodes'].values())-len(data.get('replaced_base_frontiers',[]))),(10356,60))
-        cases=[]
-        bad=deepcopy(data);bad['base_seed_sha256']='0'*64;cases.append(('base_seed',rom,base,bad))
-        cases.append(('base_case_drift',rom,base.replace('o.Finish(','o.Finish( ',1),data))
-        image=bytearray(rom);image[(0xff8ea450-0xff800000)//8]^=1;cases.append(('changed_ROM_word',bytes(image),base,data))
-        bad=deepcopy(data);bad['measured_edges'][0]['new_targets']=['ff9b6840'];cases.append(('unknown_edge',rom,base,bad))
-        bad=deepcopy(data);bad['measured_edges'][1]['contexts'][0]['stack_step']-=32;cases.append(('return_stack',rom,base,bad))
-        bad=deepcopy(data);bad['measured_edges'][1]['contexts'][0]['cost']+=1;cases.append(('return_cycles',rom,base,bad))
-        bad=deepcopy(data);bad['measured_edges'][1]['old_targets'].pop();cases.append(('old_target_removed',rom,base,bad))
-        bad=deepcopy(data);pc=next(k for k,v in bad['nodes'].items()if v['direct_successors']);bad['nodes'][pc]['direct_successors']=['ff9b6840'];cases.append(('invented_direct_target',rom,base,bad))
-        bad=deepcopy(data);bad['inferred_call_continuations']=True;cases.append(('inferred_continuation',rom,base,bad))
+        # Reuse decoded rows only for this immutable image. decode still authenticates
+        # every input and checks every requested PC. Mutated ROMs get no cache.
+        decode,rows=host.decode,{}
+        def decode_case(image,pcs):
+            return decode(image,pcs,cache=rows if image is rom else None)
+        def check(label,image,source,manifest):
+            with self.subTest(case=label),patch.object(host,'decode',decode_case),self.assertRaises(ValueError):
+                if label=='base_case_drift':host.apply(image,source,fight.PCS,fight.SUCCESSORS,manifest)
+                else:host.validate(image,fight.PCS,fight.SUCCESSORS,manifest)
+
+        bad=fresh();bad['base_seed_sha256']='0'*64;check('base_seed',rom,base,bad)
+        check('base_case_drift',rom,base.replace('o.Finish(','o.Finish( ',1),data)
+        image=bytearray(rom);image[(0xff8ea450-0xff800000)//8]^=1;check('changed_ROM_word',bytes(image),base,data)
+        bad=fresh();bad['measured_edges'][0]['new_targets']=['ff9b6840'];check('unknown_edge',rom,base,bad)
+        bad=fresh();bad['measured_edges'][1]['contexts'][0]['stack_step']-=32;check('return_stack',rom,base,bad)
+        bad=fresh();bad['measured_edges'][1]['contexts'][0]['cost']+=1;check('return_cycles',rom,base,bad)
+        bad=fresh();bad['measured_edges'][1]['old_targets'].pop();check('old_target_removed',rom,base,bad)
+        bad=fresh();pc=next(k for k,v in bad['nodes'].items()if v['direct_successors']);bad['nodes'][pc]['direct_successors']=['ff9b6840'];check('invented_direct_target',rom,base,bad)
+        bad=fresh();bad['inferred_call_continuations']=True;check('inferred_continuation',rom,base,bad)
         def first(d,kind):return next(e for e in d['measured_edges']if e['kind']==kind)
-        bad=deepcopy(data);first(bad,'CALL')['contexts'][0]['target']='ff9b6840';cases.append(('call_unobserved_target',rom,base,bad))
-        bad=deepcopy(data);first(bad,'CALL')['contexts'][0]['cost']+=1;cases.append(('call_cost',rom,base,bad))
-        bad=deepcopy(data);first(bad,'CALL')['contexts'][0]['stack_step']+=32;cases.append(('call_stack',rom,base,bad))
-        bad=deepcopy(data);first(bad,'EXGPC')['contexts'][0]['after_cpu34_sha256']='0';cases.append(('exchange_digest',rom,base,bad))
-        bad=deepcopy(data);first(bad,'EXGPC')['contexts'][0]['cost']+=1;cases.append(('exchange_cost',rom,base,bad))
-        bad=deepcopy(data);first(bad,'EXGPC')['register']=6;cases.append(('exchange_register',rom,base,bad))
-        bad=deepcopy(data);bad['replaced_base_frontiers']=[];cases.append(('missing_frontier_provenance',rom,base,bad))
+        bad=fresh();first(bad,'CALL')['contexts'][0]['target']='ff9b6840';check('call_unobserved_target',rom,base,bad)
+        bad=fresh();first(bad,'CALL')['contexts'][0]['cost']+=1;check('call_cost',rom,base,bad)
+        bad=fresh();first(bad,'CALL')['contexts'][0]['stack_step']+=32;check('call_stack',rom,base,bad)
+        bad=fresh();first(bad,'EXGPC')['contexts'][0]['after_cpu34_sha256']='0';check('exchange_digest',rom,base,bad)
+        bad=fresh();first(bad,'EXGPC')['contexts'][0]['cost']+=1;check('exchange_cost',rom,base,bad)
+        bad=fresh();first(bad,'EXGPC')['register']=6;check('exchange_register',rom,base,bad)
+        bad=fresh();bad['replaced_base_frontiers']=[];check('missing_frontier_provenance',rom,base,bad)
         def neutral(d):return next(e for e in d['measured_edges']if e['source']=='ff840a40')
-        bad=deepcopy(data);neutral(bad)['new_targets']=['ff800000'];cases.append(('neutral_unknown',rom,base,bad))
-        bad=deepcopy(data);neutral(bad)['contexts'][0]['stack_step']=32;cases.append(('neutral_stack',rom,base,bad))
-        bad=deepcopy(data);neutral(bad)['contexts'][0]['before_cpu34_sha256']='0'*63;cases.append(('neutral_digest',rom,base,bad))
-        bad=deepcopy(data);neutral(bad)['contexts'][0]['cost']+=1;cases.append(('neutral_cost',rom,base,bad))
-        bad=deepcopy(data);neutral(bad)['old_targets'].pop();cases.append(('neutral_old_target',rom,base,bad))
-        bad=deepcopy(data);neutral(bad)['register']=0;cases.append(('neutral_register',rom,base,bad))
-        image=bytearray(rom);image[(0xff840a40-0xff800000)//8]^=1;cases.append(('neutral_opcode',bytes(image),base,data))
+        bad=fresh();neutral(bad)['new_targets']=['ff800000'];check('neutral_unknown',rom,base,bad)
+        bad=fresh();neutral(bad)['contexts'][0]['stack_step']=32;check('neutral_stack',rom,base,bad)
+        bad=fresh();neutral(bad)['contexts'][0]['before_cpu34_sha256']='0'*63;check('neutral_digest',rom,base,bad)
+        bad=fresh();neutral(bad)['contexts'][0]['cost']+=1;check('neutral_cost',rom,base,bad)
+        bad=fresh();neutral(bad)['old_targets'].pop();check('neutral_old_target',rom,base,bad)
+        bad=fresh();neutral(bad)['register']=0;check('neutral_register',rom,base,bad)
+        image=bytearray(rom);image[(0xff840a40-0xff800000)//8]^=1;check('neutral_opcode',bytes(image),base,data)
         def neutral119(d):return next(e for e in d['measured_edges']if e['source']=='ff80de00')
-        bad=deepcopy(data);e=neutral119(bad);e['new_targets'][e['new_targets'].index('ff9b0e50')]='ff800000';cases.append(('neutral119_unknown',rom,base,bad))
-        bad=deepcopy(data);neutral119(bad)['contexts'][-1]['target']='ff800000';cases.append(('neutral119_target',rom,base,bad))
-        bad=deepcopy(data);neutral119(bad)['contexts'][-1]['extra']=0;cases.append(('neutral119_extra_field',rom,base,bad))
-        bad=deepcopy(data);neutral119(bad)['contexts'][-1]['cost']+=1;cases.append(('neutral119_cost',rom,base,bad))
-        bad=deepcopy(data);neutral119(bad)['old_targets'].pop();cases.append(('neutral119_old_target',rom,base,bad))
-        bad=deepcopy(data);neutral119(bad)['register']=0;cases.append(('neutral119_register',rom,base,bad))
-        image=bytearray(rom);image[(0xff80de00-0xff800000)//8]^=1;cases.append(('neutral119_opcode',bytes(image),base,data))
+        bad=fresh();e=neutral119(bad);e['new_targets'][e['new_targets'].index('ff9b0e50')]='ff800000';check('neutral119_unknown',rom,base,bad)
+        bad=fresh();neutral119(bad)['contexts'][-1]['target']='ff800000';check('neutral119_target',rom,base,bad)
+        bad=fresh();neutral119(bad)['contexts'][-1]['extra']=0;check('neutral119_extra_field',rom,base,bad)
+        bad=fresh();neutral119(bad)['contexts'][-1]['cost']+=1;check('neutral119_cost',rom,base,bad)
+        bad=fresh();neutral119(bad)['old_targets'].pop();check('neutral119_old_target',rom,base,bad)
+        bad=fresh();neutral119(bad)['register']=0;check('neutral119_register',rom,base,bad)
+        image=bytearray(rom);image[(0xff80de00-0xff800000)//8]^=1;check('neutral119_opcode',bytes(image),base,data)
         def bad(label,change):
-         d=deepcopy(data);change(d);cases.append((label,rom,base,d))
+         d=fresh();change(d);check(label,rom,base,d)
         def basejump(d):return next(e for e in d['measured_edges']if e['source']=='ff836e10')
         def origin(d):return d['base_frontier_jumps']['ff836e10']
         bad('base_jump_missing_declaration',lambda d:d.update(base_frontier_jumps={}))
@@ -80,11 +90,7 @@ class ValidHostEdgeTests(unittest.TestCase):
         bad('base_jump_unadmitted_CALL',lambda d:form(d,'CALL'))
         bad('base_jump_unadmitted_EXGPC',lambda d:form(d,'EXGPC'))
         bad('base_jump_unadmitted_JUMP_A7',lambda d:form(d,'JUMP'))
-        image=bytearray(rom);image[(0xff836e10-0xff800000)//8]^=1;cases.append(('base_jump_changed_original_word',bytes(image),base,data))
-        for label,image,source,manifest in cases:
-            with self.subTest(case=label),self.assertRaises(ValueError):
-                if label=='base_case_drift':host.apply(image,source,fight.PCS,fight.SUCCESSORS,manifest)
-                else:host.validate(image,fight.PCS,fight.SUCCESSORS,manifest)
+        image=bytearray(rom);image[(0xff836e10-0xff800000)//8]^=1;check('base_jump_changed_original_word',bytes(image),base,data)
 
     def test_raw_capture_relations_reject_every_changed_register_stack_or_cost(self):
         # Synthetic rows (sentinels, no observed value) exercise the checks a local oracle capture passes through.
