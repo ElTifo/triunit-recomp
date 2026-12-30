@@ -238,6 +238,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     machine->SetScanlineObserver([&](const auto& edge,const auto& live_video) {
         const auto before=scanout.frames();scanout.Line(edge,live_video);
         if (scanout.frames()==before) return;
+        if(music)music->Weather(scanout.storm,scanout.frames());
         if(wide_debug){
             const auto& w=scanout.wide_pixels();const unsigned n=mk2::Scanout::kWideWidth,width=scanout.width(),margin=(n-width)/2;
             uint64_t all=0xcbf29ce484222325ull,centre=all,plain=all;

@@ -6,6 +6,7 @@
 #include "mk5_wide.hpp"
 #include "mk5_projectiles.hpp"
 #include "mk5_art.hpp"
+#include "mk5_storm.hpp"
 #include "mk5_hud_pens.hpp"
 #include <filesystem>
 class Mk5LiveVideo;
@@ -14,6 +15,7 @@ class Mk5LiveVideo;
 class Mk5Scanout {
     Mk5IrqController& irq;const Mk5MemoryBuffers& memory;
     const Mk5LiveVideo* presentation;
+    mk5storm::Storm storm;
     unsigned width_=0,height_=0,rows_=0;uint64_t frames_=0,last_frame_quanta_=0;
     bool collecting=false;
     bool scenery_visible=false;
@@ -80,6 +82,9 @@ class Mk5Scanout {
     void Composed()const{if(wide_stale){wide_stale=false;ComposeWide();}}
     void line(const Mk5ScanlineEvent&,const std::array<uint16_t,32>&);
     template<class A> friend void Fields(A& a,Mk5Scanout& s){   // save states, the partial frame included
+        if(a.snapshot)a(s.storm.arena,s.storm.next,s.storm.last);
+        else if constexpr(A::reading)s.storm={};
+        if(s.thunder)s.thunder->Snapshot(a);
         a(s.width_,s.height_,s.rows_,s.frames_,s.last_frame_quanta_,s.collecting,s.scenery_visible,s.work,s.complete,
           s.backdrop_work,s.backdrop_complete,s.blood_cover,s.fighter_work,s.fighter_complete,s.blood_shade,s.frame_shade,
           s.fighter_blood,s.look_arena,s.look_sky);
@@ -110,6 +115,7 @@ class Mk5Scanout {
         }
     }
 public:
+    mk5storm::Thunder* thunder=nullptr;
     Mk5Scanout(Mk5IrqController&,const Mk5MemoryBuffers&,const Mk5LiveVideo* presentation=nullptr);
     ~Mk5Scanout(){irq.ClearScanlineObserver();}
     Mk5Scanout(const Mk5Scanout&)=delete;

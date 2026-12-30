@@ -121,6 +121,7 @@ struct RemasteredAudio::Impl {
     DcsFloatAudio gain_audio;   // an envelope, not sound: the reference kernel does not ring on its steps
     mk5audio::StudioMaster studio{mk5audio::StudioSettings::Mk2()};   // the board's whole mix, or its effects under the user's music
     RemasteredMix mix;
+    mk5storm::Thunder thunder;
     mk5audio::AudioConsumer consumer;
     std::array<uint64_t,32768> tags{};
     uint64_t last_tag=0,position=0,starts=0,output=0;
@@ -136,6 +137,10 @@ struct RemasteredAudio::Impl {
         tracks=customaudio::LoadSlots(directory,std::vector<std::string>(music_slots.begin(),music_slots.end()),
                                       std::vector<bool>(music_slots.size(),true));
         fingerprint=Fingerprint(tracks);
+        if(!directory.empty()){
+            thunder.sky=customaudio::ReadWav(directory/"abismo.wav");
+            thunder.forest=customaudio::ReadWav(directory/"mata.wav");
+        }
     }
     // A cue whose slot has no usable user file keeps the arcade's own music (the full DCS signal).
     const customaudio::Track* Track(uint64_t tag) const {
@@ -172,6 +177,9 @@ struct RemasteredAudio::Impl {
 RemasteredAudio::RemasteredAudio(AdspBoot& dsp,const std::filesystem::path& path,mk5audio::AudioConsumer out)
     :impl_(std::make_unique<Impl>(dsp,path,std::move(out))){}
 RemasteredAudio::~RemasteredAudio()=default;
+void RemasteredAudio::Weather(const mk5storm::Storm& storm,uint64_t frame){
+    impl_->thunder.Frame(storm,frame);
+}
 void RemasteredAudio::Feed(uint64_t first,const float* samples,size_t count){
     auto& s=*impl_;
     if(first!=s.original.SourceSamples() || count>512 || (count&&!samples))throw std::invalid_argument("remastered DCS source discontinuity");
@@ -212,6 +220,7 @@ void RemasteredAudio::Feed(uint64_t first,const float* samples,size_t count){
             // The full DCS signal can still carry the old music in its overlap buffer.
             if(!tag)original+=(s.effects_pcm[n]-original)*weight;
         }
+        s.thunder.Mix(release);
         const auto stereo=s.mix.Render(s.studio.Process(original),music,s.music_gain,release);
         std::copy(stereo.begin(),stereo.end(),out.begin()+n*2);
         ++s.position;++s.output;
@@ -220,6 +229,7 @@ void RemasteredAudio::Feed(uint64_t first,const float* samples,size_t count){
 }
 const std::string& RemasteredAudio::MusicFingerprint()const{return impl_->fingerprint;}
 template<class A,class Impl> static void RemasteredFields(A& a,Impl& s){
+    s.thunder.Snapshot(a);
     a(s.effects,s.original,s.effect_audio,s.gain_audio,s.studio,s.mix,s.tags,s.last_tag,s.position,s.starts,s.output,
       s.cue_gain,s.music_gain,s.release_gain,s.release_position,s.release_remaining);
     // The release tail points into the reloaded tracks: stored as its slot index.

@@ -5,6 +5,24 @@
 #include <iostream>
 #include <limits>
 int main(int argc,char** argv) {try {
+    for(unsigned arena=1;arena<=19;++arena){
+        mk5storm::Storm storm;
+        for(uint64_t start:{1000u,3000u}){
+            if(storm.Frame(start-1,arena,false)>=0)throw std::runtime_error("lightning before fight");
+            unsigned count=0;
+            uint64_t previous=0;
+            for(uint64_t frame=start;frame<start+1450;++frame){
+                const float age=storm.Frame(frame,arena,true);
+                if(age!=0)continue;
+                if(!count && frame!=start+274)throw std::runtime_error("first strike outside the five-second raster");
+                if(count && (frame-previous<383 || frame-previous>601))throw std::runtime_error("thunder spacing");
+                ++count;previous=frame;
+            }
+            if(arena==3 || arena==13 || arena==14){
+                if(count<2 || count>4)throw std::runtime_error("missing or excessive lightning");
+            }else if(count)throw std::runtime_error("thunder outside storm arenas");
+        }
+    }
     const float master=float(std::pow(10.0,mk5audio::master_db::mk2_remastered/20));
     mk2::RemasteredMix linear;
     for(float source:{-.02f,-.01f,0.f,.01f,.02f}){
@@ -76,6 +94,31 @@ int main(int argc,char** argv) {try {
             if(audio.Starts()||out.empty())throw std::runtime_error("fallback folder started user music or produced no output");
             if(reference.empty())reference=out;
             else if(out!=reference)throw std::runtime_error("fallback output depends on the folder contents");
+        }
+        // A single impulse with opposite channel polarities. Only the selected file exists.
+        for(unsigned arena:{13u,14u}){
+            const bool forest=arena==14;
+            const auto folder=root/(forest?"forest":"tower");
+            std::filesystem::create_directories(folder);
+            std::ofstream wave(folder/(forest?"mata.wav":"abismo.wav"),std::ios::binary);
+            const uint32_t format[]={16,0x00020001,48000,192000,0x00100004};
+            const int16_t pulse[]={1000,-1000};
+            wave.write("RIFF(\0\0\0WAVEfmt ",16).write(reinterpret_cast<const char*>(format),20)
+                .write("data\4\0\0\0",8).write(reinterpret_cast<const char*>(pulse),4);
+            wave.close();
+            mk2::DcsLink l;mk2::AdspBoot d(std::vector<uint32_t>(376),l);
+            std::vector<int16_t> out;
+            mk2::RemasteredAudio audio(d,folder,[&](const int16_t* p,size_t n){out.insert(out.end(),p,p+n);});
+            mk5storm::Storm storm;
+            storm.Frame(1,arena,true);storm.Frame(275,arena,true);
+            audio.Weather(storm,275);
+            const size_t at=2*(forest?53760:31680);
+            const int expected=int((forest?1650:1400)*std::pow(10.0,mk5audio::master_db::mk2_remastered/20));
+            const std::array<float,512> silence{};
+            while(out.size()<at+4)audio.Feed(audio.SourceSamples(),silence.data(),silence.size());
+            for(size_t i=0;i<out.size();++i)
+                if(out[i]!=(i==at?expected:i==at+1?-expected:0))
+                    throw std::runtime_error("wrong thunder timing, gain or stereo placement");
         }
     }
     std::cout<<"PASS MK2 music selectors, original fallback, absent/corrupt user folders and observer ownership\n";

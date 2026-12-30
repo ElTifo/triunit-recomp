@@ -3,6 +3,8 @@
 #include "mk5_audio_output.hpp"
 #include "mk5_boot_flow.hpp"
 #include "../audio/host_gain.hpp"
+#include "../audio/custom_audio.hpp"
+#include "mk5_storm.hpp"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -59,14 +61,26 @@ int wmain(int argc,wchar_t**argv){try{
  mk5audio::WilliamsAudio audio(read(roms/"mk1/mks-u3.rom"),read(roms/"mk1/mks-u12.rom"),read(roms/"mk1/mks-u13.rom"));
  const char* mode=std::getenv("MK1_MUSIC_MODE");const bool remastered=mode&&std::string(mode)=="remastered";
  if(mode&&std::string(mode)!="original"&&!remastered)throw std::runtime_error("MK1_MUSIC_MODE must be original or remastered");
- if(remastered){const char* directory=std::getenv("MK1_MUSIC_DIRECTORY");if(!directory||!*directory)throw std::runtime_error("remastered music directory missing");audio.EnableRemasteredMusic(std::filesystem::u8path(directory));}
+ mk5storm::Thunder thunder;
+ if(remastered){
+  const char* directory=std::getenv("MK1_MUSIC_DIRECTORY");if(!directory||!*directory)throw std::runtime_error("remastered music directory missing");
+  const auto path=std::filesystem::u8path(directory);
+  audio.EnableRemasteredMusic(path);
+  thunder.sky=customaudio::ReadWav(path/"abismo.wav");
+ }
  // 10 ms packets: the 60 ms reserve underruns with 20 ms ones (audio_latency_probe).
  mk5audio::WaveOutSink output(remastered?2:1,mk5audio::WaveOutPacket::Ms10);mk5audio::GameAudioScope scope(audio);
  PcmDiagnostics pcm_diagnostics;
  // D5: master gain after the mix, before the user volume (WaveOutSink); the canonical PCM above is unchanged.
  mk5audio::HostGain host_gain(remastered?mk5audio::master_db::mk1_remastered:mk5audio::master_db::mk1_original);std::vector<int16_t> gained;
- mk5audio::SetGameAudioConsumer([&](const int16_t* data,size_t count){if(remastered){const auto& p=audio.Pcm();const size_t frames=count/2;pcm_diagnostics.observe(p.data()+p.size()-frames,frames,audio);}else pcm_diagnostics.observe(data,count,audio);gained.resize(count);host_gain.Process(data,gained.data(),count,remastered?2:1);output.Push(gained.data(),count);});
- int result=Mk5BootFlowCli(argc,argv,remastered,{&audio,&host_gain});output.Drain();pcm_diagnostics.flush();
+ mk5audio::SetGameAudioConsumer([&](const int16_t* data,size_t count){
+  if(remastered){const auto& p=audio.Pcm();const size_t frames=count/2;pcm_diagnostics.observe(p.data()+p.size()-frames,frames,audio);}
+  else pcm_diagnostics.observe(data,count,audio);
+  gained.resize(count);
+  host_gain.Process(data,gained.data(),count,remastered?2:1,[&](auto& bus){thunder.Mix(bus);});
+  output.Push(gained.data(),count);
+ });
+ int result=Mk5BootFlowCli(argc,argv,remastered,{&audio,&host_gain,remastered?&thunder:nullptr});output.Drain();pcm_diagnostics.flush();
  const auto counts=mk5audio::GameAudioDiagnosticCounts();
  std::cout<<"{\"audio\":\"original-Williams-ADPCM\",\"native_6809\":true,\"command_count\":"<<counts.commands<<",\"pcm_48k_s16_mono\":"<<counts.samples<<",\"submitted\":"<<output.Submitted()<<",\"completed\":"<<output.Completed()<<",\"underruns\":"<<output.Underruns();std::cout<<","<<audio.RemasteredDiagnostics();std::cout<<",\"host_gain_db\":"<<20*std::log10(host_gain.Gain())<<",\"host_limited\":"<<host_gain.Limited()<<",\"host_clipped\":"<<host_gain.Clipped();std::cout<<",\"host_audio_capacity_ms\":"<<output.QueueCapacityMs()<<",\"host_audio_startup_ms\":"<<output.StartupReserveMs()<<",\"max_producer_gap_ms\":"<<output.MaxProducerGapMs();pcm_diagnostics.write(std::cout);std::cout<<",\"sound_frontier\":\""<<audio.Frontier()<<"\",\"physical_status_verified\":false,\"human_listening_verified\":false}\n";
  return result;

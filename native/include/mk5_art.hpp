@@ -104,6 +104,7 @@ struct Rebuild {
 };
 // One frame's facts (a cache of the RAM, read with the look; not state).
 struct Frame {
+    uint32_t pit_flash=UINT32_MAX; // the round's bolt, 0 while waiting, UINT32_MAX for the original ambient cycle
     bool gpu = false;   // painted by the window (mk5stage::gpu_stages), not by the passes below
     mk5look::Arena arena = mk5look::Arena::none;
     std::array<uint8_t, 128> kind{};
@@ -432,7 +433,9 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
     if (f.arena == mk5look::Arena::pit && !s.fall && FirstRow(p, kGround, -1) < 0 && FirstRow(p, kWall, -1) >= 0) s.fall = -400;   // the bridge has gone up out of the view: its floor is not there to be drawn
     s.wall = f.back; s.seat = f.seat;
     // The Pit's strikes: Storm's times and places.
-    const uint32_t turn = f.tick / 240, h = Hash(turn, 0), age = f.tick % 240 - (turn ? h % 200 : 0);   // unsigned: before it too
+    const bool timed = f.pit_flash != UINT32_MAX;
+    const uint32_t turn = timed ? f.pit_flash : f.tick / 240, h = Hash(turn, 0);
+    const uint32_t age = timed ? (turn ? f.tick - turn : 18) : f.tick % 240 - (turn ? h % 200 : 0);
     s.strike = age >= 18 ? 0 : age == 2 || age == 3 ? .35f : std::exp(-float(age) / 6); s.bolt = 438 + (turn ? int(h >> 8 & 63) - 32 : 0); s.shape = turn ? h % 997 : 0;
     s.colours.resize(n); s.kinds.resize(n);
     const uint32_t* under = p.behind ? p.behind : p.backdrop;

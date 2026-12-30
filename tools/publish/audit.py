@@ -16,6 +16,7 @@ Exit status: 0 no findings, 1 findings, 2 usage or git error.
 """
 import argparse
 import bisect
+import hashlib
 import json
 import os
 import re
@@ -138,15 +139,18 @@ class Config:
             if not entry.get("reason", "").strip():
                 raise AuditError("allow.json entry without reason: %r" % entry)
             rules = entry["rule"] if isinstance(entry["rule"], list) else [entry["rule"]]
-            self.allow.append((set(rules), glob_regex(entry["path"])))
+            self.allow.append((set(rules), glob_regex(entry["path"]), entry.get("sha256")))
 
     def mark_search(self, s):
         low = s.lower()
         rx = self.mark_lc if len(low) == len(s) else self.mark_ci   # offsets must stay valid
         return rx.search(low if rx is self.mark_lc else s) or self.mark_cs.search(s)
 
-    def allowed(self, rule, path):
-        return any((rule in rules or "*" in rules) and rx.match(path) for rules, rx in self.allow)
+    def allowed(self, rule, path, data):
+        # History also lists alternate paths without a body. Each blob is checked separately.
+        return any((rule in rules or "*" in rules) and rx.match(path)
+                   and (digest is None or data is None or hashlib.sha256(data).hexdigest() == digest)
+                   for rules, rx, digest in self.allow)
 
 
 def load_config(path):
@@ -362,7 +366,7 @@ def audit_item(path, data, cfg):
     findings = []
     raw = path_rules(path, cfg) + (content_rules(path, data, cfg) if data is not None else [])
     for rule, line, text in raw:
-        if not cfg.allowed(rule, path):
+        if not cfg.allowed(rule, path, data):
             findings.append({"rule": rule, "path": path, "line": line, "excerpt": text})
     return findings
 

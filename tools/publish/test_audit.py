@@ -84,6 +84,15 @@ class RuleTests(unittest.TestCase):
         self.check("src/ok.cpp", "int main() { return 0; }\n", [])
         self.check("native/launcher/native_roms.inc", '{"a.bin",16,"' + "0" * 64 + '"},\n', [])
 
+    def test_thunder_requires_approved_path_and_bytes(self):
+        for path in ("custom_audio/mk1/abismo.wav", "custom_audio/mk2/abismo.wav", "custom_audio/mk2/mata.wav"):
+            with self.subTest(path=path):
+                wave = (HERE.parents[1] / path).read_bytes()
+                self.assertEqual(audit.audit_item(path, wave, CFG), [])
+                for name, data in ((path, wave[:-1]), ("custom_audio/mk1/other.wav", wave)):
+                    self.assertEqual({f["rule"] for f in audit.audit_item(name, data, CFG)},
+                                     {"binary", "forbidden-extension"})
+
     def test_binary(self):
         self.check("data/blob.dat", bytes(range(256)) * 4, ["binary"])
 

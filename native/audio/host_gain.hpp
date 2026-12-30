@@ -51,11 +51,19 @@ public:
     }
     // int16 input was already cut at full scale upstream (MK1's int16 clamp): those samples count as saturated too.
     void Process(const int16_t* in,int16_t* out,size_t count,unsigned channels) {
+        Process(in,out,count,channels,[](std::array<double,2>&){});
+    }
+    template<class StereoEffect>
+    void Process(const int16_t* in,int16_t* out,size_t count,unsigned channels,StereoEffect effect) {
         if((channels!=1 && channels!=2) || count%channels || (count && (!in || !out)))throw std::invalid_argument("host gain block");
         for(size_t n=0;n<count;n+=channels){
             for(unsigned c=0;c<channels;++c)clipped_+=in[n+c]==32767 || in[n+c]==-32768;
             if(channels==1)out[n]=Render<1>({double(in[n])})[0];
-            else{const auto s=Render<2>({double(in[n]),double(in[n+1])});out[n]=s[0];out[n+1]=s[1];}
+            else{
+                std::array<double,2> bus{double(in[n]),double(in[n+1])};
+                effect(bus);
+                const auto s=Render(bus);out[n]=s[0];out[n+1]=s[1];
+            }
         }
     }
     uint64_t Limited()const{return limited_;}

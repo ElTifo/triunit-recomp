@@ -264,6 +264,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     runner.AttachVideo(*glyph_bank,blood_decals);
                     std::unique_ptr<Mk5Scanout> screen;
                     if(o.decompressor)screen=std::make_unique<Mk5Scanout>(irq,m,blood_decals?&runner.Video():nullptr);
+                    if(remastered && screen)screen->thunder=host.thunder;
                     if(widescreen && screen){runner.EnableWide();screen->EnableWidePresentation(runner.Video());}
                     std::unique_ptr<Mk5Window> window;uint64_t shown_frame=0;auto active_base=o.body.active_di;
                     // F5/F7: one slot per edition, in memory and in saves/mk1/<program sha>/, between two ContinueMain calls.

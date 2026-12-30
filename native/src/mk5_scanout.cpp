@@ -59,6 +59,11 @@ void Mk5Scanout::ReadLook(unsigned page){
     // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
     look_kept=!look_kept&&last_art&&!art;
     if(look_kept){hud=last_hud;emit=last_emit;art=last_art;}
+    if(thunder){
+        storm.Frame(frames_,unsigned(art.arena),mode==2 && art.arena==mk5look::Arena::pit && art.gpu);
+        if(art.arena==mk5look::Arena::pit)art.pit_flash=uint32_t(storm.last);
+        thunder->Frame(storm,frames_);
+    }
     // A round's or a fight's start (the game's modes 5 and 6): it lets go of the fight's palettes at once (2 of 9 on the Pit, 5 to 12 of 15 to 18 elsewhere) and builds the scenery
     // anew over the next frames. A frame that does not follow the last one (a loaded state) tells nothing, and what was marked before it
     // no longer holds (its number may come round again); run-ahead goes back a frame or two.

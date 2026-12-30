@@ -1,6 +1,7 @@
 #pragma once
 #include "mk2_adsp.hpp"
 #include "mk2_audio.hpp"
+#include "mk5_storm.hpp"
 #include "../audio/host_gain.hpp"
 #include "../audio/studio_master.hpp"
 #include <filesystem>
@@ -100,6 +101,7 @@ public:
     ~RemasteredAudio();
     // Identity of the loaded user tracks (slot, PCM, window, loop and gain), computed with the load; binds a save state.
     const std::string& MusicFingerprint() const;
+    void Weather(const mk5storm::Storm& storm,uint64_t frame);
     void Feed(uint64_t,const float*,size_t);
     uint64_t SourceSamples()const;
     uint64_t OutputSamples()const;

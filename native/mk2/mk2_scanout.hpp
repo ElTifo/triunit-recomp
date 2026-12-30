@@ -1,6 +1,7 @@
 #pragma once
 #include "mk2_video.hpp"
 #include "mk2_art.hpp"
+#include "mk5_storm.hpp"
 #include "mk2_doors.hpp"
 #include "mk2_select.hpp"
 #include "../include/mk5_stage_bicubic.hpp"
@@ -273,6 +274,8 @@ class Scanout {
     }
     // Save-state value fields; remastered_ is the edition, checked by the file header.
     template<class A> friend void Fields(A& a,Scanout& s){
+        if(a.snapshot)a(s.storm.arena,s.storm.next,s.storm.last);
+        else if constexpr(A::reading)s.storm={};
         if(a.snapshot){
             // Run-ahead's, taken between two frames: the pictures, which every frame makes anew before it reads them, stay out
             // (some 10 MB of 24 each way). What one frame leaves the next beyond the save state is in.
@@ -311,6 +314,7 @@ class Scanout {
         }
     }
 public:
+    mk5storm::Storm storm;
     explicit Scanout(bool remastered=false):remastered_(remastered){}
     bool remastered() const { return remastered_; }
     uint32_t stages=0;   // the painted stages shown, one bit an arena (mk2art::Stage - 1; MK2_DARK_STAGES, the launcher's darkstages; absent: none)
@@ -412,6 +416,10 @@ public:
                 if(!wide_present_&&select_.now)ShowSelect(fighters_,presentation_,width_);
                 HoldRound(video);
                 KahnsEnd();
+                if(remastered_){
+                    auto& stage=(wide_present_?wide_fighters_:fighters_).dressing.stage;
+                    stage.storm=storm.Frame(frames_,stage.arena,mode_==2);
+                }
             }
             collecting_=false;return;
         }

@@ -33,3 +33,8 @@ slots.json (optional, same folder; times in seconds)
   loop_end
   gain_db     -60 to +24; default 0
   An invalid slots.json is ignored; an invalid entry leaves only its slot on the original music.
+
+Included thunder in Remastered
+  abismo.wav  lightning over the bridge
+  The game reads this WAV directly from this folder. No slots.json entry is needed.
+  Without the file, the lightning still appears.

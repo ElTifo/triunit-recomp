@@ -426,6 +426,24 @@
   },
   "allow": [
     {
+      "rule": ["forbidden-extension", "binary"],
+      "path": "custom_audio/mk1/abismo.wav",
+      "sha256": "1f8081d3201d81b23f75777dc8581228d97c1f1eb0c009d5adf3463831e05479",
+      "reason": "Original thunder created for the project by its owner, shared with the tower"
+    },
+    {
+      "rule": ["forbidden-extension", "binary"],
+      "path": "custom_audio/mk2/abismo.wav",
+      "sha256": "1f8081d3201d81b23f75777dc8581228d97c1f1eb0c009d5adf3463831e05479",
+      "reason": "Original thunder created for the project by its owner, shared with the bridge"
+    },
+    {
+      "rule": ["forbidden-extension", "binary"],
+      "path": "custom_audio/mk2/mata.wav",
+      "sha256": "492486269749506e1ece4c10f1e461144e77a046eefb565b4b3f462741dc4420",
+      "reason": "Original forest thunder created for the project by its owner"
+    },
+    {
       "rule": [
         "forbidden-extension",
         "binary"

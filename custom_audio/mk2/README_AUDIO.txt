@@ -29,3 +29,9 @@ slots.json (optional, same folder; times in seconds)
   gain_db     -60 to +24; default 0
   Every command of a slot starts at the slot's begin.
   An invalid slots.json is ignored; an invalid entry leaves only its slot on the original music.
+
+Included thunder in Remastered
+  abismo.wav  lightning in the tower
+  mata.wav    lightning in the forest
+  The game reads these WAVs directly from this folder. No slots.json entry is needed.
+  Without a file, the corresponding lightning still appears.

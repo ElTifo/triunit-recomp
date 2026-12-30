@@ -41,11 +41,14 @@ __pycache__/
 !/docs/assets/brand/*.webp
 !/docs/assets/brand/triunit-loading.png
 
-# The user's own replacement audio stays local; only the folder skeleton is versioned.
+# Personal replacements stay local. Only the guides and approved thunder ship.
 custom_audio/**
 !custom_audio/**/
 !custom_audio/**/.gitkeep
 !custom_audio/**/README_AUDIO.txt
+!custom_audio/mk1/abismo.wav
+!custom_audio/mk2/abismo.wav
+!custom_audio/mk2/mata.wav
 
 # The user's own game frame image stays local.
 custom_bezel/
