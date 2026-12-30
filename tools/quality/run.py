@@ -947,9 +947,11 @@ def full(scratch, selftest=False):
             ("mk1-routes", [proof, "mk1", "--workers", str(max(1, min(3, cores // 4)))]),
             ("mk3-routes", [proof, "mk3", "--workers", str(max(1, cores // 2))])]
     if selftest:
-        jobs = [*((f"seeded-faults-{n}", [ROOT / "tools/quality/test_replay_check.py", *names]) for n, names in
-                  enumerate(test_groups(ROOT / "tools/quality/test_replay_check.py", 5), 1)),
-                ("mk3-kept-units", [ROOT / "tools/mk3/test_kept_units.py"])]
+        checks = ROOT / "tools/quality/test_replay_check.py"
+        # Keep each class together so its tests can share one build. Discover new classes too.
+        classes = dict.fromkeys(name.split(".")[0] for name in test_groups(checks, 1)[0])
+        jobs = [(f"seeded-faults-{cls}", [checks, "--parallel-mk3" if cls == "ReplayCheck" else cls]) for cls in classes]
+        jobs.append(("mk3-kept-units", [ROOT / "tools/mk3/test_kept_units.py"]))
     # Share one compiler memory budget across child processes.
     build_memory = max(1, int(available_memory() * 0.8) // len(jobs))
     started = time.perf_counter()

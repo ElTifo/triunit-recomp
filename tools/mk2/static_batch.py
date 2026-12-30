@@ -265,9 +265,10 @@ def successors(rom, pc, width, asm, trap_one, *, mk2=True):
     return targets, None
 
 
-def tms_graph(rom, rows, *, reader_roots=(), witnessed_transfers=None, program=None):
+def tms_graph(rom, rows, *, reader_roots=(), witnessed_transfers=None, program=None, extra_roots=None):
     """program: identity of another authenticated image (offline_decode.authenticate); its roots are the
-    vectors plus reader_roots, and none of the MK2 L3.1 roots, data reads or transfer tables apply."""
+    vectors plus reader_roots, and none of the MK2 L3.1 roots, data reads or transfer tables apply.
+    extra_roots may derive more roots from the reached PCs after each pass on this same image."""
     mk2 = program is None
     if not mk2:
         authenticate(rom, program)
@@ -300,7 +301,13 @@ def tms_graph(rom, rows, *, reader_roots=(), witnessed_transfers=None, program=N
     graph = {}
     exchanges = defaultdict(set)
     open_edges = defaultdict(set)
-    while pending:
+    while True:
+        if not pending:
+            if extra_roots is None:
+                break
+            pending.update(extra_roots(graph.keys()) - graph.keys())
+            if not pending:
+                break
         pc = pending.pop()
         if pc in graph:
             continue

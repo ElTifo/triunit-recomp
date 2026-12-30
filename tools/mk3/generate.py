@@ -193,6 +193,7 @@ def continuations(rows,graph):
     Candidate roots only; non-code targets are dropped."""
     out=set()
     for pc in graph:
+        if not rows[pc][3].startswith('GETPC'):continue
         m=re.fullmatch(r'GETPC +([AB]\d+|SP)',rows[pc][3])
         n=pc+rows[pc][0]
         if not m or n not in rows:continue
@@ -211,14 +212,14 @@ def continuations(rows,graph):
 INLINE_CALLS={0xff97ef90:(0x30,0xff992160,8)}
 
 def inline_calls(rom,rows,graph):
-    """Continuations of INLINE_CALLS reached in `graph`: every CALLR/CALLA of the image to the routine (found by
-    scanning all decoded positions) whose call site is in the closure, plus the table targets from the ROM. Candidate
+    """Continuations of INLINE_CALLS reached in `graph`: every CALLR/CALLA to the routine whose call site is in
+    the closure, plus the table targets from the ROM. Candidate
     roots only, not verified; non-code targets are dropped."""
     out=set()
     for routine,(skip,table,count) in INLINE_CALLS.items():
         if routine not in graph:continue
-        sites=[pc for pc,(size,_,_,asm) in rows.items() if size and re.fullmatch(rf'CALL[AR] +{routine:X}h',asm)]
-        out|={pc+rows[pc][0]+skip for pc in sites if pc in graph}
+        call=re.compile(rf'CALL[AR] +{routine:X}h')
+        out|={pc+rows[pc][0]+skip for pc in graph if rows[pc][0] and call.fullmatch(rows[pc][3])}
         out|={int.from_bytes(rom[(table-BASE)//8+4*k:(table-BASE)//8+4*k+4],'little') for k in range(count)}
     return {t for t in out if t in rows and rows[t][0] and not rows[t][3].startswith('DW')}
 
@@ -228,15 +229,13 @@ def closures(rom,rows,measured):
     until each closure is stable."""
     pointers={int.from_bytes(rom[n:n+4],'little') for n in range(0,len(rom)-3,2)}
     pointers={pc for pc in pointers if pc in rows and rows[pc][0] and not rows[pc][3].startswith('DW')}
+    def extra_roots(pcs):
+        more={pc+rows[pc][0] for pc in pcs if rows[pc][3].startswith('TRAP ')}|continuations(rows,pcs)|inline_calls(rom,rows,pcs)
+        more|={pc+16 for pc in pcs if reserved(rows[pc]) and pc+16 in rows and rows[pc+16][0] and not rows[pc+16][3].startswith('DW')}
+        return more
     def closure(roots):
-        roots=set(roots)
-        while True:
-            graph,_,_,open_edges=static_batch.tms_graph(rom,rows,reader_roots=sorted(roots),program=PROGRAM)
-            more={pc+rows[pc][0] for pc in graph if rows[pc][3].startswith('TRAP ')}|continuations(rows,graph)|inline_calls(rom,rows,graph)
-            more|={pc+16 for pc in graph if reserved(rows[pc]) and pc+16 in rows and rows[pc+16][0] and not rows[pc+16][3].startswith('DW')}
-            more-=graph.keys()
-            if not more:return graph,open_edges
-            roots|=more
+        graph,_,_,open_edges=static_batch.tms_graph(rom,rows,reader_roots=sorted(roots),program=PROGRAM,extra_roots=extra_roots)
+        return graph,open_edges
     return closure(measured),closure(measured|pointers|trace_roots(rows)),pointers
 
 def units(rom,rows,routes=None):

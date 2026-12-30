@@ -36,13 +36,22 @@ class KeptUnits(unittest.TestCase):
             kept = {p.name: p.read_text('utf-8') for p in generate.write_kept(folder, rom)[0]}
         read, watching = set(), [True]
         sys.addaudithook(lambda event, a: read.add(os.path.abspath(os.fsdecode(a[0]))) if watching[0] and event == 'open' and isinstance(a[0], (str, bytes, os.PathLike)) else None)
-        self.assertEqual(kept, generate.units(rom, generate.scan(rom)[0])[0])
+        rows, _ = generate.scan(rom)
+        self.assertEqual(kept, generate.units(rom, rows)[0])
         watching[0] = False
         known = {str(p) for p in generate.kept_files()}
         apart = tuple(str(generate.ROOT / d) + os.sep for d in ('roms', 'generated', 'build', 'tools/quality'))   # the image is in the key; route_keys checks the receipts
         unknown = [p for p in read if p.startswith(str(generate.ROOT)) and os.path.isfile(p) and p not in known and not p.startswith(apart) and not p.endswith(('.pyc', 'launcher_backend_build.py'))]
         self.assertEqual(unknown, [])
         self.assertTrue(read & known)
+
+        # Add trace roots in two waves. Existing roots must not start another pass.
+        roots = sorted(generate.trace_roots(rows))
+        graph = generate.static_batch.tms_graph
+        batches = [set(roots[::2]), set(roots), set(roots)]
+        incremental = graph(rom, rows, program=generate.PROGRAM, extra_roots=lambda pcs: batches.pop(0))
+        self.assertFalse(batches)
+        self.assertEqual(incremental, graph(rom, rows, program=generate.PROGRAM, reader_roots=roots))
 
 
 if __name__ == '__main__':

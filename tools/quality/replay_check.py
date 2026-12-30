@@ -41,10 +41,11 @@ def tree_spec(receipts, fields, mutations=None, workers=None):
     return spec
 
 
-def mk3(native, receipts, mutations=None, *, workers=None):
+def mk3(native, receipts, mutations=None, *, workers=None, fields=None):
     """One verdict (explore.verdict) per receipt."""
     from tools.mk3 import explore
-    rows = [json.loads(line) for line in native.execute(tree_spec(receipts, native.fields(), mutations, workers), 600).splitlines()]
+    spec = tree_spec(receipts, native.fields() if fields is None else fields, mutations, workers)
+    rows = [json.loads(line) for line in native.execute(spec, 600).splitlines()]
     runs = {r['route']: r for r in rows if 'route' in r}
     if sorted(runs) != sorted(r['name'] for r in receipts):
         raise RuntimeError('Replay: routes without a result: ' + ' '.join(sorted({r['name'] for r in receipts} - set(runs))))

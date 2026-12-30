@@ -1,6 +1,7 @@
 """tools/quality/replay_check.py: the shared run of several routes gives each one its receipt's chain, and a seeded fault
 (one bit of main RAM) fails exactly the routes that pass through it, in the three games. Local: ROMs and route receipts."""
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
 import sys
@@ -20,17 +21,16 @@ NAMES = ('fight', 'r1fin12', 'r5vs04', 'versus00')
 class ReplayCheck(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.native = replay.Native(profile='game').__enter__()
-        cls.receipts = [explore.load(n) for n in NAMES]
+        cls.native = cls.enterClassContext(replay.Native(profile='game'))
+        cls.fields = cls.native.fields()
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.native.__exit__(None, None, None)
+    def setUp(self):
+        self.receipts = [explore.load(n) for n in NAMES]
 
     def together(self, *runs):
         """[{name: verdict}] of several (receipts, mutations), side by side."""
         with ThreadPoolExecutor(len(runs)) as pool:
-            return [{r['name']: r for r in rows} for rows in pool.map(lambda run: replay_check.mk3(self.native, *run), runs)]
+            return [{r['name']: r for r in rows} for rows in pool.map(lambda run: replay_check.mk3(self.native, *run, fields=self.fields), runs)]
 
     def test_a_fault_fails_the_routes_that_pass_through_it(self):
         at = self.receipts[0]['horizon'] - 20_000_000
@@ -58,7 +58,7 @@ class ReplayCheck(unittest.TestCase):
         self.assertLess(pressed['attract']['first_differing_block'], ends)
 
     def test_a_shorter_or_altered_receipt_fails(self):
-        run = [json.loads(l) for l in self.native.execute(replay_check.tree_spec(self.receipts[:1], self.native.fields())).splitlines()][-1]
+        run = [json.loads(l) for l in self.native.execute(replay_check.tree_spec(self.receipts[:1], self.fields)).splitlines()][-1]
         self.assertTrue(explore.verdict(self.receipts[0], run)['passed'])
         for change in (dict(links=run['links'][:-1]), dict(regions={**run['regions'], 'vram': '0' * 64}), dict(dcs=run['dcs'][1:]),
                        dict(events_total={**run['events_total'], 'dma': [0, '0']})):
@@ -112,5 +112,24 @@ class Mk1ReplayCheck(unittest.TestCase):
         self.assertNotEqual(rows['late']['state_sha256'], rows['clean']['state_sha256'])
 
 
+def parallel_mk3():
+    """One immutable build. Each case has its own receipts, specs, processes and unittest result."""
+    tests = list(unittest.defaultTestLoader.loadTestsFromTestCase(ReplayCheck))
+    with replay.Native(profile='game') as native, ThreadPoolExecutor(len(tests)) as pool:
+        fields = native.fields()
+        def check(case):
+            case.native, case.fields = native, fields
+            output = io.StringIO()
+            result = unittest.TextTestRunner(stream=output, verbosity=2).run(case)
+            return result, output.getvalue()
+        results, logs = zip(*pool.map(check, tests))
+        sys.stderr.writelines(logs)
+    return all(r.testsRun == 1 and r.wasSuccessful() for r in results)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--parallel-mk3']:
+        if (explore.ROUTES / 'fight.json').is_file():
+            sys.exit(0 if parallel_mk3() else 1)
+        sys.argv[1:] = ['ReplayCheck']
     unittest.main()
