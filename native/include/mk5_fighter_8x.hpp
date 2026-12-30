@@ -54,36 +54,15 @@ inline std::array<std::array<std::array<float,4>,2>,large_scale> Taps(){
     return taps;
 }
 
-// The arcade's palettes end in pure white, and the light on an arm or a face is drawn with it: larger, it is a white patch. A white
-// among skin takes part of that skin's hue; a shirt's and a blade's stay. argb: a layer's pixels.
-inline std::vector<uint32_t> WarmWhites(std::vector<uint32_t> argb,unsigned width,unsigned height){
-    enum{None,Dark,White,Skin,Other};std::vector<uint8_t> kind(argb.size());
-    for(size_t i=0;i<argb.size();++i)if(const uint32_t p=argb[i];p>>24){
-        const float r=float(p>>16&255),g=float(p>>8&255),b=float(p&255),hi=std::max({r,g,b}),lo=std::min({r,g,b});
-        kind[i]=lo>204&&hi-lo<30.6f?White:r>115&&r>g&&g>=b&&hi-lo>.1f*hi&&lo>.33f*hi&&g>.5f*r?Skin:hi>76.5f?Other:Dark;}
-    const auto own=argb;constexpr int reach=3;
-    for(int y=0;y<int(height);++y)for(int x=0;x<int(width);++x){
-        const size_t i=size_t(y)*width+unsigned(x);if(kind[i]!=White)continue;
-        float count[5]={},skin[3]={};
-        for(int v=std::max(0,y-reach);v<=std::min(int(height)-1,y+reach);++v)for(int u=std::max(0,x-reach);u<=std::min(int(width)-1,x+reach);++u){
-            const size_t j=size_t(v)*width+unsigned(u);count[kind[j]]+=1;if(kind[j]==Skin)for(int c=0;c<3;++c)skin[c]+=float(own[j]>>(16-8*c)&255);}
-        if(count[Skin]<4||count[Skin]<=count[Other])continue;
-        const float share=.6f*(count[Skin]-count[Other])/(count[Skin]+count[Other]+.35f*count[White]);uint32_t to=own[i]&0xff000000u;
-        for(int c=0;c<3;++c)to|=uint32_t(float(own[i]>>(16-8*c)&255)*(1-share*(1-skin[c]/skin[0]))+.5f)<<(16-8*c);
-        argb[i]=to;
-    }
-    return argb;
-}
-
 // The refined pictures (sprites.py's FINE) smooth along every edge, and a face is smaller than that reach: a scar, an eye went and
 // skin was left all but white. Here, as a picture is read, each pixel of the arcade's gets its own colour back where the picture's
-// mean is more than kKept away, spread by the cubic and never past the colours around it, the whites as WarmWhites has them. On the
+// mean is more than kKept away, spread by the cubic and never past the colours around it, the whites as FighterTones has them. On the
 // store's thread, some 5 ms for a body. A portrait (no empty pixel) is left alone.
 inline constexpr float kKept=.05f*255;
 inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsigned width,unsigned height){
     constexpr int margin=fighter_margin,scale=large_scale,ring=2;
     const int w=int(width)+2*margin,h=int(height)+2*margin,W=w*scale,s=w+2*ring;
-    if(argb.size()!=size_t(width)*height||int(art.width)!=W||int(art.height)!=h*scale||
+    if(argb.size()!=size_t(width)*height||int(art.width)!=W||int(art.height)!=h*scale||art.pixels.size()!=size_t(art.width)*art.height||
        std::none_of(argb.begin(),argb.end(),[](uint32_t p){return !(p>>24);}))return;
     using Colour=std::array<float,3>;const size_t area=size_t(s)*unsigned(h+2*ring);
     std::vector<Colour> own(area),wanted,seen(area),add(area),low(area),high(area);std::vector<uint8_t> in(area),kept(area);
@@ -102,7 +81,8 @@ inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsig
         for(int k=0;k<4;++k)like[k]=in[corner[k]]&&apart(own[corner[k]],own[i])<30.6f;
         for(int k=0;k<4;++k)if(like[k]&&like[(k+1)%4]){for(int c=0;c<3;++c)wanted[i][c]=(own[i][c]+middle[c])/2;return;}
     });
-    const auto warm=WarmWhites(argb,width,height);auto target=wanted;
+    ToneRepairs repairs;
+    const auto warm=FighterTones(argb,width,height,&repairs);auto target=wanted;
     body([&](size_t i,int x,int y){const uint32_t p=warm[size_t(y-margin)*width+unsigned(x-margin)];for(int c=0;c<3;++c)target[i][c]+=float(p>>(16-8*c)&255)-own[i][c];});
     // What the picture shows of each pixel, where it covers more than half of it.
     body([&](size_t i,int x,int y){
@@ -128,20 +108,66 @@ inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsig
     for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(const size_t i=at(x,y);!in[i]){
         float n=0;low[i]={255,255,255};
         for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)if(const size_t j=size_t(ptrdiff_t(i)+v*s+u);in[j]){n+=1;for(int c=0;c<3;++c){add[i][c]+=add[j][c];low[i][c]=std::min(low[i][c],low[j][c]);high[i][c]=std::max(high[i][c],high[j][c]);}}
-        if(n>0)for(auto& v:add[i])v/=n;}
-    std::vector<Colour> row(own.size()/unsigned(h+2*ring));
+        if(n>0)for(int c=0;c<3;++c){add[i][c]/=n;target[i][c]=(low[i][c]+high[i][c])*.5f;}}
+    // Suppress the cached outline of a filled shadow as well as its centre.
+    std::vector<uint8_t> repaired(repairs.filled.empty()?0:area);
+    for(size_t pixel:repairs.filled){
+        const size_t i=at(int(pixel%width)+margin,int(pixel/width)+margin);
+        for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)repaired[size_t(ptrdiff_t(i)+v*s+u)]=1;
+    }
+    std::vector<Colour> row(s),guide(s);
     for(int y=0;y<h*scale;++y){
-        const int from=y/scale-(y%scale<scale/2?2:1);bool any=false;
-        for(int x=0;x<s;++x){Colour v{};for(int k=0;k<4;++k){const auto& a=add[size_t(from+k+ring)*unsigned(s)+unsigned(x)];for(int c=0;c<3;++c)v[c]+=a[c]*taps[y%scale][0][k];}
-            row[size_t(x)]=v;any|=v[0]!=0||v[1]!=0||v[2]!=0;}
-        if(any)for(int x=0;x<W;++x){
+        const int from=y/scale-(y%scale<scale/2?2:1);
+        for(int x=0;x<s;++x){
+            Colour v{},g{};
+            for(int k=0;k<4;++k){
+                const size_t j=size_t(from+k+ring)*unsigned(s)+unsigned(x);const float t=taps[y%scale][0][k];
+                for(int c=0;c<3;++c){v[c]+=add[j][c]*t;g[c]+=target[j][c]*t;}
+            }
+            row[x]=v;guide[x]=g;
+        }
+        for(int x=0;x<W;++x){
             auto& p=art.pixels[size_t(y)*unsigned(W)+unsigned(x)];const float alpha=float(p>>24)/255;if(alpha<=0)continue;
-            const Colour* a=&row[size_t(x/scale-(x%scale<scale/2?2:1)+ring)];const size_t i=at(x/scale,y/scale);uint32_t out=p&0xff000000u;
+            const int left=x/scale-(x%scale<scale/2);
+            const size_t i=at(x/scale,y/scale);uint32_t out=p&0xff000000u;
+            // A correct mean can hide a displaced edge. Bound each interior texel against the original grid.
+            const size_t j=at(left,from+1);
+            const bool inside=in[j]&&in[j+1]&&in[j+s]&&in[j+s+1];
+            float keep=1;
+            if(!repaired.empty()){
+                const auto phase=[](int p){return ((p+scale/2)%scale+.5f)/scale;};
+                const float u=phase(x),v=phase(y);
+                const auto weight=[&](size_t k){return (1-u)*repaired[k]+u*repaired[k+1];};
+                keep-=(1-v)*weight(j)+v*weight(j+s);
+            }
+            const Colour *a=&row[left+ring-1],*g=&guide[left+ring-1];
+            const auto& t=taps[x%scale][0];
+            const auto cubic=[&](const Colour* r,int c){return (r[0][c]*t[0]+r[1][c]*t[1]+r[2][c]*t[2]+r[3][c]*t[3])*alpha;};
             for(int c=0;c<3;++c){
-                const float was=float(p>>(16-8*c)&255),more=(a[0][c]*taps[x%scale][0][0]+a[1][c]*taps[x%scale][0][1]+a[2][c]*taps[x%scale][0][2]+a[3][c]*taps[x%scale][0][3])*alpha;
-                const float v=more<0?std::max(was+more,std::min(was,low[i][c]*alpha)):std::min(was+more,std::max(was,high[i][c]*alpha));
-                out|=uint32_t(std::clamp(v,0.f,float(p>>24))+.5f)<<(16-8*c);}
+                const float was=float(p>>(16-8*c)&255),more=cubic(a,c);
+                float value=more<0?std::max(was+more,std::min(was,low[i][c]*alpha)):std::min(was+more,std::max(was,high[i][c]*alpha));
+                if(inside||(!repaired.empty()&&repaired[i]&&in[i])){
+                    const float ref=std::clamp(cubic(g,c),low[i][c]*alpha,high[i][c]*alpha);
+                    const float reach=(16+.20f*(high[i][c]-low[i][c]))*alpha;
+                    value=ref+keep*std::clamp(value-ref,-reach,reach);
+                }
+                out|=uint32_t(std::clamp(value,0.f,float(p>>24))+.5f)<<(16-8*c);}
             p=out;
+        }
+    }
+    // The 8x matte can cut into a straight original edge at the grey pixel. Bridge only missing coverage.
+    for(size_t pixel:repairs.edges){
+        const size_t x=(pixel%width+margin)*scale,y=(pixel/width+margin)*scale;
+        const unsigned startX=pixel%width==0||!(argb[pixel-1]>>24)?0:scale/2;
+        for(unsigned u=startX;u<startX+scale/2;++u){
+            const size_t start=(y-scale)*W+x+u;
+            const auto a=art.pixels[start],b=art.pixels[start+2*scale*W];
+            for(unsigned v=1;v<2*scale;++v){
+                auto& p=art.pixels[start+v*W];
+                const auto blend=[&](unsigned c){return ((a>>c&255)*(2*scale-v)+(b>>c&255)*v+scale)/(2*scale);};
+                const unsigned alpha=blend(24);
+                if((p>>24)<alpha)p=(alpha<<24)|(blend(16)<<16)|(blend(8)<<8)|blend(0);
+            }
         }
     }
 }
@@ -170,7 +196,7 @@ inline std::shared_ptr<const LargeFighter> StandIn(const FighterLayer& layer){
     const int s=w+2*ring;const size_t area=size_t(s)*(h+2*ring);
     if(std::none_of(layer.pixels.begin(),layer.pixels.end(),[](uint32_t p){return !(p>>24);}))return nullptr;   // a portrait, not a body
     std::vector<Four> own(area),now,next;std::vector<uint8_t> in(area);   // blue, green, red, cut-out: a pixel's bytes
-    const auto pixels=WarmWhites(layer.pixels,layer.width,layer.height);
+    const auto pixels=FighterTones(layer.pixels,layer.width,layer.height);
     for(unsigned y=0;y<layer.height;++y)for(unsigned x=0;x<layer.width;++x)if(const uint32_t p=pixels[size_t(y)*layer.width+x];p>>24){
         const size_t i=size_t(int(y)+margin+ring)*s+unsigned(int(x)+margin+ring);in[i]=1;
         own[i]=Four{float(p&255),float(p>>8&255),float(p>>16&255),255};}

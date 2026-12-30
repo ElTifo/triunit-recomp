@@ -272,9 +272,82 @@ void check_keep(){
     KeepArcade(art,own,n,n);
     const auto green=[&](unsigned x,unsigned y){unsigned sum=0;for(unsigned v=0;v<8;++v)for(unsigned u=0;u<8;++u)sum+=art.pixels[size_t((y+2)*8+v)*wide+(x+2)*8+u]>>8&255;return sum/64;};
     if(green(8,8)>40||green(3,3)!=0x9c||(art.pixels[0]!=skin))throw std::runtime_error("a refined picture did not get the arcade's pixel back");
-    auto lit=own;lit[4*n+4]=white;const auto warm=WarmWhites(lit,n,n)[4*n+4];
+    auto lit=own;lit[4*n+4]=white;const auto warm=FighterTones(lit,n,n)[4*n+4];
     std::vector<uint32_t> shirt(n*n,cloth);shirt[0]=0;shirt[4*n+4]=white;
-    if((warm&255)>240||(warm>>16&255)!=255||WarmWhites(shirt,n,n)!=shirt)throw std::runtime_error("the whites among skin");
+    if((warm&255)>240||(warm>>16&255)!=255||FighterTones(shirt,n,n)!=shirt)throw std::runtime_error("the whites among skin");
+    // A false crease and a bright ridge can cancel in an 8x8 mean. Both must follow the flat original.
+    std::vector<uint32_t> face(n*n,skin);face[0]=0;
+    art.pixels.assign(size_t(wide)*wide,skin);
+    const auto at=[](unsigned x,unsigned y){return size_t((y+2)*8+4)*wide+(x+2)*8+4;};
+    art.pixels[at(8,8)]=0xff8e6443;art.pixels[at(8,8)+1]=0xfffed4b3;
+    KeepArcade(art,face,n,n);
+    for(unsigned j=0;j<2;++j)if(std::abs(int(art.pixels[at(8,8)+j]>>8&255)-156)>22)
+        throw std::runtime_error("opposing subpixel errors survived on a flat cheek");
+    face[8*n+8]=0xff000008;face[6*n+7]=face[6*n+8]=face[6*n+9]=white;
+    FighterLayer pose{0,0,n,n,true,face};
+    const auto four=ScaleFighter4x(pose);
+    const auto red4=[&](unsigned y){return four[size_t((y+2)*4+2)*(wide/2)+10*4+2]>>16&255;};
+    if(red4(8)<20||red4(8)>100||red4(6)>248||red4(6)<205||pose.pixels!=face)
+        throw std::runtime_error("4x tone balance or source pixels changed");
+    const auto live=StandIn(pose);
+    if(!live)throw std::runtime_error("no live 8x cut-out");
+    KeepArcade(art,face,n,n);
+    for(const auto* picture: {live.get(),static_cast<const LargeFighter*>(&art)}){
+        const auto dot=picture->pixels[at(8,8)],shine=picture->pixels[at(8,6)];
+        if((dot>>16&255)<20||(dot>>16&255)>90||(shine>>16&255)>246||(shine>>16&255)<205)
+            throw std::runtime_error("small features plugged or clipped at 8x");
+    }
+    auto flipped=face;Turn(flipped,n);
+    auto expected=FighterTones(face,n,n);Turn(expected,n);
+    if(FighterTones(flipped,n,n)!=expected)throw std::runtime_error("lighting changed with facing");
+    // Two dark pixels under a highlight. Even a baked-in black oval with a white rim must not survive.
+    face[7*n+8]=white;face[8*n+7]=face[8*n+8];
+    pose.pixels=face;
+    art.pixels.assign(size_t(wide)*wide,skin);
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<16;++x)
+        art.pixels[(80+y)*wide+72+x]=(x==0||x==15||y==0||y==7)?white:0xff000008;
+    KeepArcade(art,face,n,n);
+    const auto instant=StandIn(pose);
+    const auto small=ScaleFighter4x(pose);
+    for(unsigned x=72;x<88;++x){
+        const auto cached=art.pixels[84*wide+x]>>16&255;
+        const auto fresh=instant->pixels[84*wide+x]>>16&255;
+        const auto fallback=small[42*(wide/2)+x/2]>>16&255;
+        if(cached<130||cached>205||fresh<130||fresh>205||fallback<130||fallback>205||std::abs(int(cached)-int(fresh))>12)
+            throw std::runtime_error("enclosed shadow became a hole or retained a ring");
+    }
+    // One black column stopping at a cheek must taper into it, on either side of the screen.
+    std::vector<uint32_t> side(n*n,skin);
+    for(unsigned y=0;y<n;++y)side[y*n]=side[y*n+1]=0;
+    for(unsigned y=0;y<8;++y)side[y*n+2]=0xff000008;
+    side[8*n+2]=0xff737373;side[8*n+3]=white;
+    side[5*n+6]=0xff000008;side[6*n+6]=0xff000008;
+    const auto profile=FighterTones(side,n,n);
+    if((profile[7*n+2]>>16&255)<145||(profile[8*n+2]>>16&255)<145||profile[4*n+2]!=side[4*n+2])
+        throw std::runtime_error("abrupt dark edge between temple and cheek");
+    auto reversed=profile;Turn(reversed,n);Turn(side,n);
+    if(FighterTones(side,n,n)!=reversed)throw std::runtime_error("asymmetric cheek correction");
+    for(bool right:{true,false}){
+        const unsigned x=right?n-3:2;
+        const auto rim=at(x,8)+(right?3:-4);
+        pose.pixels=side;
+        art.pixels.assign(size_t(wide)*wide,0);
+        for(unsigned y=0;y<n;++y)for(unsigned u=0;u<n;++u)
+            for(unsigned v=0;v<8;++v)for(unsigned k=0;k<8;++k)
+                art.pixels[((y+2)*8+v)*wide+(u+2)*8+k]=side[y*n+u];
+        art.pixels[rim]=0;
+        KeepArcade(art,side,n,n);
+        const auto direct=StandIn(pose);
+        const auto fourSide=ScaleFighter4x(pose);
+        if((art.pixels[rim]>>24)!=255||art.pixels[right?rim+1:rim-1]!=0||
+           (art.pixels[at(x,7)]>>16&255)<130||(direct->pixels[at(x,7)]>>16&255)<130||
+           (fourSide[38*(wide/2)+(x+2)*4+2]>>16&255)<130)
+            throw std::runtime_error("notch in a straight edge or extension beyond the cut-out");
+        Turn(side,n);
+    }
+    LargeFighter short_art{wide,wide,{skin}};
+    KeepArcade(short_art,face,n,n);
+    if(short_art.pixels.size()!=1||short_art.pixels.front()!=skin)throw std::runtime_error("truncated 8x image accepted");
     const auto before=art.pixels;own[0]=skin;KeepArcade(art,own,n,n);if(art.pixels!=before)throw std::runtime_error("a portrait was touched");
 }
 

@@ -45,10 +45,111 @@ inline void ShowBeyond(FighterFrame& frame,const int16_t* source,const uint32_t*
     }
 }
 
+struct ToneRepairs {std::vector<size_t> filled,edges;};
+// Balance thin shadows and clustered highlights at native resolution, before either enlargement.
+inline std::vector<uint32_t> FighterTones(const std::vector<uint32_t>& own,unsigned width,unsigned height,
+                                          ToneRepairs* repairs=nullptr){
+    auto argb=own;
+    enum{None,Dark,White,Skin,Other};std::vector<uint8_t> kind(argb.size());
+    for(size_t i=0;i<argb.size();++i)if(const uint32_t p=argb[i];p>>24){
+        const float r=float(p>>16&255),g=float(p>>8&255),b=float(p&255),hi=std::max({r,g,b}),lo=std::min({r,g,b});
+        kind[i]=lo>204&&hi-lo<30.6f?White:r>115&&r>g&&g>=b&&hi-lo>.1f*hi&&lo>.33f*hi&&g>.5f*r?Skin:hi>76.5f?Other:Dark;}
+    constexpr int reach=3;
+    for(int y=0;y<int(height);++y)for(int x=0;x<int(width);++x){
+        const size_t i=size_t(y)*width+unsigned(x);
+        // A dark fringe ending in a grey matte pixel beside a skin highlight looks like a notch at 8x.
+        // Taper the fringe into the adjacent skin without extending the cut-out into the background.
+        if(kind[i]==Other && y>=3 && y+1<int(height) && kind[i+width]==Skin &&
+           kind[i-width]==Dark && kind[i-2*width]==Dark){
+            const int step=(x==0||!kind[i-1])?1:-1;
+            const auto inner=[&](size_t j){return size_t(ptrdiff_t(j)+step);};
+            const auto edge=[&](size_t j){return x==0||x+1==int(width)||!kind[size_t(ptrdiff_t(j)-step)];};
+            const auto r=own[i]>>16&255,g=own[i]>>8&255,b=own[i]&255;
+            if(x+step>=0&&x+step<int(width)&&std::max({r,g,b})-std::min({r,g,b})<24&&
+               edge(i)&&kind[inner(i)]==White&&edge(i-width)&&edge(i-2*width)&&
+               kind[inner(i-width)]==Skin&&kind[inner(i-2*width)]==Skin){
+                if(repairs&&edge(i+width))repairs->edges.push_back(i);
+                for(unsigned k=0;k<=3;++k){
+                    const size_t j=i-k*width;
+                    if(k==3&&(!edge(j)||kind[j]!=Dark||kind[inner(j)]!=Skin))break;
+                    uint32_t pixel=own[j]&0xff000000u;
+                    for(unsigned c=0;c<24;c+=8){
+                        const unsigned cheek=own[i+width]>>c&255,adjacent=own[inner(j)]>>c&255;
+                        pixel|=(((2*cheek+adjacent)*(15-k*k)+22)/45)<<c;
+                    }
+                    argb[j]=pixel;
+                    if(repairs)repairs->filled.push_back(j);
+                }
+                // Soften the hard diagonal below the highlight, keeping the jaw and mouth untouched.
+                for(int v=1;v<=4&&y+v<int(height);++v)for(int u=0;u<=2;++u){
+                    if(x+step*u<0||x+step*u>=int(width))break;
+                    const size_t j=size_t(y+v)*width+unsigned(x+step*u);
+                    const unsigned red=own[j]>>16&255,green=own[j]>>8&255,blue=own[j]&255;
+                    if(kind[j]!=Skin&&!(kind[j]==Other&&red>green&&green>blue&&blue>red/8))continue;
+                    const int weight=(5-v)*(4-u);
+                    uint32_t pixel=own[j]&0xff000000u;
+                    for(unsigned c=0;c<24;c+=8){
+                        const int base=int(own[j]>>c&255),lit=int(own[inner(i-width)]>>c&255);
+                        pixel|=uint32_t(base+std::max(0,lit-base)*weight/16)<<c;
+                    }
+                    argb[j]=pixel;
+                    if(repairs)repairs->filled.push_back(j);
+                }
+            }
+        }
+        // A thin shadow between skin tones needs enough reflected light to keep its shape at large scales.
+        const auto pale=[&](size_t j){return kind[j]==Skin||kind[j]==White;};
+        float shadow=0;bool enclosed=false;
+        if(kind[i]==Dark){
+            const auto across=[&](unsigned at,unsigned size,unsigned step){
+                if(!at||at+1>=size)return 0.f;
+                if(pale(i-step)&&pale(i+step))return .40f;
+                if(at>1&&at+2<size&&kind[i-step]&&kind[i+step]&&pale(i-2*step)&&pale(i+2*step))return .20f;
+                return 0.f;
+            };
+            shadow=std::max(across(unsigned(x),width,1),across(unsigned(y),height,width));
+            // A short, enclosed dash under a highlight becomes a cavity when enlarged as solid black.
+            if(y>0&&y+1<int(height)&&x>0&&x+1<int(width)&&pale(i-width)&&pale(i+width)){
+                const size_t a=i-(kind[i-1]==Dark),b=i+(kind[i+1]==Dark);
+                enclosed=b-a<=1&&a>size_t(y)*width&&b+1<size_t(y+1)*width&&pale(a-1)&&pale(b+1)&&
+                         pale(a-width)&&pale(b-width)&&pale(a+width)&&pale(b+width)&&
+                         (kind[a-width]==White||kind[b-width]==White);
+            }
+        }
+        if(!shadow && kind[i]!=White && !(kind[i]==Skin && (own[i]>>16&255)>231))continue;
+        float count[5]={},skin[3]={};
+        for(int v=std::max(0,y-reach);v<=std::min(int(height)-1,y+reach);++v)for(int u=std::max(0,x-reach);u<=std::min(int(width)-1,x+reach);++u){
+            const size_t j=size_t(v)*width+unsigned(u);count[kind[j]]+=1;if(kind[j]==Skin)for(int c=0;c<3;++c)skin[c]+=float(own[j]>>(16-8*c)&255);}
+        if(count[Skin]<4||count[Skin]<=count[Other])continue;
+        if(enclosed){
+            shadow=.84f;
+            if(repairs)repairs->filled.push_back(i);
+        }
+        const float share=std::min(1.f,2*(count[Skin]-count[Other])/count[Skin]);
+        const float peak=std::clamp((count[White]-1)*.5f,0.f,1.f)*share;
+        const float tint=kind[i]==White?.68f*share:0;
+        uint32_t to=own[i]&0xff000000u;
+        for(int c=0;c<3;++c){
+            const float value=float(own[i]>>(16-8*c)&255);
+            const float out=shadow?value+shadow*share*(skin[c]/count[Skin]-value):
+                value*(1-.075f*peak)*(1-tint*(1-skin[c]/skin[0]));
+            to|=uint32_t(out+.5f)<<(16-8*c);
+        }
+        argb[i]=to;
+    }
+    return argb;
+}
+
 inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
     if(!pose.width || !pose.height || pose.pixels.size()!=size_t(pose.width)*pose.height)
         throw std::logic_error("MK5 fighter pose geometry");
     constexpr unsigned scale=mk5stage::scale;
+    // Only an opaque cut-out is a digitized pose. Leave portraits, lights and translucent layers alone.
+    const bool body=!pose.light&&!pose.thrown&&
+        std::any_of(pose.pixels.begin(),pose.pixels.end(),[](uint32_t p){return !(p>>24);})&&
+        std::all_of(pose.pixels.begin(),pose.pixels.end(),[](uint32_t p){return !(p>>24)||(p>>24)==255;});
+    const auto toned=body?FighterTones(pose.pixels,pose.width,pose.height):std::vector<uint32_t>{};
+    const auto& pixels=body?toned:pose.pixels;
     const auto w=pose.width+2*fighter_margin,h=pose.height+2*fighter_margin;
     const auto stride=w*scale;
     const auto xtaps=mk5stage::BicubicAxis(w),ytaps=mk5stage::BicubicAxis(h);
@@ -56,7 +157,7 @@ inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
     std::vector<uint32_t> row(w);
     for(unsigned y=0;y<pose.height;++y){
         for(unsigned x=0;x<pose.width;++x){
-            const auto pixel=pose.pixels[size_t(y)*pose.width+x];
+            const auto pixel=pixels[size_t(y)*pose.width+x];
             const auto alpha=pixel>>24;
             if(alpha==0 || alpha==255){
                 row[x+fighter_margin]=alpha?pixel:0;
