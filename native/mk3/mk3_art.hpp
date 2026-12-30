@@ -83,6 +83,7 @@ inline bool Painted(Stage s) {
 }
 // One frame's facts (a cache of the RAM; not state).
 struct Frame {
+    float storm = -1;
     Stage stage = Stage::none, above = Stage::none; bool risen = false, low = false; float light = 1;   // light: the scenery's own fade (its slots' palettes against the ROM's)
     std::array<Layer, 128> layer{}; int dusk = -1;   // dusk: the slot kRoofs parts (the Hidden Portal's: kHills)
     std::array<uint16_t, 128> level{};   // of 256: what a slot loaded after a finishing move darkened the stage (the game leaves it bright, a seam in the wall) takes to match the others; 0: as it is
@@ -161,7 +162,7 @@ template <class Off, class At> void Hand(const Frame& f, unsigned width, unsigne
     if (f.low) s.fall += late; else if (s.above.arena) { s.above.fall += late; s.above.edge += late; }
     const int edge = f.risen && f.above == Stage::none ? foot * int(width) : 0;
     const bool falls = f.stage == Stage::pit && fall < 0;   // the Pit's fall: past its rock, its wall and its blades the wide picture's sides are open, not their neighbour's
-    s.tick = tick; s.light = s.fade = f.light; s.colours.resize(n); s.kinds.resize(n);
+    s.tick = tick; s.storm = f.storm; s.light = s.fade = f.light; s.colours.resize(n); s.kinds.resize(n);
     std::atomic<bool> any{false};
     const bool falling = f.risen && f.above == Stage::none, low = f.low, risen = f.risen;
     // By value, and its answer returned: a flag written at every pixel beside what the other threads read costs them the cache line each time.

@@ -2241,7 +2241,7 @@ static float3 OF;                            // uMore.xyz
 #define D28 (floor(uWall*.875)+floor(WN*.75+OF.z*.25+.5)-67)
 #define MC float2(398-D16,122)               // the mouth's middle, on the face
 static const float BX[6]={100,188,235,318,441,500};   // where lightning strikes, on the far plane: two or three of them stand in open arches wherever the camera is
-static const float BP[6]={0,.25,.5,.66,.75,.33};      // and when, so that one is always there
+static const float BP[6]={0,.25,.5,.66,.75,.33};      // stagger the return strokes across the arches
 // Today's recipe in screen colours, taken back through the film curve
 float3 inv(float3 g){float3 y=pow(sat(g)*.985,2.2),a=2.43*y-2.51,b=.59*y-.03;return (-b-sqrt(max(b*b-4*a*.14*y,0)))/(2*a);}
 float3 c8(float r,float g,float b){return float3(r,g,b)/255;}
@@ -2254,7 +2254,12 @@ void place(){OF=uMore.xyz;}
 float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
 float spine(float2 p,float l){return SMP(tM1,UV(p),l).y;}
 // A strike's life: x how bright the bolt is, y its glow in the smoke (slower), z which one it is
-float3 life(int i){float u=tim/2.9+BP[i],k=floor(u);u-=k;return float3(sm(0,.02,u)*sm(.74,.48,u)*(.62+.6*vn(float2(tim*15,i*9.3))),sm(0,.10,u)*sm(1,.45,u),h11(k*3.7+i*17)*90);}
+float3 life(int i){
+    if(uStorm<0)return 0;
+    float t=uStorm,k=round((tim-t)*54.7),seed=h11(k*3.7+i*17);
+    float echo=t-.16-.24*BP[i];
+    float pulse=sm(.15,.025,t)+(.52+.34*seed)*sm(.105,.014,abs(echo));
+    return float3(pulse*(.75+.25*seed),sm(1.45,.08,t),seed*90);}
 float bol1(float2 p,float x,float y0,float y1,float sd,float sp){float y=p.y,at=x+(fbm(float2(y*.045+sd,sd),5)-.5)*sp+(fbm(float2(y*.22+sd*3,sd),3)-.5)*sp*.22,d=abs(p.x-at),on=sm(y0-2,y0+2,y)*sm(y1+3,y1-3,y);return on*(5*exp(-d*d/.35)+.55*exp(-d/2.2)+.12*exp(-d/14));}
 float bolt(float2 p,float x,float sd){float y0=6,y1=134,b=bol1(p,x,y0,y1,sd,40);[unroll]for(int i=1;i<4;++i){float yy=lerp(y0,y1,.18+.2*i),bx=x+(fbm(float2(yy*.045+sd,sd),5)-.5)*40,s=i%2?1:-1;b+=.4*bol1(float2(p.x-s*(p.y-yy)*.6,p.y),bx,yy,yy+(y1-y0)*(.34-.05*i),sd+i*5,16);}return b;}
 // A soul going up: a bright head, a tail fading below it

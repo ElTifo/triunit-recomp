@@ -46,6 +46,7 @@
 #include "mk3_dcs.hpp"
 #include "mk3_host.hpp"
 #include "mk2_audio.hpp"
+#include "../audio/custom_audio.hpp"
 #include "../audio/host_gain.hpp"
 #include "../audio/studio_master.hpp"
 #include "../launcher/launcher_legal.hpp"
@@ -65,6 +66,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <cmath>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -384,6 +386,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         // D5: host gain on the unity DCS output, then the int16 the sink plays; the canonical DCS PCM is unchanged.
         const double master_db = remastered ? mk3host::kRemasteredMasterDb : mk3host::kMasterDb;
         mk5audio::HostGain host_gain(master_db);
+        // The same thunder as the tower, at the same output level despite the different master gains.
+        const double thunder_trim = std::pow(10., (mk5audio::master_db::mk2_remastered - master_db) / 20.);
+        if (layer2 && scanout.stages) scanout.thunder.sky = customaudio::ReadWav(std::filesystem::path(argv[0]).parent_path() / "abismo.wav");
         uint64_t pcm_hash = 0xcbf29ce484222325ull;   // --state-test: the host PCM since the last hashed frame
         // Remastered: the board's mix through the studio master, in stereo (the user's approval of 26/11/2026).
         mk5audio::StudioMaster studio(mk5audio::StudioSettings::Mk3());
@@ -393,7 +398,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             for (size_t k = 0; k < n; ++k) {
                 if (remastered) {
                     const auto master = studio.Process(f[k]);
-                    const auto out = host_gain.Render<2>({double(master[0]) * 32768.0, double(master[1]) * 32768.0});
+                    std::array<double,2> bus{double(master[0]) * 32768.0, double(master[1]) * 32768.0};
+                    scanout.thunder.Mix(bus, thunder_trim);
+                    const auto out = host_gain.Render<2>(bus);
                     s[2 * k] = out[0]; s[2 * k + 1] = out[1];
                     output_nonzero += out[0] != 0 || out[1] != 0;
                 } else {

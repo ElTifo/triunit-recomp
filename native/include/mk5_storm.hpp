@@ -7,17 +7,18 @@
 namespace mk5storm {
 // One event per lightning burst, regardless of the number of flickers or display refreshes.
 struct Storm {
-    static constexpr unsigned pit=3, tower=13, forest=14; // GPU arena numbers
+    static constexpr unsigned pit=3, tower=13, forest=14, soul=29; // GPU arena numbers
     static constexpr double frame_seconds=1827925./100000000.;
     unsigned arena=0;
     uint64_t next=0,last=0;
     float Frame(uint64_t frame,unsigned stage,bool fighting) {
-        if(!fighting || (stage!=pit && stage!=tower && stage!=forest)){*this={};return -1;}
-        if(arena!=stage){
-            arena=stage;last=0;
-            next=frame+274; // first raster at or after five seconds
-        }
-        if(frame==next){
+        if(!fighting){*this={};return -1;}
+        // Count from the round, even if the renderer is still compiling on a cold start.
+        if(!next)next=frame+274;
+        if(stage!=pit && stage!=tower && stage!=forest && stage!=soul){arena=0;last=0;return -1;}
+        if(arena && arena!=stage){last=0;next=frame+274;}
+        arena=stage;
+        if(frame>=next){
             last=frame;
             // Seven to eleven seconds, long enough for either recording and its delay.
             const uint32_t seed=uint32_t(frame)*2654435761u+stage;
@@ -45,13 +46,13 @@ struct Thunder {
         }
     }
     // Stereo at 48 kHz. Add to the board and music before the common peak limiter.
-    void Mix(std::array<double,2>& bus){
+    void Mix(std::array<double,2>& bus,double trim=1.){
         if(!arena)return;
         if(cursor<0){++cursor;return;}
         const auto& wave=arena==Storm::forest?forest:sky;
         if(!wave || uint64_t(cursor)>=wave->size()/2){arena=0;return;}
         const std::size_t i=std::size_t(cursor++)*2;
-        const double gain=(arena==Storm::forest?1.65:1.4)*(fade?fade/960.:1.);
+        const double gain=(arena==Storm::forest?1.65:1.4)*(fade?fade/960.:1.)*trim;
         for(unsigned c=0;c<2;++c)bus[c]+=(*wave)[i+c]*gain;
         if(fade && !--fade)arena=0;
     }

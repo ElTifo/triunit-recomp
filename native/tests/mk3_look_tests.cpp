@@ -303,6 +303,43 @@ void Liquid() {
     Check((d.kinds[foot] & mk5stage::kStageFront) && f.opaque_order[foot] == 7 && (d.kinds[out] & mk5stage::kStageFront) && !(d.colours[out] >> 24), "liquid: a foot over it and the floor beside it stay");
 }
 // Run-ahead (F6): a frame run from a snapshot and undone leaves the painted stage and the blood on its floor as they were.
+void Storm() {
+    constexpr unsigned arena = mk5storm::Storm::soul;
+    for (bool wide : {false, true}) {
+        Rig r; Book k; Sky(r, true); k.Palette(r, 0, 0xffc35390, Clear(0x5294));
+        Scanout s; s.layers = &r.layers; k.Attach(s); s.stages = 1u << 6;
+        mk5wide::Layer<uint16_t> layer;
+        if (wide) s.EnableWide(&layer, true);
+        mk5stage::gpu_stages = 1u << (arena - 1);
+        s.look_camera = [] { return std::array<int, 2>{400, 0}; };
+        unsigned mode = 7; s.look_mode = [&] { return mode; };
+        r.Render(s);
+        Check(!s.storm.arena && !s.thunder.arena, "storm: no cue in round introduction");
+        mode = 2; s.unseen = true;
+        mk5stage::gpu_stages = 0;
+        for (unsigned i = 0; i < 274; ++i) {
+            if (i == 120 && wide) mk5stage::gpu_stages = 1u << (arena - 1);
+            s.Present(r.palette);
+        }
+        Check(s.storm.next == s.frames && !s.thunder.arena, "storm: count held frames once");
+        if (!wide) {
+            s.Present(r.palette);
+            Check(!s.thunder.arena && !s.storm.last, "storm: no thunder until the stage can show lightning");
+            mk5stage::gpu_stages = 1u << (arena - 1);
+        }
+        mk2::state::Snapshot undo; const auto fields = [&](auto& a) { a(s); };
+        undo.Save(fields); s.Present(r.palette); undo.Load(fields);
+        Check(!s.thunder.arena && !s.storm.last, "storm: undo a speculative strike");
+        s.unseen = false; r.Render(s);
+        const auto& stage = (wide ? s.wide_fighters : s.fighters).dressing.stage;
+        Check(stage.arena == arena && stage.storm == 0 && s.thunder.arena == arena && s.thunder.cursor == -31680,
+              "storm: lightning and sound share the five second cue");
+        mode = 5; r.Render(s);
+        Check(stage.storm < 0 && !s.thunder.arena && !s.storm.arena, "storm: cancel a pending sound after the round");
+        mk5stage::gpu_stages = 0;
+    }
+}
+
 void Undone() {
     std::vector<int> walked[2]; std::vector<mk3::FloorBlood::Splash> left[2];
     for (const int ahead : {0, 1}) {
@@ -321,7 +358,7 @@ void Undone() {
 }
 }
 int main() {
-    Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Doors(); Unpainted(); Moonglow(); Wide(); Dusk();
+    Storm(); Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Doors(); Unpainted(); Moonglow(); Wide(); Dusk();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

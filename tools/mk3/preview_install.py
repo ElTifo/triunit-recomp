@@ -29,6 +29,7 @@ STAGE=Path('build/native/mk3-native')
 PRODUCT=STAGE/'product'
 PROFILE=STAGE/'profile/launcher.ini'
 EXE='mk3.exe'
+THUNDER=ROOT/'custom_audio/mk2/abismo.wav'
 LABEL='MK3 nativo'
 PLAYER_CMOS=Path('profiles/player/cmos.bin')
 LAUNCHER=ROOT/'triunit.exe'
@@ -68,6 +69,7 @@ def plan():
     add(PRODUCT/EXE,how='build (tools/mk3/preview.py Preview: whole-image TMS units + host sources, generate.FLAGS)',
         sources={s:q.sha(ROOT/s) for s in preview.SOURCES},sha256='computed at install from the built file')
     add(PRODUCT/'factory-seed.bin',reference.SEED,bytes=reference.SEED.stat().st_size,sha256=q.sha(reference.SEED))
+    add(PRODUCT/THUNDER.name,THUNDER,bytes=THUNDER.stat().st_size,sha256=q.sha(THUNDER))
     for rom in manifest['roms']:
         add(PRODUCT/'roms/mk3'/rom['path'],ROOT/'roms/mk3'/rom['path'],how='hard link (no payload copy)',bytes=rom['size'],sha256=rom['sha256'])
     add(PRODUCT/'roms.txt',how='write',content_lines=len(manifest['roms']))
@@ -106,7 +108,7 @@ def package_identity(units=None):
     from tools.setup import mk3 as setup_mk3
     out=dict(schema='mk3-native-package-identity/1',sources={**{f:q.sha(ROOT/f) for f in files},**setup_mk3.identity_files()},
              roms={r['path']:dict(size=r['size'],sha256=r['sha256']) for r in manifest['roms']},
-             assets={'factory-seed.bin':q.sha(reference.SEED)})
+             assets={'factory-seed.bin':q.sha(reference.SEED),THUNDER.name:q.sha(THUNDER)})
     if units:
         import hashlib
         text={Path(u).name:Path(u).read_text('utf-8') for u in units}
@@ -124,6 +126,8 @@ def write_product(exe,root=ROOT,units=None):
     (product/'roms/mk3').mkdir(parents=True);(product/'profiles/player').mkdir(parents=True)
     shutil.copy2(exe,product/EXE)
     shutil.copy2(reference.SEED,product/'factory-seed.bin')
+    unlinked(THUNDER)
+    shutil.copy2(THUNDER,product/THUNDER.name)
     for rom in manifest['roms']:
         os.link(ROOT/'roms/mk3'/rom['path'],product/'roms/mk3'/rom['path'])
         if q.sha(product/'roms/mk3'/rom['path'])!=rom['sha256']:raise RuntimeError('ROM link differs: '+rom['path'])

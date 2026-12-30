@@ -25,6 +25,7 @@
 // The painted stages (mk3_art.hpp) are the window's: it gets each pixel's layer beside these colours, the arcade's own.
 #pragma once
 #include "mk3_art.hpp"
+#include "../include/mk5_storm.hpp"
 #include "mk3_select.hpp"
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
@@ -106,6 +107,8 @@ struct Scanout {
     std::array<mk3art::Lamps, 2> lamps_;   // the arcade's frame, the wide one
     struct { unsigned arena = 0; int wall = 0; float strike = 0; int bolt = 0, head = 0; } planes_;   // where the wide picture set the planes last (a cache, not state)
     mk3art::Frame art_;   // the painted stage of the frame (mk3_art.hpp): the window's, in the fighters' dressing
+    mk5storm::Storm storm;
+    mk5storm::Thunder thunder;
     bool Scenery(size_t a) const { return backdrop_pens[(a / kFrameWidth + kTop) * kWidth + a % kFrameWidth + kLeft] & DmaLayers::kScenery; }   // it shows there
     mk3art::Dot StageDot(size_t a) const {   // the arcade frame's pixel
         const uint32_t under = backdrop_pens[(a / kFrameWidth + kTop) * kWidth + a % kFrameWidth + kLeft];
@@ -470,6 +473,10 @@ struct Scanout {
     void Built() { if (look_camera) built_ = look_camera(); }   // the host, as the game begins to draw a page (mk3::wide::kQueueReset)
     void ReadArt(const std::vector<uint16_t>& palette) {
         art_.Read(look_slot && look_rom && look_camera && (!look_stage || look_stage() || art_) ? stages : 0, look_slot, look_rom, palette); layers->blood.liquid = bool(art_);
+        // Advance once per game frame, including held frames, before either aspect ratio takes the picture.
+        static_assert(mk5stage::kStages3 + unsigned(mk3art::Stage::soul) == mk5storm::Storm::soul);
+        art_.storm = storm.Frame(frames, mk5stage::kStages3 + unsigned(art_.stage), look_mode && look_mode() == 2);
+        thunder.Frame(storm, frames);
         if (!art_.Apart(stood_[1])) rose_ = stood_[0];
     }
     void Present(const std::vector<uint16_t>& palette) {

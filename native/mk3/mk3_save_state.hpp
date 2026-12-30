@@ -36,6 +36,9 @@ template<class A> void Fields(A& a, AdspAccess& x) { a(x.boot, x.cycle, x.pc, x.
 template<class A> void Fields(A& a, HostEvent& e) { a(e.kind, e.write_ns, e.end_ns, e.value, e.slice_min_ns, e.slice_max_ns); }
 template<class A> void Fields(A& a, DacBlock& d) { a(d.ns, d.boot, d.cycle, d.address, d.step, d.first, d.count, d.sample_ns, d.arm); }
 template<class A> void Fields(A& a, Scanout& s) {
+    s.thunder.Snapshot(a);
+    if (a.snapshot) a(s.storm.arena, s.storm.next, s.storm.last);
+    else if constexpr (A::reading) s.storm = {};
     if (a.snapshot) {   // run-ahead's: taken as a frame ends, so what every frame makes anew before it reads it (the pictures, the lines taken) stays out; what one frame leaves the next is in
         a(s.pens, s.last_partial_scan, s.frames, s.lines, s.look_arena, s.look_sky);
         auto live = std::tie(s.art_, s.gore_, s.camera_, s.stood_, s.rose_, s.built_, s.select_);   // beyond the save state
