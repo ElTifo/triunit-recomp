@@ -68,28 +68,25 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.49.1](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1), the latest release**
+**[v0.50.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0), the latest release**
 
-- **Mortal Kombat II no longer closes** when the game clears the screen right
-  after a sound command, as it could at the end of a fight. It was rare, and in
-  every earlier release.
+- **Fighters in all three Remastered games** keep more of their facial detail
+  at 4x and 8x. The filter softens harsh highlights and corrects dark spots
+  and notches along the cheek. It also works with existing Hi-Res Art.
+- **Arena lighting and detail** have been refined across Mortal Kombat II and
+  all 13 arenas in Mortal Kombat 3. In Mortal Kombat, the torches fit their
+  mounts more closely and the trees at Palace Gates have their color back.
+- **Thunder follows the lightning** in The Pit, The Tower, Living Forest and
+  Soul Chamber. The first flash comes about five seconds into the fight.
 
-With [v0.49.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0), of the same day:
-
-- **Hi-Res Art stops asking for the same poses after every match:** a fighter
-  facing left and right is one pose, and a body crossing the edge of the screen
-  is no longer a new one at each step.
-- **Fighters whole at 8x up to the edges of the widescreen picture,** in the
-  three games.
-- **Each game's Hi-Res Art page counts that game alone,** and says 100% and
-  READY only when nothing you have played is left to build.
-- **Mortal Kombat opens without a hidden PowerShell window on Windows,** and
-  `triunit.exe` carries its name and version.
+Choose **Update** on the Build page for each game you already have installed.
 
 **Earlier releases**
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.49.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1) | Fixed a rare crash in Mortal Kombat II when the screen cleared just after a sound command. |
+| [**v0.49.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0) | Hi-Res Art reuses mirrored poses, keeps fighters whole at the edges of widescreen and tracks progress separately for each game. |
 | [**v0.48.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.48.0) | The painted arenas of the three games drawn again, clean and sharper, and the Hidden Portal painted: 30 in all. Fighters lit by the arena, with smoother outlines and a shadow; what they throw is smooth too. |
 | [**v0.47.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.47.0) | Hi-Res Art about five times faster on Windows, with a page of its own. A much lighter app, which never closes a game. Options without effect say so on their row. |
 | [**v0.46.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.46.0) | A painted select screen in Mortal Kombat 3. A pause key in the three games. Mortal Kombat's sound board down to its filters. Noob's Dorfen and the Balcony painted. Save states of Mortal Kombat made before it do not load. |
