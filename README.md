@@ -68,17 +68,11 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.51.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0), the latest release**
+**[v0.51.1](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1), the latest release**
 
-- **Windows setup** can download portable build tools with your permission
-  or locate an existing MSYS2 installation on another drive.
-- **[Launch a game directly](#launch-one-installed-game)** from a shortcut or front end with `--play mk1`, `--play mk2` or `--play mk3`.
-- **Widescreen with arcade arenas** is available in all three Remastered
-  games. Set **SCREEN** to **WIDE** and **ARENAS** to **ARCADE**.
-- **[Custom music](#your-own-music-custom_audio)** in Mortal Kombat and
-  Mortal Kombat II now has a file checker, an importer and session reports
-  that show which slot a scene uses.
-- **MK1 Remastered now has two playable secret characters.**
+In **MK1 Remastered**, both playable secret characters now keep their
+correct costume colors in all three **Test Your Might** challenges.
+Original Arcade is unchanged.
 
 Choose **Update** on the Build page for each game you already have installed.
 
@@ -86,6 +80,7 @@ Choose **Update** on the Build page for each game you already have installed.
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.51.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0) | Two playable secret characters in MK1 Remastered, portable Windows setup, direct launch, widescreen with arcade arenas and custom music tools. |
 | [**v0.50.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0) | Improved facial detail and arena lighting in all three Remastered games, with thunder timed to lightning. |
 | [**v0.49.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1) | Fixed a rare crash in Mortal Kombat II when the screen cleared just after a sound command. |
 | [**v0.49.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0) | Hi-Res Art reuses mirrored poses, keeps fighters whole at the edges of widescreen and tracks progress separately for each game. |
