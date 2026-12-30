@@ -79,6 +79,21 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertEqual(result["exit_code"], 19)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows job accounting and exception codes")
+    def test_silent_native_failure_reports_status_and_memory(self):
+        # Return the status explicitly so no crash dialog or dump is produced.
+        with quality.scratch_tree() as (scratch, _):
+            for status, reason in ((0xc0000005, "access violation"), (0xc00000fd, "stack overflow"),
+                                   (0xc0000374, "heap corruption"), (0xc0000017, "out of memory")):
+                code = f"import ctypes; ctypes.windll.kernel32.ExitProcess(ctypes.c_uint32({status}))"
+                result = quality.command([sys.executable, "-B", "-c", code], scratch)
+                self.assertFalse(result["passed"])
+                self.assertEqual(result["exit_code"], status)
+                self.assertIn(reason, result["error"])
+                metrics = result["metrics"]
+                self.assertGreater(metrics["peak_process_bytes"], 0)
+                self.assertGreaterEqual(metrics["peak_job_bytes"], metrics["peak_process_bytes"])
+
     def test_output_is_bounded_in_memory(self):
         with quality.scratch_tree() as (scratch, _):
             result = quality.command([sys.executable, "-c", "print('x'*300000)"], scratch)

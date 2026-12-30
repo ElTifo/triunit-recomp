@@ -5,6 +5,18 @@
 #include <iostream>
 #include <limits>
 int main(int argc,char** argv) {try {
+    {
+        mk5storm::Thunder thunder;
+        thunder.sky=std::vector<int16_t>{100,-100,123}; // last stereo frame truncated
+        for(int64_t cursor:{int64_t(1),std::numeric_limits<int64_t>::max()}){
+            thunder.arena=mk5storm::Storm::pit;
+            thunder.cursor=cursor;
+            std::array<double,2> bus{7,-8};
+            thunder.Mix(bus);
+            if(thunder.arena || bus[0]!=7 || bus[1]!=-8)
+                throw std::runtime_error("thunder read past the final stereo frame");
+        }
+    }
     for(unsigned arena=1;arena<=19;++arena){
         mk5storm::Storm storm;
         for(uint64_t start:{1000u,3000u}){
@@ -115,7 +127,9 @@ int main(int argc,char** argv) {try {
             const size_t at=2*(forest?53760:31680);
             const int expected=int((forest?1650:1400)*std::pow(10.0,mk5audio::master_db::mk2_remastered/20));
             const std::array<float,512> silence{};
-            while(out.size()<at+4)audio.Feed(audio.SourceSamples(),silence.data(),silence.size());
+            for(size_t n=0;out.size()<at+4 && n<256;++n)
+                audio.Feed(audio.SourceSamples(),silence.data(),silence.size());
+            if(out.size()<at+4)throw std::runtime_error("thunder mixer stalled before the impulse");
             for(size_t i=0;i<out.size();++i)
                 if(out[i]!=(i==at?expected:i==at+1?-expected:0))
                     throw std::runtime_error("wrong thunder timing, gain or stereo placement");

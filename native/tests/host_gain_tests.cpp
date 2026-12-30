@@ -26,5 +26,18 @@ int main(){try{
  need(std::abs(20*std::log10(mk5audio::HostGain::ceiling/32768)+1.1)<.001,"ceiling is not -1.1 dBFS");
  bool rejected=false;try{unity.Render<1>({std::nan("")});}catch(const std::invalid_argument&){rejected=true;}
  need(rejected,"non-finite mix accepted");
+ // Reject incomplete blocks before processing even the first frame.
+ int16_t block[]={71,100,-100,72};
+ unsigned calls=0;
+ auto effect=[&](auto& bus){++calls;bus[0]+=7;bus[1]-=7;};
+ for(unsigned channels:{0u,2u,3u}){
+     rejected=false;
+     try{unity.Process(block,block,3,channels,effect);}catch(const std::invalid_argument&){rejected=true;}
+     need(rejected && !calls && block[0]==71 && block[1]==100,"invalid block touched the audio buffer");
+ }
+ mk5audio::HostGain clean(0.0);
+ clean.Process(nullptr,nullptr,0,2,effect);
+ clean.Process(block+1,block+1,2,2,effect);
+ need(calls==1 && block[0]==71 && block[1]==107 && block[2]==-107 && block[3]==72,"in-place stereo effect crossed its bounds");
  std::cout<<"PASS host gain exact, limiter only over the ceiling, release, balance and saturation/limiter counters\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

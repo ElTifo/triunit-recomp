@@ -114,13 +114,8 @@ def scratch_tree():
         cleanup.update(guard.remove_tree(scratch, STAGE))
 
 
-def process_metrics(process):
-    """Windows counters for this process only; no heap/leak claims. POSIX: the wait4 rusage of the reaped root (its
-    peak includes the descendants it waited for)."""
-    if os.name != "nt":
-        usage = getattr(process, "rusage", None)
-        return {} if usage is None else {"peak_working_set_bytes": usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024),
-                                         "cpu_seconds": usage.ru_utime + usage.ru_stime}
+if os.name == "nt":
+    # Bind once. Only the output buffers are private to each 50 ms sample.
     from ctypes import wintypes as w
 
     class Memory(ctypes.Structure):
@@ -129,17 +124,26 @@ def process_metrics(process):
             ("peak_rss", "rss", "peak_pool", "pool", "peak_nonpaged", "nonpaged",
              "pagefile", "peak_pagefile")]
 
+    get_memory = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+    get_memory.argtypes = [w.HANDLE, ctypes.POINTER(Memory), w.DWORD]
+    get_times = ctypes.WinDLL("kernel32", use_last_error=True).GetProcessTimes
+    get_times.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
+
+
+def process_metrics(process):
+    """Windows counters for this process only; no heap/leak claims. POSIX: the wait4 rusage of the reaped root (its
+    peak includes the descendants it waited for)."""
+    if os.name != "nt":
+        usage = getattr(process, "rusage", None)
+        return {} if usage is None else {"peak_working_set_bytes": usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024),
+                                         "cpu_seconds": usage.ru_utime + usage.ru_stime}
     handle = w.HANDLE(int(process._handle))
     memory = Memory()
     memory.cb = ctypes.sizeof(memory)
     result = {}
-    psapi = ctypes.WinDLL("psapi", use_last_error=True)
-    psapi.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.POINTER(Memory), w.DWORD]
-    if psapi.GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.cb):
+    if get_memory(handle, ctypes.byref(memory), memory.cb):
         result["peak_working_set_bytes"] = int(memory.peak_rss)
     created, ended, kernel, user = (w.FILETIME() for _ in range(4))
-    get_times = ctypes.WinDLL("kernel32", use_last_error=True).GetProcessTimes
-    get_times.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
     if get_times(handle, *map(ctypes.byref, (created, ended, kernel, user))):
         ticks = sum((x.dwHighDateTime << 32) | x.dwLowDateTime for x in (kernel, user))
         result["cpu_seconds"] = ticks / 10_000_000
@@ -300,12 +304,12 @@ class ProcessJob:
             raise ctypes.WinError(ctypes.get_last_error())
         return (ctypes.c_uint32 * 12).from_buffer(accounting)[10]
 
-    def peak(self):
-        """Peak memory of the largest process the job ever held (cc1plus for a g++ driver)."""
+    def peaks(self):
+        """Peak committed bytes for the largest process and the entire job, including children."""
         limits = self.Extended()
         if not self.kernel.QueryInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
             raise ctypes.WinError(ctypes.get_last_error())
-        return int(limits.peak_process_memory)
+        return {"peak_process_bytes": int(limits.peak_process_memory), "peak_job_bytes": int(limits.peak_job_memory)}
 
     def close(self):
         try:
@@ -356,8 +360,8 @@ class ProcessGroup:
         except (ProcessLookupError, PermissionError):   # macOS: EPERM when only zombies are left (CI 15/12)
             return 0
 
-    def peak(self):
-        return self.usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024)   # bytes on macOS, KiB on Linux
+    def peaks(self):
+        return {"peak_process_bytes": self.usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024)}
 
     def close(self):
         if self.process is None:
@@ -480,7 +484,7 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
         # launch, timeout and output-pipe failures. The job survives root exit.
         if job:
             try:
-                metrics["peak_process_bytes"] = job.peak()
+                metrics.update(job.peaks())
             except Exception:
                 pass
             try:
@@ -505,6 +509,13 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
         result.update(exit_code=process.returncode if process else None, metrics=metrics,
                       stdout=b"".join(chunks).decode("utf-8", errors="replace"),
                       discarded_output_bytes=discarded)
+        if os.name == "nt" and process and process.returncode and not result["timed_out"]:
+            code = process.returncode & 0xffffffff
+            fault = {0xc0000005: "access violation", 0xc0000017: "out of memory",
+                     0xc00000fd: "stack overflow", 0xc0000374: "heap corruption",
+                     0xc0000409: "fast fail"}.get(code)
+            if fault:
+                result["error"] = f"Windows 0x{code:08X} ({fault})"
     result["wall_seconds"] = round(time.perf_counter() - started, 6)
     return timeline(args, result, environment)
 
@@ -601,8 +612,9 @@ CASE_MEMORY, SCRIPT_MEMORY = 600 << 20, 1 << 30   # one unit; a script's build
 CLOSURE_MEMORY = 2 * CASE_MEMORY   # a whole-program build, two units at a time: 93 s with a cold cache (22/12), the tests give it 240
 # The longest scripts by the clock (22/12, side by side), in the order they start: none is left for the end. A split script's
 # part goes by its own title. The light ones (PYTHON_ONLY) go before the other whole-program ones, or the first minute has idle cores.
-LONGEST = ("mk2-test_save_state-1", "mk2-test_save_state-5", "test_live_suspend.py", "test_valid_host_edges.py",
-           "test_valid_cmos_draw_generator.py", "test_host_runtime.py", "mk2-test_valid_cmos_startup-1", "test_reference.py",
+LONGEST = ("mk2-test_valid_cmos_startup-1", "test_executor.py", "test_profile_session.py", "test_live_suspend.py",
+           "mk2-test_save_state-1", "mk2-test_save_state-5", "test_valid_host_edges.py",
+           "test_valid_cmos_draw_generator.py", "test_host_runtime.py", "test_reference.py",
            "mk2-test_valid_cmos_startup-4", "test_first_fight_ops.py",
            "test_start_release.py", "test_save_state.py", "test_architectural_dispatch.py", "test_first_fight_video.py",
            "test_native_dependencies.py")   # 6 s, nearly all of it waiting
@@ -821,7 +833,8 @@ def fast(cc, sanitizer, scratch, graphics=False):
     def report(row):
         print(f"{'PASS' if row['passed'] else 'FAIL'} {row['name']}", flush=True)
         if not row["passed"]:
-            print((row.get("run") or row["build"])["output_tail"], flush=True)
+            failure = row.get("run") or row["build"]
+            print(failure.get("error", ""), failure["output_tail"], flush=True)
         return row
 
     def build_case(case):

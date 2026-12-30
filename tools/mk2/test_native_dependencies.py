@@ -24,12 +24,12 @@ class NativeDependencyTests(unittest.TestCase):
                 '-E','-MM','-MT','native-dependencies',source],quality.ROOT,
                 cwd=quality.ROOT,env=native.environment(),timeout=30)
         import shlex   # make-escaped spaces in the absolute generated/ include paths
-        tokens=[]
+        tokens=set()   # Resolve each distinct spelling once, even when all generated units include it.
         with ThreadPoolExecutor(4) as pool:
             for result in pool.map(closure,sources):
                 self.assertTrue(result['passed'],result['stdout'])
                 self.assertEqual(result['discarded_output_bytes'],0)
-                tokens+=shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' '))
+                tokens.update(shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' ')))
         def named(path):   # generated includes carry their former source-tree name (native/mk2/<name>)
             if path.parent.parent.as_posix().endswith('generated/mk2'):return 'native/mk2/'+path.name
             return path.relative_to(quality.ROOT).as_posix()
