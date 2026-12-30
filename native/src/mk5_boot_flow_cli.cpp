@@ -264,7 +264,11 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     runner.AttachVideo(*glyph_bank,blood_decals);
                     std::unique_ptr<Mk5Scanout> screen;
                     if(o.decompressor)screen=std::make_unique<Mk5Scanout>(irq,m,blood_decals?&runner.Video():nullptr);
-                    if(remastered && screen)screen->thunder=host.thunder;
+                    mk5secret::Session secrets, saved_secrets;
+                    if(blood_decals && screen){
+                        screen->thunder=host.thunder;
+                        runner.EnableSecrets(secrets);screen->secrets=&secrets;
+                    }
                     if(widescreen && screen){runner.EnableWide();screen->EnableWidePresentation(runner.Video());}
                     std::unique_ptr<Mk5Window> window;uint64_t shown_frame=0;auto active_base=o.body.active_di;
                     // F5/F7: one slot per edition, in memory and in saves/mk1/<program sha>/, between two ContinueMain calls.
@@ -273,7 +277,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     const auto state_request=[&](Mk5Window::StateRequest request){
                         const Mk5LiveSession live{runner,*screen,*host.audio,*host.gain};
                         if(request==Mk5Window::StateRequest::Save){
-                            slot=Mk5SaveLiveState(live);
+                            slot=Mk5SaveLiveState(live);saved_secrets=secrets;
                             std::error_code error;std::filesystem::create_directories(slot_path.parent_path(),error);
                             auto pending=slot_path;pending+=L".tmp";
                             {std::ofstream file(pending,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(slot.data()),std::streamsize(slot.size()));if(!file)error=std::make_error_code(std::errc::io_error);}
@@ -288,6 +292,8 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                             mk5state::CheckLiveState(bytes,mk5state::LiveIdentity(live));
                         }catch(const std::exception& e){std::cerr<<"MK1 save state not loaded: "<<e.what()<<'\n';return;}
                         Mk5LoadLiveState(bytes,live);
+                        secrets.side=saved_secrets.side;
+                        secrets.breaking={};
                         shown_frame=screen->frames();   // the restored frame counter; present from the next frame on
                         std::cerr<<"MK1 state loaded from "<<(slot.empty()?slot_path.generic_string():std::string("memory"))<<'\n';
                     };
@@ -314,7 +320,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     };
                     const auto tally=[&](const TaskBodyResult& r){++main_calls;main_cycles+=r.reference_cycles;main_instructions+=r.instruction_count;main_yields+=r.yields;main_loops+=r.main_loops;};
                     // The frame ahead that was shown and not yet undone (ahead_pending): its calls and the controls it ended with.
-                    const auto ahead_fields=[&](auto& a){a(runner,*screen,*host.audio,*host.gain);};
+                    const auto ahead_fields=[&](auto& a){a(runner,*screen,*host.audio,*host.gain,secrets);};
                     bool ahead_pending=false;std::vector<TaskBodyResult> ahead_calls;auto ahead_di=o.body.active_di;
                     const auto undo_ahead=[&]{
                         if(!ahead_pending)return;

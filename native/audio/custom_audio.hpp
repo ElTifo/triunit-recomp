@@ -4,6 +4,7 @@
 // linked, unreadable or in another format stays empty and the caller plays the arcade's own music instead.
 #include "tiny_json.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -26,10 +27,51 @@ struct Track {
     uint64_t Frames()const{return pcm.size()/2;}
 };
 
-struct Report {unsigned loaded=0,missing=0,rejected=0;bool slots_json=false,slots_json_rejected=false;};
+// Presentation diagnostics only. Remember recent requests even for slots playing the board's own music.
+struct Report {
+    unsigned loaded=0,missing=0,rejected=0;
+    bool slots_json=false,slots_json_rejected=false;
+    struct Slot {std::string name,file,status,reason;};
+    std::vector<Slot> slots;
+    struct Event {uint64_t sample;unsigned command;size_t slot;};
+    std::array<Event,64> events{};
+    size_t count=0;
+    void Request(uint64_t sample,unsigned command,size_t slot) noexcept {
+        events[count++%events.size()]={sample,command,slot};
+    }
+    // Only manifest names, SafeName-checked aliases and fixed messages enter the session log.
+    std::string Json()const{
+        std::string s="\"music_config\":\""+std::string(slots_json_rejected?"ignored":slots_json?"slots.json":"defaults")+"\",\"music_slots\":[";
+        for(size_t i=0;i<slots.size();++i){
+            const auto& slot=slots[i];
+            if(i)s+=',';
+            s+="{\"slot\":\""+slot.name+"\",\"file\":\""+slot.file+"\",\"status\":\""+slot.status+"\",\"reason\":\""+slot.reason+"\"}";
+        }
+        s+="],\"music_events\":[";
+        const auto first=count-std::min(count,events.size());
+        for(size_t i=first;i<count;++i){
+            const auto& e=events[i%events.size()];
+            if(i!=first)s+=',';
+            s+="{\"ms\":"+std::to_string(e.sample/(rate/1000))+",\"command\":"+std::to_string(e.command)+",\"slot\":\""+slots.at(e.slot).name+"\"}";
+        }
+        return s+"]";
+    }
+};
 
 namespace detail {
-using tinyjson::Linked;using tinyjson::Read;using tinyjson::Value;using tinyjson::Parser;
+using tinyjson::Value;using tinyjson::Parser;
+#ifdef _WIN32
+using tinyjson::Read;
+#else
+inline std::optional<std::string> Read(const std::filesystem::path& path,uintmax_t limit){
+    std::error_code error;
+    for(auto p=path;!p.empty();p=p.parent_path()){
+        if(std::filesystem::is_symlink(p,error)||error)return std::nullopt;
+        if(p==p.root_path())break;
+    }
+    return tinyjson::Read(path,limit);
+}
+#endif
 inline uint32_t Le(const std::string& b,size_t at,unsigned n){uint32_t v=0;for(unsigned i=0;i<n;++i)v|=uint32_t(uint8_t(b[at+i]))<<(8*i);return v;}
 inline bool SafeName(const std::string& n){
     if(n.empty()||n.size()>64||n.front()=='.')return false;
@@ -78,6 +120,7 @@ inline std::vector<std::optional<Track>> LoadSlots(const std::filesystem::path& 
     Report local;auto& r=report?*report:local;r=Report{};
     std::vector<std::optional<Track>> tracks(slots.size());
     detail::Value config;
+    for(const auto& name:slots)r.slots.push_back({name,name+".wav","missing","directory unset"});
     if(directory.empty())return tracks;
     if(const auto text=detail::Read(directory/"slots.json",max_slots_bytes)){
         detail::Parser parser(*text);detail::Value root;
@@ -86,16 +129,28 @@ inline std::vector<std::optional<Track>> LoadSlots(const std::filesystem::path& 
             if(it!=root.fields.end()&&it->second.kind==detail::Value::Object){config=it->second;r.slots_json=true;}
             else r.slots_json_rejected=true;
         }else r.slots_json_rejected=true;
+    }else{
+        std::error_code error;
+        r.slots_json_rejected=std::filesystem::exists(directory/"slots.json",error)||error;
     }
     for(size_t i=0;i<slots.size();++i){
+        auto& info=r.slots[i];
+        const auto reject=[&](const char* reason){info.status="rejected";info.reason=reason;++r.rejected;};
         const auto entry=config.fields.find(slots[i]);
         const detail::Value* o=entry!=config.fields.end()?&entry->second:nullptr;
-        if(o&&o->kind!=detail::Value::Object){++r.rejected;continue;}
-        std::string file=slots[i]+".wav";
-        if(o){const auto f=o->fields.find("file");if(f!=o->fields.end()){if(f->second.kind!=detail::Value::String||!detail::SafeName(f->second.text)){++r.rejected;continue;}file=f->second.text;}}
+        if(o&&o->kind!=detail::Value::Object){reject("invalid slots.json entry");continue;}
+        auto& file=info.file;
+        if(o){
+            const auto f=o->fields.find("file");
+            if(f!=o->fields.end()){
+                if(f->second.kind!=detail::Value::String||!detail::SafeName(f->second.text)){file.clear();reject("unsafe file name");continue;}
+                file=f->second.text;
+            }
+        }
         std::error_code error;
-        if(!std::filesystem::exists(directory/file,error)){++r.missing;continue;}
-        auto pcm=ReadWav(directory/file);if(!pcm){++r.rejected;continue;}
+        if(!std::filesystem::exists(directory/file,error)&&!error){info.reason="file absent";++r.missing;continue;}
+        if(error){reject("file inaccessible");continue;}
+        auto pcm=ReadWav(directory/file);if(!pcm){reject("unreadable or invalid 48000 Hz PCM16 WAV");continue;}
         Track t;t.pcm=std::move(*pcm);t.loop=i<loops.size()?bool(loops[i]):true;t.end=t.Frames();
         bool valid=true;
         const auto frame=[&](const char* key,uint64_t fallback){
@@ -114,7 +169,8 @@ inline std::vector<std::optional<Track>> LoadSlots(const std::filesystem::path& 
         t.begin=frame("begin",0);t.end=frame("end",t.Frames());
         const bool window=o&&(o->fields.count("loop_begin")||o->fields.count("loop_end"));
         if(window){t.repeat_begin=frame("loop_begin",t.begin);t.repeat_end=frame("loop_end",t.end);}
-        if(!valid||t.begin>=t.end||(window&&(t.repeat_begin<t.begin||t.repeat_end>t.end||t.repeat_begin>=t.repeat_end))){++r.rejected;continue;}
+        if(!valid||t.begin>=t.end||(window&&(t.repeat_begin<t.begin||t.repeat_end>t.end||t.repeat_begin>=t.repeat_end))){reject("invalid cut, loop or gain");continue;}
+        info.status="usable";info.reason.clear();
         tracks[i]=std::move(t);++r.loaded;
     }
     return tracks;

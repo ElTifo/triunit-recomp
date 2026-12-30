@@ -1,4 +1,5 @@
 #pragma once
+#include "../audio/custom_audio.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -10,6 +11,7 @@ namespace mk5audio {
 class RemasteredMusic {
  struct Slot {std::vector<int16_t> pcm;uint64_t begin=0,end=0,repeat_begin=0,repeat_end=0;bool loop=true;float gain=.125f;};
  std::vector<Slot> tracks;
+ customaudio::Report report;
  std::array<uint64_t,32> commands{};
  int active=-1;uint64_t position=0,limit=0,starts=0,rendered=0,clipped=0,loops=0,finishes=0;unsigned loaded=0;
  std::string fingerprint;   // the loaded slots (presence, window, loop, gain, PCM): binds a save state to them
@@ -21,7 +23,8 @@ class RemasteredMusic {
  }
 public:
  explicit RemasteredMusic(const std::filesystem::path& directory);
- void Command(uint16_t value);
+ void Command(uint16_t value,uint64_t sample=0);
+ std::string MusicDiagnostics()const{return report.Json();}
  // True while a user track replaces the board's music: the caller then passes the board without its music.
  bool Replaces()const{return active>=0;}
  // The board's stereo master, plus the user's track when one replaces the music.

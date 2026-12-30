@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include "mk5_secrets.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,16 +10,16 @@
 // know of a frame of it, read from the arcade's RAM, its program and its graphics (a cache for the picture; not state, and
 // nothing goes back). The window paints it as one more stage (mk5_stage_gpu.hpp, kArena); without a GPU the arcade's own shows.
 namespace mk5select {
-inline constexpr unsigned kArena = 9, kArena2 = 20 /* MK2's (mk2_select.hpp) */, kArena3 = 8 /* MK3's (mk3_select.hpp) */, kMost = 15, kCells = 8, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
+inline constexpr unsigned kArena = 9, kArena2 = 20 /* MK2's (mk2_select.hpp) */, kArena3 = 8 /* MK3's (mk3_select.hpp) */, kMost = 15, kCells = 10, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
 inline constexpr bool Is(unsigned arena) { return arena == kArena || arena == kArena2 || arena == kArena3; }
 // A game's sheet (mk5_select_sheet.hpp): its portraits plain, then confirmed, a row each; three bands of letters under them.
 // stone: the part the stone is carved after (new pixels: carved again); line: their pixels a row; rows: of the frame that a band keeps.
 struct Layout { unsigned arena, cells, width, height, stone, sheet_width, sheet_height, letters, line, rows, band_top[2]; };
-inline constexpr Layout kFirst{kArena, kCells, kWidth, kHeight, kMedal, 3776, 1712, 1184, 3776, 22, {8, 232}}, kSecond{kArena2, 12, 55, 70, 2 * kMost + 1, 5280, 1648, 1120, 3328, 19, {3, 254}}, kThird{kArena3, 15, 48, 59, 2 * kMost + 1, 5760, 1472, 944, 3328, 22, {8, 229}};
+inline constexpr Layout kFirst{kArena, kCells, kWidth, kHeight, kMedal, 4720, 1712, 1184, 3776, 22, {8, 232}}, kSecond{kArena2, 12, 55, 70, 2 * kMost + 1, 5280, 1648, 1120, 3328, 19, {3, 254}}, kThird{kArena3, 15, 48, 59, 2 * kMost + 1, 5760, 1472, 944, 3328, 22, {8, 229}};
 inline constexpr const Layout& Of(unsigned arena) { return arena == kArena2 ? kSecond : arena == kArena3 ? kThird : kFirst; }
 // The seven portraits by the fighter's number, then the medal: graphics bit, palette, the palette once confirmed, place in the 534-column frame.
 struct Fact { uint32_t source, palette, picked; int x, y; };
-inline constexpr Fact kFacts[kCells] = {{0x01fff088, 0xffea08e0, 0xffdb9140, 101, 46}, {0x020056dc, 0xffea0cf0, 0xffdb9550, 168, 46}, {0x020189d8, 0xffea1920, 0xffdba180, 168, 128}, {0x0200bd30, 0xffea1100, 0xffdb9960, 235, 128},
+inline constexpr Fact kFacts[kMedal+1] = {{0x01fff088, 0xffea08e0, 0xffdb9140, 101, 46}, {0x020056dc, 0xffea0cf0, 0xffdb9550, 168, 46}, {0x020189d8, 0xffea1920, 0xffdba180, 168, 128}, {0x0200bd30, 0xffea1100, 0xffdb9960, 235, 128},
     {0x02012384, 0xffea1510, 0xffdb9d70, 302, 128}, {0x0201f02c, 0xffea1d30, 0xffdba590, 302, 46}, {0x02025680, 0xffea2140, 0xffdba9a0, 369, 46}, {0x02936b64, 0xffe95e50, 0, 235, 46}};
 inline constexpr int kMedalSize[4] = {64, 61, -1, 5};                  // the medal's own width, height and place in its cell
 inline constexpr uint32_t kStone = 0xffe95e50;                         // the screen's own palette
@@ -26,15 +27,18 @@ inline constexpr uint32_t kDigits[2] = {0xffe3d580, 0xffe3d5e0};       // the pl
 inline constexpr uint32_t kFighter[2] = {0x01051290, 0x01051570}, kState[2] = {0x01051200, 0x010514e0};   // RAM: under the cursor; 3 choosing, 4 confirmed
 inline constexpr unsigned kChoosing = 4, kLeaving = 13;                // the game's modes: the screen, and its fade
 
-enum Cell : uint8_t { kPlain, kPicked, kFlash };
+enum Cell : uint8_t { kPlain, kPicked, kFlash, kLocked };
 struct Picture { unsigned width = 0, height = 0; std::vector<uint32_t> pixels; };   // 0xffRRGGBB
 // A part of the sheet the shader reads (mk5_select_sheet.hpp); a new object whenever its pixels change.
 struct Patch { unsigned x = 0, y = 0, width = 0, height = 0; std::vector<uint32_t> pixels; };
-struct Art { std::array<Picture, 2 * kMost> cell; std::array<Picture, 2> digit; std::shared_ptr<const Patch> stone; };   // cell: as shown, then as confirmed (Layout::cells later); digit: nonzero where drawn; stone: MK2's medal, a part of its own
+struct Cloth { uint32_t yellow, alternate, green, red; };
+struct Art { std::array<Cloth,30> cloth{}; std::array<Picture, 2 * kMost> cell; std::array<Picture, 2> digit; std::shared_ptr<const Patch> stone; };   // cell: as shown, then as confirmed (Layout::cells later); digit: nonzero where drawn; stone: MK2's medal, a part of its own
 struct Screen {
     std::shared_ptr<const Art> art;                       // null: the frame does not show this screen
     const Layout* layout = &kFirst;
     std::array<int, 2> who{}, state{};                    // state: 0 out, 1 choosing, 2 confirmed
+    std::array<unsigned,2> breaking{};
+    std::array<bool,2> hide{};
     std::array<uint8_t, kMost> cell{};
     std::array<uint32_t, 8> rows{};                       // a bit a row: shown (the screen comes in by strips)
     float light = 1;                                      // the fade as it leaves
@@ -56,6 +60,25 @@ template <class Rom, class Gfx> std::shared_ptr<const Art> Load(Rom&& rom, Gfx&&
     const Picture medal = Decode(kFacts[kMedal].source, unsigned(kMedalSize[0]), unsigned(kMedalSize[1]), kFacts[kMedal].palette, rom, gfx);
     auto& cell = art->cell[kMedal]; cell = {kWidth, kHeight, std::vector<uint32_t>(size_t(kWidth) * kHeight, medal.pixels[0])};
     for (int y = 0; y < kMedalSize[1]; ++y) for (int x = 0; x < int(kWidth); ++x) cell.pixels[size_t(y + kMedalSize[3]) * kWidth + size_t(x)] = medal.pixels[size_t(y) * medal.width + size_t(x - kMedalSize[2])];
+    const auto swatch=[&](unsigned at,unsigned i){
+        const unsigned c=rom(at+16*(i+1));
+        const auto channel=[](unsigned v){return ((v&31)<<3)|((v&31)>>2);};
+        return (channel(c>>10)<<16)|(channel(c>>5)<<8)|channel(c);
+    };
+    for(unsigned k=0;k<art->cloth.size();++k){
+        const unsigned pen=k+34,first=swatch(0xffe9bb80,pen),second=swatch(0xffc852b0,pen);
+        art->cloth[k]={first,second,pen==63?0xffffffu:swatch(mk5secret::GreenPalette,pen),
+                       pen==63?0xffffffu:(first&0xff0000)|((first&255)/2*0x101)};
+    }
+    for(unsigned i=0;i<2;++i)for(unsigned k=0;k<2;++k){
+        auto& face=art->cell[mk5secret::First+i+k*kCells];
+        const auto& base=kFacts[mk5secret::Base];
+        face=Decode(base.source,kWidth,kHeight,base.palette,[&](uint32_t at){
+            const unsigned pen=(at-base.palette)/16-1,c=rom(at);
+            return mk5secret::cloth(pen)?mk5secret::dye(i?mk5secret::Red:mk5secret::Green,c):c;
+        },gfx);
+        if(k)for(auto& c:face.pixels)c=0xff000000u|((c&0xfefefe)>>1);
+    }
     for (unsigned d = 0; d < 2; ++d) { const uint32_t at = kDigits[d]; art->digit[d] = Decode(uint32_t(rom(at + 64) | rom(at + 80) << 16) - 0x02000000u, std::min<unsigned>(rom(at), 32), std::min<unsigned>(rom(at + 16), 32), 0, rom, gfx); }
     return art;
 }
@@ -83,8 +106,21 @@ struct Follow {
         }
     }
 };
-// What only the finished picture says: which rows are in, and how each portrait is drawn (its own colours, the confirmed
-// ones, or the flash between them). Asked of the pixels; a row or a portrait that is not in keeps what it had.
+inline void Secrets(Screen& s,const mk5secret::Session& game){
+    s.breaking=game.breaking;
+    for(unsigned i=0;i<2;++i)s.cell[mk5secret::First+i]=game.open(i?mk5secret::Red:mk5secret::Green)?kPlain:kLocked;
+    for(unsigned p=0;p<2;++p){
+        const auto& player=game.side[p];
+        s.hide[p]=player.choosing && (player.changing || player.target<7 ||
+                  (player.cursor && !game.open(player.cursor)));
+        if(!player.cursor && player.target<7 && player.choosing)s.who[p]=int(player.target);
+        if(!s.state[p] || !player.cursor)continue;
+        const unsigned id=mk5secret::First+unsigned(player.cursor)-1;
+        s.who[p]=int(id);
+        if(s.state[p]==2 && game.open(player.cursor))s.cell[id]=kPicked;
+    }
+}
+// The original frame supplies the lit rows and the seven portrait effects.
 inline void See(Screen& s, const uint32_t* shown, unsigned width, unsigned height, bool leaving) {
     const int off = (534 - int(width)) / 2;
     s.rows.fill(leaving ? ~0u : 0u);
@@ -94,6 +130,10 @@ inline void See(Screen& s, const uint32_t* shown, unsigned width, unsigned heigh
         if (lit > 60) s.rows[y / 32] |= 1u << (y % 32);
     }
     for (unsigned i = 0; i < 7; ++i) {
+        if(i==mk5secret::Base && (s.who[0]>=8 || s.who[1]>=8) &&
+           !(s.who[0]==int(i) && s.state[0]==2) && !(s.who[1]==int(i) && s.state[1]==2)){
+            s.cell[i]=kPlain;continue;
+        }
         unsigned n = 0; std::array<unsigned, 3> hit{};
         for (unsigned y = 0; y < kHeight; ++y) for (unsigned x = 0; x < kWidth; ++x) {
             const uint32_t c = shown[size_t(kFacts[i].y + int(y)) * width + size_t(kFacts[i].x - off + int(x))] & 0xffffff; if (!c) continue;

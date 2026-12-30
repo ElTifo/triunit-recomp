@@ -36,6 +36,7 @@ public:
  const std::vector<int16_t>& Pcm()const;
  // Optional host-only output; canonical Pcm(), CPU and board events stay original.
  void EnableRemasteredMusic(const std::filesystem::path& directory);
+ void Reveal();
  const std::vector<int16_t>& PresentationPcm()const;
  std::string RemasteredDiagnostics()const;
  // Empty in the Original edition; the loaded tracks' identity in the Remastered one.

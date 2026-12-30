@@ -4,6 +4,8 @@
 // shows only the board and revision (`marquee`); the name appears in a small "Compatible with" line.
 #include <array>
 namespace mklauncher {
+// Display label supplied for the additional MK1 Remastered palette.
+inline constexpr char redFighterName[]="ERMAC";
 inline constexpr const wchar_t* productName=L"TriUnit Recomp";
 inline constexpr const wchar_t* productTitle=L"TRIUNIT RECOMP";
 // Index = launcher game index and the setup id of tools/setup/setup.py. manifest: the versioned ROM manifest

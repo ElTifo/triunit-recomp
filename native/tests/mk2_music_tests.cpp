@@ -104,6 +104,8 @@ int main(int argc,char** argv) {try {
                 audio.Feed(first,source.data(),source.size());
             }
             if(audio.Starts()||out.empty())throw std::runtime_error("fallback folder started user music or produced no output");
+            if(audio.MusicDiagnostics().find(folder==root/"corrupt"?"\"status\":\"rejected\"":"\"status\":\"missing\"")==std::string::npos)
+                throw std::runtime_error("MK2 diagnostics lost fallback status");
             if(reference.empty())reference=out;
             else if(out!=reference)throw std::runtime_error("fallback output depends on the folder contents");
         }

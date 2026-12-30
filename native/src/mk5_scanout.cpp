@@ -24,7 +24,7 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
     width_=2u*(io[2]-io[1]);height_=io[6]-io[5];work.resize(width_*height_);
     if(presentation && presentation->BackdropEnabled())backdrop_work.resize(work.size());
     irq.SetScanlineObserver([this](const auto& edge,const auto& regs){line(edge,regs);});
-    if(const char* mask=std::getenv("MK1_DARK_STAGES");mask && presentation)stages=uint32_t(std::strtoul(mask,nullptr,10));
+    if(presentation)stages=mk5stage::ArenaMask(1);
 }
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
@@ -37,9 +37,10 @@ void Mk5Scanout::ReadLook(unsigned page){
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;};
     const auto rom=[&](uint32_t bit){return presentation->RomWord(bit);};const auto ram=[&](unsigned pen){return memory.palette[pen];};
     if(presentation){
-        if(!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena-1)&1))
+        if(secrets || (!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena-1)&1)))
             select.Read(mode,[&](uint32_t at){return memory.ram[(at-0x01000000u)/16];},pointer,rom,ram,[&](size_t at){return presentation->GraphicsByte(at);});
         else select={};
+        if(select.now && secrets && mode==mk5select::kChoosing)mk5select::Secrets(select.now,*secrets);
         select_leaving=mode==mk5select::kLeaving;
     }
     const auto last_hud=hud;const auto last_emit=emit;const mk5art::Frame last_art=art;hud={};art={};
@@ -76,7 +77,9 @@ void Mk5Scanout::ReadLook(unsigned page){
 }
 void Mk5Scanout::ShowSelect(mk5stage::StagePass& stage,const std::vector<uint32_t>& shown,unsigned width)const{
     mk5select::See(select_done,shown.data(),width,height_,select_leaving);
-    stage.arena=mk5select::kArena;stage.tick=uint32_t(frames_);stage.select=select_done;stage.colours=shown;stage.kinds.assign(shown.size(),0);
+    stage.arena=mk5select::kArena;stage.tick=uint32_t(frames_);stage.select=select_done;
+    if(secrets && mk5stage::gpu_slow){stage.kinds.clear();stage.colours.clear();}
+    else{stage.colours=shown;stage.kinds.assign(shown.size(),0);}
 }
 void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){
     if(2u*(io[2]-io[1])!=width_ || unsigned(io[6]-io[5])!=height_)throw std::runtime_error("MK5 live scanout geometry changed");
@@ -113,7 +116,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                     Bleed(0);fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
             if(!select.now)select_done={};
-            else{const auto cell=select_done.cell;select_done=select.now;select_done.cell=cell;if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
+            else{const auto cell=select_done.cell;select_done=select.now;std::copy_n(cell.begin(),mk5select::kMedal,select_done.cell.begin());if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
             if(wide_video){
                 if(wide_soft_work&&!art_done.gpu&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins); a painted stage has its own
                     mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}

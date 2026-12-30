@@ -36,13 +36,17 @@ inline std::wstring artTitle(){std::wstring s=artName;for(auto& c:s)c=wchar_t(to
 inline constexpr unsigned rareFrames=3;
 // Minutes left at the pace seen: done poses in ms; 0 (say nothing) before the first one.
 constexpr size_t minutesLeft(size_t left,size_t done,unsigned long long ms){return done&&left?size_t(left*ms/done/60000+1):0;}
-struct SetupRequirements {bool checked=false,ok=false,windows64=false,pythonSupported=false;std::string python,compiler,validated;};
+struct SetupRequirements {
+ bool checked=false,ok=false,windows64=false,pythonSupported=false;std::string python,compiler,validated;
+ bool usablePython()const{return checked&&windows64&&pythonSupported&&!python.empty();}
+};
 struct VideoConfig {
  // color: 0 ORIGINAL, 1 ARCADE (the default since 08/12/2026), 2 WARM; arcade: the INI marker of that change (always 1).
  int scanlines=0,filter=0,sync=1,color=1,brightness=100,scalefxAmount=100,scaleMode=0,cas=0,bilateral=0,arcade=1;
  // HDR: 1 when Windows has HDR on; paper white and peak in nits (0 = from Windows); highlights only in [Video.Remastered].
  int hdr=1,hdrPaper=0,hdrPeak=0,hdrHighlights=0;
  int darkStages=4095;   // [Video.Remastered]: the painted stages (MK1_DARK_STAGES, mk5look::Arena - 1; MK2_DARK_STAGES, mk2art::Stage - 1; MK3_DARK_STAGES, Subway first), one bit an arena; 0: none (MK1: the arcade's stages)
+ bool paintedStages=true; // Arcade scenery suppresses the mask at launch without clearing individual choices.
  bool scalefx=false,bezel=true,highRefresh=false,smaa=false,fullscreen=true;
  bool widescreen=false; // [Video.Remastered] only: the arena beyond the arcade's 4:3 (MK1_/MK2_/MK3_WIDESCREEN), no TV frame
  bool fill=false;       // with widescreen: the 16:9 frame stretched over a screen of another shape (MK1_FILL)
@@ -110,7 +114,7 @@ public:
  bool startSetup(const std::filesystem::path& roms); // one folder for every game: sets the three folders, queues three setups
  bool setupRunning();                                // also advances the queue
  // Setup queue: one setup.py at a time in a kill-on-close Job Object (Cancel or closing the launcher ends its whole tree).
- // Python is looked up on PATH only (python.exe, then py.exe -3) by a --requirements run queued before the first job.
+ // The --requirements run tries PATH, registered interpreters and the optional portable Python.
  const SetupGame& setupGame(int index)const{return setupGames_.at(size_t(index));}
  const SetupRequirements& setupRequirements()const{return requirements_;}
  bool setRomFolder(int index,const std::filesystem::path& folder);
@@ -119,6 +123,10 @@ public:
  bool acknowledgeRoms(bool value);
  bool queueSetup(int index,bool verifyOnly);
  void checkRequirements();
+ bool installingTools()const{return activeSetup_.game==portableJob;}
+#ifdef _WIN32
+ bool installTools();
+#endif
  void cancelSetup();
  std::filesystem::path setupLog(int index)const;    // logs/setup-<game>.log
  // A failed setup in words for the player, never the raw error (that stays in the log and in the report).
@@ -156,7 +164,7 @@ public:
  struct FightersProgress{enum State{idle,drawing,paused,ready,failed,held}state=idle;int game=0;size_t done=0,total=0,left=0,minutes=0;bool full=false;
   static constexpr ULONGLONG readyMs=15000;};
  FightersProgress fightersProgress(int only=-1)const;   // only: left and minutes of that game alone
- bool launch(unsigned frames=0);void poll();bool running() const;
+ bool launch(unsigned frames=0);void poll(bool resumeFighters=true);bool running() const;
  void requestStop();
  const std::wstring& status() const;const std::filesystem::path& root() const;DWORD exitCode() const;
  HWND gameWindow() const;
@@ -177,6 +185,7 @@ private:
  int fightersGame_=0;size_t fightersPoses_=0,fightersTotal_=0,fightersDrawn_=0;ULONGLONG fightersStarted_=0,fightersReady_=0,fightersSpent_=0;std::array<int,3> fightersEnd_{};bool fightersHeld_=false;
  std::array<FighterShelf,3> shelves_;std::future<std::array<FighterShelf,3>> counting_;
  void stopFighters();
+ static constexpr int portableJob=-2;
  struct SetupJob {int game;bool verify;}; // game -1: --requirements; artJob: Hi-Res Art (verify: describe only)
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
  std::array<SetupGame,artJob+1> setupGames_{};SetupRequirements requirements_;   // [artJob]: Hi-Res Art's files

@@ -343,7 +343,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             scanout.look_ram = [&b](uint32_t bit) { return uint16_t(b.o.ram[(bit - 0x01000000) / 16]); }; scanout.look_graphics = &b.o.blitter.gfx;
             scanout.look_fight = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
             // The painted stages (mk3_art.hpp; MK3_DARK_STAGES, one bit an arena, from the launcher; absent: none).
-            if (const char* stages = std::getenv("MK3_DARK_STAGES")) scanout.stages = uint32_t(std::strtoul(stages, nullptr, 10));
+            scanout.stages = mk5stage::ArenaMask(3);
             scanout.look_camera = [&b] { const auto word = [&](uint32_t bit) { return int(int16_t(b.o.ram[(bit - 0x01000000) / 16])); };
                 return std::array<int, 2>{word(mk3::wide::kCameraX), word(mk3::wide::kCameraY)}; };
             scanout.look_stage = [&b] { const auto word = [&](uint32_t bit) { return int(int16_t(b.o.ram[(bit - 0x01000000) / 16])); };

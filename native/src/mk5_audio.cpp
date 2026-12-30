@@ -18,6 +18,45 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  std::vector<uint8_t> u3;WilliamsSamples samples;Oki6295 oki;PresentationYm2151 ym;
  std::unique_ptr<RemasteredMusic> remastered;
  std::vector<int16_t> presentation_pcm;
+ // Capture the Start command's own ADPCM voice once, with its actual ROM bank.
+ // Replay only on the presentation bus so neither the music nor a live voice is cut.
+ static constexpr size_t cue_rate=1000000/132,attack=cue_rate*12/1000,
+                         release=cue_rate*85/100,confirm_fade=cue_rate*14/100;
+ std::vector<float> start_voice;
+ int start_request=-1;
+ size_t reveal=SIZE_MAX,tail=SIZE_MAX,remaining=0;
+ static float ease(size_t n,size_t length){
+  const float t=std::min(1.f,float(n)/float(length));
+  return t*t*(3-2*t);
+ }
+ void capture_start(uint8_t data){
+  if(start_request<0)return;
+  if(!start_request){if(data&128)start_request=data;return;}
+  Oki6295 solo(samples);solo.Write(uint8_t(start_request));solo.Write(data);start_request=-1;
+  size_t count=0;
+  for(const auto& voice:solo.voices())if(voice.playing)count=voice.count;
+  const auto pcm=solo.StepSamples(std::min(count,cue_rate*14/10));
+  start_voice.resize(pcm.size());
+  for(size_t i=0;i<pcm.size();++i)
+   start_voice[i]=.55f*pcm[i]*ease(i,attack)*ease(pcm.size()-1-i,release);
+ }
+ void release_cue(){
+  if(reveal>=start_voice.size())return;
+  tail=reveal;remaining=confirm_fade;reveal=SIZE_MAX;
+ }
+ void play_cue(){
+  if(start_voice.empty() || reveal<confirm_fade)return; // simultaneous unlocks share the attack
+  release_cue();
+  reveal=0;
+ }
+ float cue_sample(){
+  float out=reveal<start_voice.size()?start_voice[reveal++]:0.f;
+  if(remaining && tail<start_voice.size()){
+   out+=start_voice[tail++]*ease(remaining-1,confirm_fade-1);
+   --remaining;
+  }
+  return out;
+ }
  // Remastered presentation: band-limited reconstruction of the FM and DAC, whole (clean_*) and without the music
  // (effects_*), then the studio master. The ADPCM voices keep the reference kernel: band-limited at 3.6 kHz they sounded
  // darker to the user. The Original's PCM is the board's own filters and mixer (A14733).
@@ -96,7 +135,10 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  void ymfm_update_irq(bool asserted)override{firq=asserted;}
  void source_samples(){
   while(fm_samples*2000000<=chip_cycle*(3579545/64)){ymfm::ym2151::output_data data;ym.generate(&data);fm_sample=data.data[0]+data.data[1];++fm_samples;if(remastered){ymfm::ym2151::output_data fx;ym.CurrentOutput(fx,ram[0x21a]);clean_fm.Push(float(data.data[0]+data.data[1]));effects_fm.Push(float(fx.data[0]+fx.data[1]));}}
-  while(oki_stream.Written()*2000000<=chip_cycle*(1000000/132)){oki_sample=oki.StepSamples(1)[0];oki_stream.Push(float(oki_sample)/2);}
+  while(oki_stream.Written()*2000000<=chip_cycle*(1000000/132)){
+   oki_sample=oki.StepSamples(1)[0];
+   oki_stream.Push((float(oki_sample)+cue_sample())/2);
+  }
   while(dac_samples*2000000<=chip_cycle*(48000*32)){++dac_samples;dac_sum+=int32_t(dac)*256-32768;++dac_count;if(remastered){clean_dac.Push(float(int32_t(dac)*256-32768));effects_dac.Push(float(dac_music?0:int32_t(dac)*256-32768));}}
  }
  void chips(uint64_t until){
@@ -162,7 +204,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   if(a>=0xfb9c && a<=0xfbc6){log(a,v,true);hidden[a-0xfb9c]=v;remember_access(a,true,v);return;}
   if(a>=0x2000 && a<0x4000){if(replaying){if(await_cycle(bus_cycle))return;}else chips(bus_cycle);}
   log(a,v,true);
-  switch(a&0xfc00){case 0x2000:bank=v&7;break;case 0x2400:ym.write(a&1,v);break;case 0x2800:dac=v;break;case 0x2c00:oki.Write(v);break;case 0x3400:samples.SelectBank(v);break;case 0x3c00:talkback=v;break;default:throw std::runtime_error("unmapped audio write");}
+  switch(a&0xfc00){case 0x2000:bank=v&7;break;case 0x2400:ym.write(a&1,v);break;case 0x2800:dac=v;break;case 0x2c00:oki.Write(v);capture_start(v);break;case 0x3400:samples.SelectBank(v);break;case 0x3c00:talkback=v;break;default:throw std::runtime_error("unmapped audio write");}
   remember_access(a,true,v);
  }
  void w16(uint16_t a,uint16_t v){bool io=replaying || (a>=0x2000 && a<0x4000);if(io && bus_cycle>c.cycles)--bus_cycle;w8(a,uint8_t(v>>8));if(io)++bus_cycle;w8(uint16_t(a+1),uint8_t(v));}
@@ -232,7 +274,10 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   if(frontier)throw std::runtime_error("command at unresolved sound frontier");
   const uint64_t local=shared?chip_cycle:q/50;
   commands.push_back({q,local,value});bool asserted=!(value&0x100);
-  if(remastered)remastered->Command(value);
+  if(remastered)remastered->Command(value,output_samples);
+  if(remastered && (value&0x1ff)==0x180 && start_voice.empty())start_request=0;
+  // Leave the original P1/P2 confirmation commands and their clock alone.
+  if((value&0x1ff)==0x1a5 || (value&0x1ff)==0x1a6)release_cue();
   if(asserted){if(!shared)bank=0;irq=firq=false;reset=true;reset_vector_pending=false;pending_instruction=false;c.cycles=local;}
   else if(reset){reset=false;c.cycles=shared?local:(q+49)/50;c.cc|=0x50;c.dp=0;c.pc=r16(0xfffe);reset_vector_pending=true;}
   latch=uint8_t(value);irq=true;
@@ -344,7 +389,8 @@ const std::vector<AudioCommand>& WilliamsAudio::Commands()const{return impl->com
 const std::vector<int16_t>& WilliamsAudio::Pcm()const{return impl->pcm;}
 void WilliamsAudio::EnableRemasteredMusic(const std::filesystem::path& directory){if(impl->output_samples||impl->remastered)throw std::logic_error("remastered music requires a new board");impl->remastered=std::make_unique<RemasteredMusic>(directory);}
 const std::vector<int16_t>& WilliamsAudio::PresentationPcm()const{return impl->presentation_pcm;}
-std::string WilliamsAudio::RemasteredDiagnostics()const{if(!impl->remastered)return "\"music_mode\":\"original\",\"output_channels\":1";const auto& m=*impl->remastered;return "\"music_mode\":\"remastered\",\"output_channels\":2,\"remastered_starts\":"+std::to_string(m.Starts())+",\"remastered_frames\":"+std::to_string(m.Rendered())+",\"remastered_clipped\":"+std::to_string(m.Clipped())+",\"remastered_active_command\":"+std::to_string(m.ActiveCommand())+",\"remastered_loops\":"+std::to_string(m.Loops())+",\"remastered_finishes\":"+std::to_string(m.Finishes())+",\"remastered_commands\":"+m.CommandsJson();}
+void WilliamsAudio::Reveal(){impl->play_cue();}
+std::string WilliamsAudio::RemasteredDiagnostics()const{if(!impl->remastered)return "\"music_mode\":\"original\",\"output_channels\":1";const auto& m=*impl->remastered;return "\"music_mode\":\"remastered\",\"output_channels\":2,\"remastered_starts\":"+std::to_string(m.Starts())+",\"remastered_frames\":"+std::to_string(m.Rendered())+",\"remastered_clipped\":"+std::to_string(m.Clipped())+",\"remastered_active_command\":"+std::to_string(m.ActiveCommand())+",\"remastered_loops\":"+std::to_string(m.Loops())+",\"remastered_finishes\":"+std::to_string(m.Finishes())+",\"remastered_commands\":"+m.CommandsJson()+","+m.MusicDiagnostics();}
 void WilliamsAudio::DiscardDiagnostics(){impl->events.clear();impl->commands.clear();impl->pcm.clear();impl->presentation_pcm.clear();}
 std::string WilliamsAudio::MusicFingerprint()const{return impl->remastered?impl->remastered->Fingerprint():std::string{};}
 template<class A> void Fields(A& a,Cpu6809State& c){a(c.pc,c.s,c.u,c.x,c.y,c.a,c.b,c.dp,c.cc,c.cycles,c.instructions,c.irq_entries,c.firq_entries);}
@@ -352,6 +398,8 @@ template<class A> void Fields(A& a,AudioEvent& e){a(e.cycle,e.pc,e.address,e.val
 template<class A> void Fields(A& a,AudioCommand& c){a(c.requested_quanta,c.effective_cycle,c.value);}
 template<class A> void Fields(A& a,YmTime& t){a(t.cycle,t.fraction);}
 template<class A,class Impl> static void AudioFields(A& a,Impl& s){
+ if(a.snapshot)a(s.start_request,s.reveal,s.tail,s.remaining);
+ else if constexpr(A::reading){s.start_request=-1;s.reveal=s.tail=SIZE_MAX;s.remaining=0;}
  a(s.c,s.ram,s.hidden,s.samples,s.oki,s.presentation_pcm,s.clean_fm,s.clean_dac,s.effects_fm,s.effects_dac,s.studio,s.dac_music,
    s.events,s.commands,s.pcm,s.bank,s.latch,s.talkback,s.dac,s.irq,s.firq,s.reset,s.frontier,s.reset_vector_pending,
    s.source_pc,s.requested,s.chip_cycle,s.pcm_phase,s.bus_cycle,s.output_samples,s.fm_samples,s.dac_samples,s.oki_stream,

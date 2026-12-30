@@ -115,6 +115,8 @@ static std::string Fingerprint(const std::vector<std::optional<customaudio::Trac
 struct RemasteredAudio::Impl {
     static constexpr uint64_t attack=240,splice=720; // 5 ms de-click, 15 ms overlap at 48 kHz.
     DcsEffects effects;
+    customaudio::Report report;
+    uint64_t reported_tag=0;
     std::vector<std::optional<customaudio::Track>> tracks;
     std::vector<float> original_pcm,effects_pcm,gain_pcm;
     DcsCleanAudio original,effect_audio;
@@ -135,7 +137,7 @@ struct RemasteredAudio::Impl {
          gain_audio([this](const auto*p,size_t n){gain_pcm.assign(p,p+n);}),consumer(std::move(out)) {
         if(!consumer)throw std::invalid_argument("remastered DCS requires a consumer");
         tracks=customaudio::LoadSlots(directory,std::vector<std::string>(music_slots.begin(),music_slots.end()),
-                                      std::vector<bool>(music_slots.size(),true));
+                                      std::vector<bool>(music_slots.size(),true),&report);
         fingerprint=Fingerprint(tracks);
         if(!directory.empty()){
             thunder.sky=customaudio::ReadWav(directory/"abismo.wav");
@@ -194,6 +196,13 @@ void RemasteredAudio::Feed(uint64_t first,const float* samples,size_t count){
         const uint64_t source=s.output*31250/48000;
         const auto raw=source<kCleanDelay?0:s.tags[(source-kCleanDelay)%s.tags.size()];
         const auto* track=s.Track(raw);
+        if(raw!=s.reported_tag){
+            s.reported_tag=raw;
+            if(raw){
+                const auto& cue=music_cues.at(unsigned(raw&0xffff)-1);
+                s.report.Request(s.output,cue.command,cue.slot);
+            }
+        }
         const auto tag=track?raw:0;
         if(tag!=s.last_tag){
             if(s.last_tag){
@@ -247,6 +256,7 @@ void Fields(state::Reader& a,RemasteredAudio& r){RemasteredFields(a,*r.impl_);}
 uint64_t RemasteredAudio::SourceSamples()const{return impl_->original.SourceSamples();}
 uint64_t RemasteredAudio::OutputSamples()const{return impl_->output;}
 uint64_t RemasteredAudio::Starts()const{return impl_->starts;}
+std::string RemasteredAudio::MusicDiagnostics()const{return impl_->report.Json();}
 uint64_t RemasteredAudio::Clipped()const{return impl_->mix.Clipped();}
 uint64_t RemasteredAudio::Limited()const{return impl_->mix.Limited();}
 }

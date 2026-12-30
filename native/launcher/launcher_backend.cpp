@@ -80,7 +80,7 @@ constexpr VideoNumber videoNumbers[]={
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
  {"smaa",&VideoConfig::smaa},{"fullscreen",&VideoConfig::fullscreen},{"widescreen",&VideoConfig::widescreen},
- {"fill",&VideoConfig::fill},{"fighters8x",&VideoConfig::fighters8x}
+ {"fill",&VideoConfig::fill},{"fighters8x",&VideoConfig::fighters8x},{"paintedstages",&VideoConfig::paintedStages}
 };
 constexpr VideoConfig videoDefaults;
 constexpr const wchar_t* filters[]={L"nearest",L"linear",L"sharp-bilinear",L"bicubic"};
@@ -306,7 +306,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
  if(!fighters.empty())values[L"MK1_FIGHTERS_8X"]=fighters.wstring();
- if(darkStages>=0)values[stages]=std::to_wstring(darkStages);   // MK1_, MK2_ or MK3_DARK_STAGES: the game's Remastered launch only
+ if(darkStages>=0)values[stages]=std::to_wstring(v.paintedStages?darkStages:0);   // MK1_, MK2_ or MK3_DARK_STAGES: Remastered only
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
 std::wstring nativeError(const char* error){
@@ -401,7 +401,7 @@ std::vector<std::wstring> onPath(std::initializer_list<const char*> names){
 // The user's Python (never the launcher or working folder): python.exe, then the py launcher, on PATH; then the Pythons
 // registered by their installers (PEP 514), newest first. Issue #33: python.org installs without "Add to PATH" and
 // without the py launcher, or a PATH whose python.exe is the Microsoft Store alias, left no candidate that runs.
-std::vector<std::wstring> interpreters(){
+std::vector<std::wstring> interpreters([[maybe_unused]] const fs::path& project={}){
 #ifdef _WIN32
  std::vector<std::wstring> out;std::set<std::wstring> seen;
  const auto add=[&](const std::wstring& file,const wchar_t* arguments){
@@ -432,6 +432,10 @@ std::vector<std::wstring> interpreters(){
  }
  std::stable_sort(registered.begin(),registered.end(),[](const auto& a,const auto& b){return a.first>b.first;});
  for(const auto& [version,file]:registered)add(file,L"");
+ if(!project.empty()){
+  const auto portable=project/L"build/native/portable/python/python.exe";
+  try{if(ordinary(portable))add(portable.wstring(),L"");}catch(const std::exception&){/* Ignore an inaccessible or linked install. */}
+ }
  return out;
 #else
  // Linux and macOS: python3, then python, on PATH; absolute, so neither the launcher's nor the working folder is searched.
@@ -668,6 +672,7 @@ bool Backend::setRomFolder(int index,const fs::path& folder){
  }catch(const std::exception& error){status_=L"Folder refused: "+nativeError(error.what());return false;}
 }
 bool Backend::queueSetup(int index,bool verifyOnly){
+ if(installingTools()){status_=L"Wait for the tools to finish installing.";return false;}
  static_assert(artJob==gameCount);
  if(index!=artJob&&(index<0||index>=supportedGames))return false;
  auto& game=setupGames_[size_t(index)];
@@ -687,7 +692,29 @@ bool Backend::prepareArt(){
 bool Backend::artReady()const{
  try{return fighterNetworksPresent(root_)&&ordinary(ownPython(root_));}catch(...){return false;}
 }
+#ifdef _WIN32
+bool Backend::installTools(){
+ if(running()||setupProcess_||!setupQueue_.empty()||!requirements_.checked)return false;
+ const bool python=!requirements_.usablePython();
+ const bool compiler=requirements_.compiler.empty();
+ if(!python&&!compiler)return false;
+ try{
+  const auto script=root_/L"tools/setup/portable.ps1",log=root_/L"logs/portable.log";
+  if(!ordinary(script))throw std::runtime_error("tools/setup/portable.ps1 missing");
+  wchar_t system[MAX_PATH];const auto n=GetSystemDirectoryW(system,MAX_PATH);
+  if(!n||n>=MAX_PATH)throw std::runtime_error("Windows system directory");
+  const auto shell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
+  auto command=quote(shell.wstring())+L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "+quote(script.wstring());
+  if(python)command+=L" -PythonTool";
+  if(compiler)command+=L" -CompilerTool";
+  setupProcess_=spawnSetup(root_,command,log,log,setupJob_);
+  activeSetup_={portableJob,false};setupCancelled_=false;
+  status_=L"Installing portable tools. Keep the launcher open. Progress in logs/portable.log.";return true;
+ }catch(const std::exception& error){status_=L"Cannot install tools: "+nativeError(error.what());return false;}
+}
+#endif
 void Backend::checkRequirements(){
+ if(installingTools())return;
  if(activeSetup_.game==-1&&setupProcess_)return;
  for(const auto& job:setupQueue_)if(job.game==-1)return;
  refreshPath();
@@ -724,7 +751,7 @@ void Backend::startSetupJob(SetupJob job){
  if(!ordinary(root_/L"tools/setup/setup.py"))throw std::runtime_error("tools/setup/setup.py missing");
  setupCancelled_=false;
  if(job.game<0){
-  const auto found=interpreters();
+  const auto found=interpreters(root_);
   if(interpreterTry_>=found.size()){requirements_={};requirements_.checked=true;status_=L"Python 3 was not found on PATH.";return;}
   setupProcess_=spawnSetup(root_,found[interpreterTry_]+L" -I "+script+L" --requirements",root_/L"logs/setup-requirements.json",
                            root_/L"logs/setup-requirements.log",setupJob_);
@@ -750,8 +777,13 @@ void Backend::startSetupJob(SetupJob job){
 }
 void Backend::finishSetup(DWORD code){
  const auto job=activeSetup_;activeSetup_={-1,false};
+ if(job.game==portableJob){
+  checkRequirements();
+  status_=code?L"Tool installation failed. See logs/portable.log.":L"Portable tools installed. Check the detected versions on Build.";
+  return;
+ }
  if(job.game<0){
-  tinyjson::Value value;SetupRequirements found;const auto all=interpreters();
+  tinyjson::Value value;SetupRequirements found;const auto all=interpreters(root_);
   if(readObject(root_/L"logs/setup-requirements.json",value)){
    found.checked=true;found.python=text(value,"python");
    if(const auto* windows=member(value,TRIUNIT_SYSTEM_64BIT,tinyjson::Value::Bool))found.windows64=windows->boolean;
@@ -762,7 +794,7 @@ void Backend::finishSetup(DWORD code){
   }
   // Kept: a 64-bit Windows Python of a supported version. The python.exe first on PATH may be an old or an MSYS one while
   // the py launcher has a current Python, so the next interpreter is tried; when none qualifies the first report is shown.
-  const bool usable=found.checked&&found.windows64&&found.pythonSupported;
+  const bool usable=found.usablePython();
   if(found.checked&&(usable||!candidate_.checked)&&interpreterTry_<all.size()){candidate_=found;candidateInterpreter_=all[interpreterTry_];}
   if(!usable&&++interpreterTry_<all.size()){setupQueue_.push_front({-1,false});return;}
   if(candidate_.checked){requirements_=candidate_;interpreter_=candidateInterpreter_;}
@@ -1128,7 +1160,7 @@ bool Backend::launch(unsigned frames){
   if(readObject(script.parent_path()/L"manifest.json",package)){
    const auto recorded=fs::u8path(text(package,"python"));std::error_code error;
    if(recorded.is_absolute()&&fs::is_regular_file(recorded,error))python=quote(recorded.wstring());}
-  if(python.empty()){const auto found=interpreters();if(found.empty())throw std::runtime_error("Python 3 not found");python=found.front();}
+  if(python.empty()){const auto found=interpreters(root_);if(found.empty())throw std::runtime_error("Python 3 not found");python=found.front();}
   const auto& v=config.video();const auto& preset=mk5video::presets[size_t(v.scanlines)];
   static const std::regex videoProfiles("\"video_profiles\"\\s*:\\s*1\\s*[,}]");
   const bool modernVideo=std::regex_search(smallFile(script.parent_path()/L"manifest.json",65536),videoProfiles);
@@ -1188,7 +1220,7 @@ void Backend::inspectGame(){
  }
 #endif
 }
-void Backend::poll(){
+void Backend::poll(bool resumeFighters){
  if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){
   DWORD code=1;GetExitCodeProcess(fightersProcess_,&code);stopFighters();
   if(code==0||code==2)releaseFighters(finishedMark(root_,fightersGame_));
@@ -1203,7 +1235,7 @@ void Backend::poll(){
   // The logs folder is what people attach to a report (issue #39 came without the MK2 log, which lives under build/).
   if(code&&nativePlayable_&&!mk2Log_.empty()){std::error_code e;const auto copy=root_/L"logs/mk2-native/last-error.log";fs::create_directories(copy.parent_path(),e);if(!e&&!tinyjson::Linked(copy.parent_path()))fs::copy_file(mk2Log_,copy,fs::copy_options::overwrite_existing,e);}
   status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log.";
-  fightersEnd_={};drawFighters();   // the session may have left new poses
+  fightersEnd_={};if(resumeFighters)drawFighters();   // the session may have left new poses
   if(fightersProcess_)status_+=L" Building "+std::wstring(artName)+L" for "+std::to_wstring(fightersPoses_)+L" new poses in the background.";
   return;}
  inspectGame();if(stopping_)status_=L"Closing the game and saving its records and CMOS...";else if(gameWindow_)status_=mk3Native_?(mk3Engine_==2?L"MK3 (Remastered) running.":L"MK3 (Original) running."):nativePlayable_?std::wstring(compatibleGames[1].name)+L" running.":nativeExperiment_?(nativeLiveExperiment_?L"Native live test running.":L"Native test running."):std::wstring(compatibleGames[size_t(gameIndex_)].name)+L" running.";

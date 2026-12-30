@@ -2,6 +2,9 @@
 #include "../launcher/launcher_main.cpp"
 #include <iostream>
 #include <tuple>
+#ifdef _WIN32
+#include <process.h>
+#endif
 
 void verify(bool value,const char* why){if(!value)throw std::runtime_error(why);}
 void verifyFrameCadence(){
@@ -125,11 +128,78 @@ void videoMatrix(App& app,int game){
  app.act(212);
  verify(app.selected==game&&!app.settings,"BACK keeps the chosen game");
 }
+void arenaProfiles(const fs::path& root){
+ const std::array<const char*,3> stages{"manual-temporary-8-20261025","mk2-native-v1","mk3-native"};
+ for(int game=0;game<3;++game){
+  const auto profile=root/"build/native"/stages[game]/"profile/launcher.ini";
+  fs::create_directories(profile.parent_path());
+  std::ofstream(profile)<<"[Video.Remastered]\ndarkstages=135\nwidescreen=1\nfill=1\nfighters8x=1\n";
+  App app(root);app.mk1Available=app.mk2Available=app.mk3Available=true;app.act(10);app.act(game+1);app.openGame();app.key('2');
+  App::Row row;
+  verify(!app.videoRemastered&&!app.rowOf(videoArenas,row),"the arcade profile has no painted arenas");
+  app.act(videoProfile);
+  verify(app.rowOf(videoArenas,row)&&row.enabled&&row.value==1,"Remastered offers the saved painted arenas");
+  verify(row.options.at(0)==L"ARCADE"&&row.options.at(1)==L"REMASTERED","arena labels match the editions");
+  verify(app.rows().back().y+58<867,"display rows fit above the refresh rate");
+  app.act(App::part(videoArenas,0));
+  const auto saved=[&](int painted){
+   Backend b(root);verify(b.selectGame(game)&&b.load(),"reload the arena profile");
+   const auto& v=b.config.video(true);
+   verify(v.darkStages==135&&v.widescreen&&v.fill&&v.fighters8x,"arena choice preserves the mask, aspect ratio and fighters");
+   verify(app.rowOf(videoArenas,row)&&row.value==painted&&v.paintedStages==painted,"arena choice shown and saved");
+  };
+  saved(0);app.act(212);app.openGame();app.key('2');app.act(videoProfile);saved(0);
+  app.act(videoArenas);saved(1);app.act(videoArenas);app.act(211);app.act(272);
+  verify(app.rowOf(videoArenas,row)&&row.value==1&&app.video().darkStages==135,"display defaults restore painting and preserve the mask");
+  std::ofstream(profile)<<"[Video.Remastered]\ndarkstages=0\n";
+  app.act(212);verify(app.backend.load(),"load old profile without painting");app.openGame();app.key('2');app.act(videoProfile);
+  verify(app.rowOf(videoArenas,row)&&row.value==0,"an old zero mask starts on arcade");
+  app.act(videoArenas);verify(app.video().darkStages==4095&&app.video().paintedStages,"explicit painting after an empty mask enables all arenas");
+ }
+}
+#ifdef _WIN32
+void playCommand(const fs::path& root,const fs::path& self){
+ fs::create_directories(root);const auto exe=root/L"play test.exe";fs::copy_file(self,exe);
+ const auto run=[&](const wchar_t* game,const wchar_t* extra=nullptr){
+  return _wspawnl(_P_WAIT,exe.c_str(),L"launcher",L"--play",game,extra,nullptr);
+ };
+ verify(run(nullptr)==4&&run(L"umk3")==4&&run(L"mk1",L"extra")==4,"--play requires exactly one supported game");
+ for(auto game:{L"mk1",L"mk2",L"mk3"})verify(run(game)==1,"--play rejects an uninstalled game");
+ const auto ui=root/"logs/temporaria-8/ui-latest.log";fs::rename(ui,ui.parent_path()/"previous.log");fs::create_directory(ui);
+ verify(run(L"mk2")==1,"an unavailable UI log preserves the launch error");
+ HANDLE lock=CreateMutexW(nullptr,TRUE,launcherMutexName(root).c_str());
+ verify(lock&&run(L"mk1")==6,"--play refuses an open launcher");ReleaseMutex(lock);CloseHandle(lock);
+ const auto stage=root/L"build/native/manual-temporary-8-20261025",product=stage/L"product",record=root/"generated/mk1"/std::string(64,'a');
+ for(auto p:{product,record,stage/L"profile",root/L"roms"})fs::create_directories(p);
+ std::ofstream(record/"game.exe")<<"fixture";
+ std::ofstream(record/"setup.json")<<"{\"setup_version\":\""<<kSetupVersion<<"\",\"compile\":{\"executable\":\"generated/mk1/"<<std::string(64,'a')<<"/game.exe\",\"sha256\":\""<<std::string(64,'b')<<"\"}}";
+ std::ofstream(product/"mk5-native-audio.exe")<<"fixture";std::ofstream(product/"factory-default-control-input.bin")<<"fixture";
+ {std::ofstream manifest(product/"manifest.json");manifest<<"[";
+  for(int i=0;i<17;++i){std::ofstream(root/"roms"/std::to_string(i))<<"x";manifest<<(i?",":"")<<"{\"path\":\""<<i<<"\",\"size\":1}";}manifest<<"]";}
+ std::ofstream(stage/"profile/launcher.ini")<<"[MK1]\nRemastered=1\nGameVolume=37\n[Video.Remastered]\nwidescreen=1\ndarkstages=135\n";
+ std::ofstream(product/"session.py")<<"import os,sys,pathlib\nargs=dict(zip(sys.argv[1::2],sys.argv[2::2]))\n"
+  "assert args['-GameMode']=='remastered' and args['-GameVolume']=='37'\n"
+  "assert os.environ['MK1_WIDESCREEN']=='1'\n"
+  "pathlib.Path('played'+os.environ['MK1_DARK_STAGES']).touch()\n";
+ verify(run(L"mk1")==0&&fs::exists(root/"played135"),"--play waits for the saved edition from another directory");
+ std::ofstream(stage/"profile/launcher.ini",std::ios::app)<<"paintedstages=0\n";
+ verify(run(L"mk1")==0&&fs::exists(root/"played0"),"arcade scenery alone changes the launched mask");
+ std::ofstream(product/"session.py")<<"raise SystemExit(7)\n";
+ verify(run(L"mk1")==7,"--play reports the session failure");
+}
+#endif
 int wmain(int argc,wchar_t** argv){
  try{
+#ifdef _WIN32
+  if(argc>=2&&std::wstring(argv[1])==L"--play")return wWinMain(nullptr,nullptr,nullptr,0);
+#endif
   if(argc!=2)throw std::runtime_error("isolated root required");
   verifyFrameCadence();
   const auto root=fs::absolute(argv[1]);
+#ifdef _WIN32
+  playCommand(root/"cli",fs::absolute(argv[0]));
+#endif
+  arenaProfiles(root/"arenas");
   const auto stage=root/L"build/native/manual-temporary-8-20261025";
   {
    App controller(root);controller.mk1Available=true;controller.active=false;controller.act(10);

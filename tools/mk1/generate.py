@@ -12,7 +12,7 @@ Inputs are only addresses and the ROM; the emitter never reads a generated file.
 from pathlib import Path
 import hashlib,json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from tools.mk1 import roms
+from tools.mk1 import roms,secret_routes as secrets
 
 ROOT=Path(__file__).resolve().parents[2]
 PARTITIONS=ROOT/'tools/mk1/partitions.json'
@@ -108,10 +108,20 @@ def emit_graph(rows,M,boot=False):
                     if op=='MOVB' and not srcmem and a[1].startswith('@'):cost=1
             elif op=='MOVI':
                 v=imm(a[0]);v=v|0xffff0000 if size==32 and v&0x8000 else v;code=[f'load({reg(a[1])},0x{v:x}u);'];cost=size//16
+                if M and not boot and pc in secrets.WALK:
+                    # Use the opponent's fast walk, preserving the ratio for walking backwards.
+                    fast,walk=(imm(rows[at][1].split()[1].split(',')[0]) for at in secrets.FAST_AND_NORMAL)
+                    speed=(round((v if v<2**31 else v-2**32)*fast/walk)&0xffffffff)
+                    code=[f'load({reg(a[1])},secret_actor()?0x{speed:x}u:0x{v:x}u);']
             elif op=='MOVK':code=[f'{reg(a[1])}={value(a[0])};']
             elif op in ['ADD','ADDI','ADDK','SUB','SUBI','SUBK','CMP','CMPI','ADDC']:
                 fn='compare' if op.startswith('CMP') else ('addc' if op=='ADDC' else ('sub' if op.startswith('SUB') else 'add'));v=value(a[0]);
                 if size==32 and op in ['ADDI','SUBI','CMPI'] and imm(a[0])&0x8000:v=f'0x{imm(a[0])|0xffff0000:x}u'
+                # Remastered extends only the selector's movement. Keep the native bounds, preview and confirmation.
+                if pc in secrets.SELECT_DELTAS and M and not boot:
+                    axis=secrets.SELECT_DELTAS.index(pc)
+                    if op!='ADD' or a!=[f'A{2+axis}','A5']:raise ValueError('unexpected select movement')
+                    v=f'select_delta({reg(a[1])},{v},{axis})'
                 code=[f'{fn}({reg(a[1])},{v});'];cost=size//16
             elif op in ['INC','DEC']:code=[f'{"add" if op=="INC" else "sub"}({reg(a[0])},1);']
             elif op in ['CLR','NOT','NEG']:
@@ -195,7 +205,16 @@ def emit_graph(rows,M,boot=False):
                     code.append(jump(n));terminal=True
             elif op in ['CALLA','CALLR','JA']:
                 t=imm(a[0]);cost=3 if op in ['CALLR','JA'] else 4
+                if pc==secrets.ENDING and M and not boot:
+                    # The two-page ending rejoins the credits at this original branch.
+                    credits=imm(rows[secrets.CREDITS_BRANCH][1].split()[1])
+                    if credits not in rows or op!='JA':raise ValueError('missing credits entry')
+                    code=[f'if(secret_match()){{step(0x{pc:08x},0x{credits:08x},{cost}); {jump(credits)}}}']
                 if op!='JA':code=[f'push(0x{pc:08x},0x{n:08x});']
+                if M and not boot and pc==secrets.SELECT_VOICE_TASK:
+                    # A2 still points to the confirming player's slot. The delayed task loses it.
+                    if op!='CALLA' or n not in rows:raise ValueError('missing selection voice task')
+                    code.insert(0,f'if(secrets && secrets->silent(s.a[2])){{step(0x{pc:08x},0x{n:08x},{cost}); {jump(n)}}}')
                 code +=[f'step(0x{pc:08x},0x{t:08x},{cost});',jump(t)];terminal=True
             elif op=='CALL' and M:
                 code=[f'uint32_t target={reg(a[0])}&0xfffffff0; push(0x{pc:08x},0x{n:08x}); step(0x{pc:08x},target,3); goto continuation;'];terminal=True
@@ -211,7 +230,13 @@ def emit_graph(rows,M,boot=False):
                 r=reg(a[0]);t=imm(a[1]);code=[f'--{r}; step(0x{pc:08x},{r}?0x{t:08x}:0x{n:08x},{r}?{2 if op=="DSJS" else 3}:{3 if op=="DSJS" else 2}); if({r}){{{jump(t)}}} {jump(n)}'];terminal=True
             elif op in conditions:
                 t=imm(a[0]);c=conditions[op];taken=3 if size>=32 else 2;fall=4 if size==48 else (2 if size==32 else 1)
-                code=[f'bool taken=({c}); step(0x{pc:08x},taken?0x{t:08x}:0x{n:08x},taken?{taken}:{fall}); if(taken){{{jump(t)}}} {jump(n)}'];terminal=True
+                if M and not boot and pc==secrets.SECRET_MATCH:c=f'({c}) && !secret_match()'
+                # On a missed command, let the second ninja's original recognizer try the same history.
+                alt=secrets.SECOND_COMMAND.get(pc) if M and not boot else None
+                prefix=[]
+                if alt:
+                    prefix=[f'if(({c}) && secret_actor()==1){{uint32_t to=read(0x{pc:08x},0x{alt:08x},32); step(0x{pc:08x},to,{taken}); goto continuation;}}']
+                code=prefix+[f'bool taken=({c}); step(0x{pc:08x},taken?0x{t:08x}:0x{n:08x},taken?{taken}:{fall}); if(taken){{{jump(t)}}} {jump(n)}'];terminal=True
             elif op=='NOP':code=[]
             else:raise ValueError(op)
         except (ValueError,AssertionError,IndexError):unsupported.append({'pc':hex(pc),'asm':asm});code=['throw TaskBodyStop::Untranslated;'];terminal=True

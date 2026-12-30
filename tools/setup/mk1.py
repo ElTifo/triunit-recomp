@@ -14,7 +14,7 @@ from tools.setup import paths
 
 ROOT=paths.ROOT
 ROMS=ROOT/'roms/mk1'
-GENERATOR_FILES=('tools/mk1/generate.py','tools/mk1/generate_audio.py','tools/mk1/m6809.py','tools/mk1/roms.py',
+GENERATOR_FILES=('tools/mk1/generate.py','tools/mk1/secret_routes.py','tools/mk1/generate_audio.py','tools/mk1/m6809.py','tools/mk1/roms.py',
                  'tools/mk1/partitions.json','tools/mk1/audio_nodes.json','tools/mk1/roms-l1.json','tools/setup/mk1.py',
                  'tools/mk2/offline_decode.py')
 MAIN_SHARDS=8   # tools/mk1/generate.MAIN_SHARDS: the compiled layout of the main-loop graph

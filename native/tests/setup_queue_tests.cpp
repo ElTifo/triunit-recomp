@@ -10,7 +10,10 @@ namespace fs=std::filesystem;
 void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 const char* stub=R"(import json,os,sys,time
 a=sys.argv[1:]
-if '--requirements' in a:print(json.dumps(dict(windows_64bit=True,python='3.test',ok=False,compiler=dict(version=None,validated='16.1.0'))));sys.exit(1)
+if '--requirements' in a:
+    installed=os.path.exists('logs/portable-ran')
+    print(json.dumps(dict(windows_64bit=True,python='3.portable' if installed else '3.test',python_supported=installed,
+                          ok=False,compiler=dict(version=None,validated='16.1.0'))));sys.exit(1)
 if '--fighters-8x' in a:
     progress=a[a.index('--progress')+1];logs=os.path.dirname(progress)
     open(os.path.join(logs,'art-argv'),'a').write(' '.join(a)+'|')
@@ -61,12 +64,22 @@ int wmain(int argc,wchar_t** argv){
    check(b.acknowledgeRoms(true),"confirmation saved");
   }
   mklauncher::Backend b(root);
+  check(!b.installTools(),"no download before requirements");
+  {std::ofstream ps(root/L"tools/setup/portable.ps1");
+   ps<<"param([switch]$PythonTool,[switch]$CompilerTool)\n"
+       "if(!$PythonTool -or !$CompilerTool){exit 9}\n"
+       "Set-Content -LiteralPath logs/portable-ran -Value confirmed\n";}
   check(b.setupGame(2).folder==fs::absolute(root/L"roms").lexically_normal()&&b.romsAcknowledged(),"folders and confirmation persist in setup.cfg");
   check(b.queueSetup(0,true)&&b.setupGame(0).queued,"verify queued");
   check(!b.queueSetup(0,false),"one job per game at a time");
   check(waitFor([&]{return !b.setupRunning();},60),"verify finishes");
   const auto& r=b.setupRequirements();
   check(r.checked&&r.python=="3.test"&&r.windows64&&!r.ok&&r.validated=="16.1.0"&&r.compiler.empty(),"requirements parsed before the first job");
+  check(!fs::exists(root/L"logs/portable-ran"),"checking requirements must not fetch anything");
+  check(b.installTools()&&b.installingTools()&&!b.installTools(),"one explicit install at a time");
+  check(!b.queueSetup(0,true),"no verify while installing tools");
+  check(waitFor([&]{return !b.setupRunning();},15)&&fs::exists(root/L"logs/portable-ran")&&
+        !b.installingTools()&&r.usablePython()&&r.python=="3.portable","installer finishes and requirements checked again");
   const auto& verified=b.setupGame(0);
   check(verified.state=="done"&&verified.mode=="verify"&&verified.verified&&verified.program=="ok","verify report done");
   check(verified.files.size()==2&&verified.files[1].first=="b.rom"&&verified.files[1].second=="ok"&&verified.checks.size()==2,"per-file report");

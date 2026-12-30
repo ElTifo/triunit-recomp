@@ -135,7 +135,7 @@ struct Scanout {
     }
     mk3select::Follow select_;   // the select screen, painted by the window (mk3_select.hpp)
     void ReadSelect() {
-        if (stages && look_mode && look_ram && look_graphics && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5select::kArena3 - 1) & 1))
+        if (look_mode && look_ram && look_rom && look_graphics && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5select::kArena3 - 1) & 1))
             select_.Read(look_mode(), look_ram, look_rom, *look_graphics);
         else { select_.now = {}; select_.open = false; }
     }

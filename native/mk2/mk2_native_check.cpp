@@ -189,7 +189,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     const bool wide_debug=std::getenv("MK2_WIDE")!=nullptr,wide=wide_debug||widescreen;std::set<uint64_t> wide_dump;
     if(widescreen)scanout.EnableWidePresentation();
     // The stage looks of 20/12 (mk2_art.hpp; MK2_DARK_STAGES, one bit an arena, from the launcher; absent: none).
-    if(const char* stages=std::getenv("MK2_DARK_STAGES");stages&&scanout.remastered())scanout.stages=uint32_t(std::strtoul(stages,nullptr,10));
+    if(scanout.remastered())scanout.stages=mk5stage::ArenaMask(2);
     if(wide_debug){
         scanout.EnableWide();
         if(const char* list=std::getenv("MK2_WIDE_DUMP"))for(const char* c=list;*c;){char* end=nullptr;wide_dump.insert(std::strtoull(c,&end,10));c=*end?end+1:end;}
@@ -547,6 +547,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
         std::cout<<"{\"source_rate\":31250,\"output_rate\":48000,\"channels\":"<<(music?2:1)<<",\"source_samples\":"<<source_samples()
                  <<",\"output_samples\":"<<output_samples()<<",\"music_mode\":\""<<(music?"remastered":"original")<<'"'
                  <<",\"music_starts\":"<<(music?music->Starts():0)<<",\"music_clipped\":"<<(music?music->Clipped():audio->Clipped())
+                 <<(music?","+music->MusicDiagnostics():"")
                  <<",\"music_limited\":"<<(music?music->Limited():audio->Limited())<<",\"submitted\":"<<sink->Submitted()
                  <<",\"completed\":"<<sink->Completed()<<",\"underruns\":"<<sink->Underruns()
                  <<",\"queue_capacity_ms\":"<<sink->QueueCapacityMs()<<",\"startup_reserve_ms\":"<<sink->StartupReserveMs()

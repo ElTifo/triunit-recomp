@@ -12,7 +12,7 @@ namespace {
 void sync_active(uint64_t cycles){if(active){if(cycles>UINT64_MAX/16)throw std::overflow_error("TMS audio time");active->AdvanceMainTo(cycles*16);publish();if(!active->Frontier().empty())throw std::runtime_error("original audio frontier "+active->Frontier());}}
 void write_active(uint64_t cycles,uint16_t value){if(active){if(cycles>UINT64_MAX/16)throw std::overflow_error("TMS audio time");active->TmsInstructionWrite(cycles*16,value);publish();}}
 }
-GameAudioScope::GameAudioScope(WilliamsAudio& a):board(&a){if(active || detail::hooks.sync || detail::hooks.write)throw std::logic_error("audio scope already bound to a live history");active=board;discarded={};detail::hooks={sync_active,write_active};}
+GameAudioScope::GameAudioScope(WilliamsAudio& a):board(&a){if(active || detail::hooks.sync || detail::hooks.write)throw std::logic_error("audio scope already bound to a live history");active=board;discarded={};detail::hooks={sync_active,write_active,false,[]{active->Reveal();}};}
 GameAudioScope::~GameAudioScope(){if(active==board){detail::hooks={};active=nullptr;consumer={};consumed=0;}}
 void SetGameAudioConsumer(AudioConsumer c){if(!active || consumer || !c)throw std::logic_error("PCM consumer requires an exclusive new audio scope");consumer=std::move(c);detail::hooks.output_clock=true;consumed=0;publish();}
 AudioDiagnosticCounts GameAudioDiagnosticCounts(){if(!active)throw std::logic_error("audio diagnostics require an active scope");return {discarded.commands+active->Commands().size(),discarded.events+active->Events().size(),discarded.samples+active->Pcm().size()};}

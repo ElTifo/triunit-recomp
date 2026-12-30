@@ -11,6 +11,7 @@
 #include <map>
 #include <tuple>
 
+namespace mk5secret {struct Session;}
 struct VerifiedMk5GlyphBank {std::vector<uint8_t> bytes,graphics;};
 VerifiedMk5GlyphBank LoadMk5GlyphBank(const std::filesystem::path&);
 struct Mk5DmaCommand {uint32_t pc;uint64_t start_ns,due_ns;std::array<uint16_t,18> registers;};
@@ -178,6 +179,7 @@ public:
         const size_t at=(bit-0xff800000u)/8;return uint16_t(rom_program->bytes[at]|rom_program->bytes[at+1]<<8);}
     // A byte of the graphics ROM (the select screen's portraits, mk5_select.hpp).
     uint8_t GraphicsByte(size_t at)const{return at<gfx.size()?gfx[at]:uint8_t(0);}
+    const mk5secret::Session* secrets=nullptr;
     std::vector<Mk5DmaCommand> commands;
     std::vector<uint64_t> completions;
     uint64_t pixels_written=0,shift_loads=0,shift_stores=0;

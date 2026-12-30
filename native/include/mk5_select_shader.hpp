@@ -23,16 +23,40 @@ float2 P(float2 sp){return float2((sp.x/res.x-.5)*2*hw,sp.y/res.y);}
 float2 Q(float2 p){return float2(p.x/(2*hw)+.5,p.y);}
 float3 aces(float3 x){return sat((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
 )HLSL";
-inline constexpr char kShader[] = R"HLSL(#define SHEET float2(3776,1712)   // the sheet: eight cells of 472 x 592 a row, two rows, then three bands of letters 176 high
-// ---- the grid: seven portraits and the medal, where the arcade has them
-static const float TOP=.3268;   // the upper row's middle
-static const float2 CELL[8]={float2(-2,0),float2(-1,0),float2(-1,1),float2(0,1),float2(1,1),float2(1,0),float2(2,0),float2(0,0)};
-float2 at(int i){return CELL[i]*float2(.2230,.3228)+float2(0,TOP);}
-float2 hb(){return float2(.0982,.1457);}
-float cell(float2 p,out int id){float d=9;id=0;[unroll]for(int i=0;i<7;++i){float e=box(p-at(i),hb());if(e<d){d=e;id=i;}}return d;}
-float tee(float2 p,float g){float2 h=hb();float w=.2230,v=.3228;return min(box(p-float2(0,TOP),float2(2*w+h.x+g,h.y+g)),box(p-float2(0,TOP+v*.5),float2(w+h.x+g,v*.5+h.y+g)));}
+inline constexpr char kShader[] = R"HLSL(#define SHEET float2(4720,1712)   // the sheet: ten cells of 472 x 592 a row, two rows, then three bands of letters 176 high
+// ---- the grid: nine portraits and the medal, where the arcade has them
+#define GRID (hw>.8?1.:.704)
+#define TOP (.4882-.1614*GRID)   // the upper row's middle
+static const float2 CELL[10]={float2(-2,0),float2(-1,0),float2(-1,1),float2(0,1),float2(1,1),float2(1,0),float2(2,0),float2(0,0),float2(-2,1),float2(2,1)};
+float2 at(int i){return CELL[i]*float2(.2230,.3228)*GRID+float2(0,TOP);}
+float2 hb(){return float2(.0982,.1457)*GRID;}
+float cell(float2 p,out int id){float d=9;id=0;[unroll]for(int i=0;i<10;++i){if(i==7)continue;float e=box(p-at(i),hb());if(e<d){d=e;id=i;}}return d;}
+float tee(float2 p,float g){float2 h=hb();float w=.2230*GRID,v=.3228*GRID;return min(box(p-float2(0,TOP),float2(2*w+h.x+g,h.y+g)),box(p-float2(0,TOP+v*.5),float2(2*w+h.x+g,v*.5+h.y+g)));}
 uint mode(int i){return cells>>(2*i)&3;}   // how the arcade shows it: 0 plain, 1 confirmed, 2 the flash between
-float3 port(int i,float2 p){float2 u=(p-at(i))/hb()*.5+.5;u=clamp(u,.004,.996);return tP.SampleLevel(S,(float2(i,mode(i)==1)+u)*float2(472,592)/SHEET,max(0,log2(592/(.2914*res.y)))).rgb;}
+float3 tile(int col,int row,float2 u){
+    return tP.SampleLevel(S,(float2(col,row)+clamp(u,.004,.996))*float2(472,592)/SHEET,max(0,log2(592/(.2914*GRID*res.y)))).rgb;
+}
+float3 port(int i,float2 p){
+    float2 u=(p-at(i))/hb()*.5+.5;
+    float3 face=tile(mode(i)==3?7:i,mode(i)==1,u);
+    uint age=i==8?spare.x:i==9?spare.y:0;
+    if(!age)return face;
+    // Split the original relief along irregular radial cracks. Each shard
+    // travels outwards at its own speed and drops under gravity.
+    float t=sat((float(age)-3.)/23.);
+    float2 q=u-.5-float2(0,.56*t*t);
+    float r=length(q);
+    float a=atan2(q.y,q.x+.00001)*7./PI+7.+.18*sin(31*r);
+    float seed=h11(floor(a)+i);
+    float travel=t*(.43+.62*seed+.44*t);
+    float2 src=.5+q*(1-travel/max(r,.0001));
+    float edge=min(frac(a),1-frac(a))*r*.45;
+    float crack=.002+.025*t;
+    float3 flare=i==8?float3(.45,1,.54):float3(1,.42,.21);
+    float3 shard=tile(7,0,src)*(.98-.38*t)+flare*(1-sm(crack,crack+.014,edge))*(1-t);
+    float mask=sm(crack-.002,crack+.002,edge)*sm(travel,travel+.012,r)*(1-sm(.49,.5,max(abs(src.x-.5),abs(src.y-.5))));
+    return lerp(face,shard,mask)+flare*exp(-float(age)*.29)*.58;
+}
 #define C1 rgb(60,255,90)
 #define C2 rgb(255,34,26)
 float pulse(){return .72+.28*sin(tim*5.);}
@@ -40,7 +64,8 @@ float pulse(){return .72+.28*sin(tim*5.);}
 float3 curs(float2 p,int i){bool a=cur.z>0&&cur.x==i,b=cur.w>0&&cur.y==i;if(!a&&!b)return 0;if(a&&b){float2 q=(p-at(i))/hb();return lerp(C1,C2,sm(-.03,.03,q.x+q.y));}return a?C1:C2;}
 float3 curslight(float2 p){if(cur.z>0&&cur.w>0&&cur.x==cur.y){float2 q=(p-at(cur.x))/hb();return lerp(C1,C2,sm(-.5,.5,q.x+q.y))*exp(-max(box(p-at(cur.x),hb()),0)/.022)*pulse();}float3 L=0;if(cur.z>0)L+=C1*exp(-max(box(p-at(cur.x),hb()),0)/.022);if(cur.w>0)L+=C2*exp(-max(box(p-at(cur.y),hb()),0)/.022);return L*pulse();}
 // The fighters' picture (the presenter draws them over this one): their coverage, for the shadows
-static const float FX=.507,FEET=.975;
+#define FX (hw>.8?.704:.507)
+static const float FEET=.975;
 float fighter(int s,float2 p){return (p.x<0)==(s==0)?tF.SampleLevel(S,Q(p),1).a:0;}
 bool on(int s){return s?cur.w>0:cur.z>0;}
 
@@ -109,7 +134,7 @@ float4 Floor(float4 sp:SV_Position):SV_Target{float2 p=P(sp.xy),q0=sp.xy/res;boo
     c+=a*curslight(p)*2.2*(fl?0:1);if(fl){if(cur.z>0)c+=a*C1*.9*pulse()*exp(-pow((p.x-at(cur.x).x)/.13,2))*exp(-(p.y-FL)/.10)*(at(cur.x).y>.5?1:.25);if(cur.w>0)c+=a*C2*.9*pulse()*exp(-pow((p.x-at(cur.y).x)/.13,2))*exp(-(p.y-FL)/.10)*(at(cur.y).y>.5?1:.25);}
     // the pictures, in their recess; the fighters' shadows
     int id;float cd=cell(p,id);if(cd<0)c=lin(port(id,p))*.55;
-    [unroll]for(int q=0;q<2;++q)if(on(q)){float x=q?FX:-FX;float2 d2=(p-float2(x,FEET-.004))/float2(.085,.013);c*=1-.82*exp(-dot(d2,d2));float2 d3=(p-float2(x+.045,FEET-.016))/float2(.15,.022);if(fl)c*=1-.45*exp(-dot(d3,d3));if(!fl){float f=0;[loop]for(int j2=0;j2<5;++j2)f+=fighter(q,p-float2(.022+.004*j2,.012+.003*j2));c*=1-.42*f/5;}}
+    [unroll]for(int q=0;q<2;++q)if(on(q) && ((cells>>(30+q))&1)==0){float x=q?FX:-FX;float2 d2=(p-float2(x,FEET-.004))/float2(.085,.013);c*=1-.82*exp(-dot(d2,d2));float2 d3=(p-float2(x+.045,FEET-.016))/float2(.15,.022);if(fl)c*=1-.45*exp(-dot(d3,d3));if(!fl){float f=0;[loop]for(int j2=0;j2<5;++j2)f+=fighter(q,p-float2(.022+.004*j2,.012+.003*j2));c*=1-.42*f/5;}}
     float3 k=curs(p,id);if(any(k>0)){c+=k*2.1*pulse()*aa(abs(cd-.0022)-.0022);}
     c=torch(p,c);c+=flame(p,0)+flame(p,1);[unroll]for(int j3=0;j3<2;++j3)c+=FIRE*.10*fk(j3)*exp(-length(p-float2(j3?TX:-TX,TY-.05))/.055);
     return float4(max(c,0),1);}
@@ -131,7 +156,7 @@ float4 metal(float2 p,int b,float2 mid,float2 at_,float k,float3 c0,float3 c1,fl
     float2 g=0;[unroll]for(int m=0;m<8;++m){float2 d=float2(cos(m*.7854),sin(m*.7854));g+=d*(ink(q+d*.034*ph/W,b)+ink(q+d*.017*ph/W,b));}float hi=clamp(-(g.x*.6+g.y)*-.30,-.30,.45);
     float y=sat((q.y-3)/16);float3 c=y<.5?lerp(c0,c1,y*2):lerp(c1,c2,y*2-1);c=sat(c*(1+.10*tx)+hi*float3(.9,.8,.5));float3 s=side*(1+.25*tx);
     float al=max(e,sh*.8);return float4(lerp(0,s*(1-a)+c*a,e/max(al,1e-3))*al,al);}
-float4 number(float2 p,int s){float2 W=float2(.0033292,.0039370)*.635,q=(p-at(s?cur.y:cur.x)-float2(s?.074:-.074,s?.112:-.112))/W+float2(16,11);if(any(q<0)||q.x>=32||q.y>=22)return 0;q.x+=32*s;float2 px=1/(res.y*W)*.5;
+float4 number(float2 p,int s){float2 W=float2(.0033292,.0039370)*.635*GRID,q=(p-at(s?cur.y:cur.x)-float2(s?.074:-.074,s?.112:-.112)*GRID)/W+float2(16,11);if(any(q<0)||q.x>=32||q.y>=22)return 0;q.x+=32*s;float2 px=1/(res.y*W)*.5;
     float a=soft(q,2,px),e=a,sh=0;[unroll]for(int j=0;j<8;++j){float2 d=float2(cos(j*.7854),sin(j*.7854));e=max(e,soft(q+d*.6,2,px));sh+=ink(q-float2(.8,1.4)+d*.9,2)*.125;}
     float y=sat((q.y-3)/16);float3 c0=s?float3(1,.804,.745):float3(.784,1,.745),c1=s?float3(.941,.275,.196):float3(.275,.863,.314),c2=s?float3(.627,.078,.07):float3(.078,.549,.157);float3 c=y<.5?lerp(c0,c1,y*2):lerp(c1,c2,y*2-1);
     float al=max(e,sh*.75);return float4((float3(.04,.03,.03)*(1-a)+c*a)*e,al);}

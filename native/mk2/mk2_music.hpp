@@ -106,6 +106,7 @@ public:
     uint64_t SourceSamples()const;
     uint64_t OutputSamples()const;
     uint64_t Starts()const;
+    std::string MusicDiagnostics()const;
     uint64_t Clipped()const;
     uint64_t Limited()const;
 };

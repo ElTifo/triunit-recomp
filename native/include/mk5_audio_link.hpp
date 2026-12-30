@@ -19,11 +19,12 @@ public:
  GameAudioScope(const GameAudioScope&)=delete;GameAudioScope& operator=(const GameAudioScope&)=delete;
 };
 namespace detail {
-struct GameAudioHooks {void(*sync)(uint64_t)=nullptr;void(*write)(uint64_t,uint16_t)=nullptr;bool output_clock=false;};
+struct GameAudioHooks {void(*sync)(uint64_t)=nullptr;void(*write)(uint64_t,uint16_t)=nullptr;bool output_clock=false;void(*reveal)()=nullptr;};
 inline thread_local GameAudioHooks hooks;
 }
 // Header-only null path keeps historical standalone targets independently linkable.
 inline void GameAudioWrite(uint64_t tms_cycles,uint16_t value){if(detail::hooks.write)detail::hooks.write(tms_cycles,value);}
 inline void GameAudioSync(uint64_t tms_cycles){if(detail::hooks.sync)detail::hooks.sync(tms_cycles);}
+inline void GameAudioReveal(){if(detail::hooks.reveal)detail::hooks.reveal();}
 inline bool GameAudioUsesOutputClock(){return detail::hooks.output_clock;}
 }

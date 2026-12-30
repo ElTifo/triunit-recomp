@@ -1,4 +1,5 @@
 #include "mk5_live_video.hpp"
+#include "mk5_secrets.hpp"
 #include "mk5_widescreen.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -28,7 +29,7 @@ uint32_t ram_pointer(const Mk5MemoryBuffers& memory,uint32_t bit){
 }
 // A non-stream DMA command over registers r (r[1] the command): its size, scale and source; false outside the supported
 // modes (skip compression, more than 1048576 output samples, a source beyond the graphics ROMs).
-struct DmaShape {unsigned width,height,bpp,xstep,ystep;uint32_t source;bool fill;};
+struct DmaShape {unsigned width,height,bpp,xstep,ystep;uint32_t source;bool fill;bool costume=false;};
 bool Shape(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& gfx,DmaShape& d){
     const uint16_t value=r[1];
     d.width=r[6]&1023;d.height=r[7]&1023;d.bpp=(value>>12)&7;if(!d.bpp)d.bpp=8;
@@ -55,6 +56,11 @@ template<class Put> void Blit(const std::array<uint16_t,18>& r,const DmaShape& d
                 if(sx>=left && sx<=right){
                     unsigned pixel=0;
                     if(!d.fill){const uint32_t bit=row+(ix>>8)*d.bpp;const size_t byte=bit/8;pixel=((bytes[byte]|(unsigned(bytes[byte+1])<<8))>>(bit&7))&mask;}
+                    if(d.costume && pixel>=28){
+                        if(mk5secret::skull(d.source))pixel=mk5secret::bone(pixel);
+                        else if(pixel<=33)pixel=mk5secret::fabric(pixel,ix>>8,iy>>8,d.width,d.height,
+                            [&](unsigned x,unsigned y){return graphics_pixel(gfx,d.source+6*(y*d.width+x),6);});
+                    }
                     const unsigned mode=pixel?pixel_mode:zero_mode;
                     if(mode)put(size_t(sy)*stride+sx,mode==2?color:uint16_t(pal|pixel));
                 }sx=(sx+step)&1023;
@@ -353,6 +359,14 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     regs=r;irq.SetExternalLine(0,false);uint64_t now=irq.elapsed_quanta()*10;due=now+41ULL*((d.width*256)/d.xstep)*((d.height*256)/d.ystep);pending=true;commands.push_back({pc,now,due,r});
     const auto caller=ObjectDrawReturn(pc);
     const auto owner=FighterOwner(caller,r[8]);
+    if(secrets && owner && d.bpp==6 && !d.fill){
+        const auto palette=WidePalette((r[8]>>8)&0x7f);
+        d.costume=secrets->costume(palette);
+        // The selection previews can still be using either of the base palettes.
+        if((palette==0xffe9bb80 || palette==mk5secret::RedPalette) &&
+           m.ram[(0x01051190-0x01000000)/16]==4)
+            d.costume=secrets->visible((r[4]&511)>=256)!=mk5secret::Normal;
+    }
     const bool scenery=!owner && IsBackdropDma(caller);
     auto draw=fighters.Draw(owner);
     // Widescreen: in the real walk, the staged draws up to this object come first and this draw is mirrored inside its
@@ -388,7 +402,37 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     if(!wide.Enabled()&&scene&&shaded.empty())shaded.resize(vram_size);
     uint16_t* const shade=wide.Enabled()||shaded.empty()?nullptr:shaded.data();const uint16_t cast=actor&&(caller==0xffc7a670||caller==0xffc7a5a0)?0x8000:0;   // the walk's two shadow calls (the second: the Pit's); a sign's letters, drawn so too, come from elsewhere
     uint16_t* const behind=scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
-    Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
+    // The bar uses a single precomposed graphic. Set the alternate label in the
+    // ROM's eleven-row font on the same transparent rectangle, before both views.
+    auto label=d;
+    std::vector<uint8_t> letters;
+    constexpr unsigned nameplate=0xffe3aaa0;
+    if(secrets && d.height==11 && d.width==RomWord(nameplate) &&
+       d.source==dma_source(RomWord(nameplate+64)|(uint32_t(RomWord(nameplate+80))<<16))){
+        const unsigned side=r[4]>=200;
+        const auto pick=secrets->side[side].picked;
+        if(pick){
+            label.source=0;label.bpp=8;letters.resize(d.width*d.height+1);
+            const auto pair=[&](uint32_t at){return RomWord(at)|(uint32_t(RomWord(at+16))<<16);};
+            unsigned x=0;
+            for(unsigned i=0;i<7;++i){
+                const char c=mk5secret::letter(pick,i,[&](uint32_t at){return RomWord(at)&255;});
+                if(c<'A' || c>'Z')break;
+                const auto at=pair(0xffcda370+32u*(c-'A'));
+                const unsigned w=RomWord(at),h=RomWord(at+16),bit=dma_source(pair(at+64));
+                if(x+w>d.width || h>d.height)break;
+                for(unsigned y=0;y<h;++y)for(unsigned u=0;u<w;++u){
+                    const unsigned pen=graphics_pixel(gfx,bit+6*(y*w+u),6);
+                    if(pen)letters[y*d.width+x+u]=pen==15?1:2;
+                }
+                x+=w+1;
+            }
+            if(side && x && x<=d.width)for(unsigned y=0;y<d.height;++y){
+                auto row=letters.begin()+y*d.width;std::rotate(row,row+x,row+d.width);
+            }
+        }
+    }
+    Blit(r,label,letters.empty()?gfx:letters,[&](size_t dest,uint16_t pen){
         if(dest>=vram_size)(void)m.vram.at(dest);
         const bool hide=flat||(past&&Bare(dest)),shadow=past&&hide&&Shaded(dest);   // a fighter there keeps his own pixel (below)
         vram[dest]=pen;if(hide)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
@@ -528,6 +572,8 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     const auto [lo,hi]=mk5wide::Span(r[4],r[6],r[10],(r[1]&16)!=0);
     r[4]=mk5wide::LayerX(r[4]);
     DmaShape d;if(!Shape(r,gfx,d))return;
+    if(secrets && d.bpp==6 && !d.fill && e.layer<0)
+        d.costume=secrets->costume(WidePalette((r[8]>>8)&0x7f));
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
     const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0)Pool(landing,int(r[4])-mk5wide::kExtra+(e.fixed?0:wide.shift),r[5],(r[1]&16)!=0);

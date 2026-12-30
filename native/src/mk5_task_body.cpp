@@ -1,4 +1,5 @@
 #include "mk5_task_body.hpp"
+#include "mk5_select.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_read_map.hpp"
 #include "mk5_hitbox.hpp"
@@ -241,6 +242,29 @@ uint16_t Mk5TaskBodyRunner::vram_word(uint32_t a){
     uint16_t v=0;for(unsigned b=0;b<16;b+=8){uint16_t pixel=m.vram.at((a+b)/8);v|=uint16_t((data_bank?pixel&255:pixel>>8)<<b);}
     return v;
 }
+bool Mk5TaskBodyRunner::secret_match() const {return secrets && secrets->active();}
+unsigned Mk5TaskBodyRunner::secret_actor() const {
+    if(!secret_match())return 0;
+    for(unsigned n=0;n<2;++n){
+        const unsigned at=((n?0x01051510u:0x01051230u)-0x01000000u)/16;
+        if(s.a[8] && s.a[8]==(uint32_t(m.ram[at])|(uint32_t(m.ram[at+1])<<16)))return secrets->side[n].picked;
+    }
+    return 0;
+}
+uint32_t Mk5TaskBodyRunner::select_delta(uint32_t from,uint32_t original,unsigned axis) const {
+    if(!secrets)return original;
+    const auto i=(s.a[13]+0x100-0x01000000u)/16;
+    const uint32_t slot=m.ram.at(i)|(uint32_t(m.ram.at(i+1))<<16);
+    for(unsigned n=0;n<2;++n)if(slot==mk5secret::Fighter[n]){
+        const auto& player=secrets->side[n];
+        if(!player.choosing || player.target>=7)return original;
+        if(!axis)return secrets->delta(n,from,original);
+        // Keep the underlying frame on its real portrait, even across a corner.
+        const auto coord=[&](unsigned id){const auto& f=mk5select::kFacts[id];return axis==1?f.x:f.y;};
+        return uint32_t(coord(player.target)-coord(player.origin));
+    }
+    return original;
+}
 uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign){
     uint32_t v=0;
     if(width<1 || width>32)throw TaskBodyStop::Untranslated;
@@ -320,6 +344,18 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
         // Mapped overlaps and unsupported writes retain their exact barriers.
         v=width==32?0xffffffffu:((uint32_t(1)<<width)-1);
     }else throw TaskBodyStop::Untranslated;
+    if(secrets && pc==0xffc99f20 && !shadow){
+        const auto before=secrets->unlocked;
+        v=secrets->poll(v,[&](uint32_t at){return m.ram[(at-0x01000000u)/16];});
+        if(before!=secrets->unlocked)mk5audio::GameAudioReveal();
+    }
+    if(secrets && secrets->unlocked){
+        if(width==16 && v==mk5secret::Base && mk5secret::Session::iceIndex(pc,s.a[1]) &&
+           secret_actor()==mk5secret::Green)v=mk5secret::Base+1;
+        if(pc==0xffd995f0 && width==32 && (a==0xffd99c30 || a==0xffd99ed0) && secret_actor()==mk5secret::Green)
+            v=read(pc,a+32,width,sign); // the two otherwise empty button entries
+        if(a>=0xff800000u)v=secrets->data(pc,a,width,v,s.a,m.ram,p.bytes);
+    }
     if(sign && width<32 && (main_mode || boot_graph || width==8 || (s.status&0x20)) && (v&(1u<<(width-1))))v|=~((1u<<width)-1);
     (void)pc;return v;
 }

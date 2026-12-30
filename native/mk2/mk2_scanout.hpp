@@ -106,7 +106,7 @@ class Scanout {
         const unsigned mode=at<ram.size()?ram[at]:0;mode_=mode;
         if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2::wide::kDoorTrim)door_slot_=int(s);
         const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
-        if(remastered_&&stages&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
+        if(remastered_&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
             select_.Read(mode,[&](uint32_t bit){return unsigned(uint16_t(ram[(bit-0x01000000)/16]));},word,video.look_graphics);
         else select_.now={};
         if(remastered_&&video.wide_rom)if(const auto* k=mk5look23::Screen(mk5look23::kScreens2,mode,slot)){

@@ -1,5 +1,6 @@
 #pragma once
 #include "mk5_irq.hpp"
+#include "mk5_secrets.hpp"
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
 #include "mk5_gore.hpp"
@@ -115,6 +116,7 @@ class Mk5Scanout {
         }
     }
 public:
+    const mk5secret::Session* secrets=nullptr;
     mk5storm::Thunder* thunder=nullptr;
     Mk5Scanout(Mk5IrqController&,const Mk5MemoryBuffers&,const Mk5LiveVideo* presentation=nullptr);
     ~Mk5Scanout(){irq.ClearScanlineObserver();}

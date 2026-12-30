@@ -30,6 +30,7 @@
 #include "mk5_look.hpp"
 #include "mk5_look23.hpp"
 #include "mk5_pause.hpp"
+#include "mk5_arena_notice.hpp"
 #include "mk5_pieces_8x.hpp"
 #include "mk5_sdl_input.hpp"
 #include "mk5_smaa_shader.hpp"   // SMAA's area and search tables (the upstream LUTs)
@@ -174,6 +175,7 @@ struct Mk5Window::Impl {
     mk5timing::Stats producer_timing,work_timing;
     unsigned pause_presses=0;bool pause_button=false;mk5pause::Picture pause_word;   // the pause (mk5_window.cpp)
     mk5training::History history;std::vector<uint32_t> overlay;
+    mk5stage::ArenaNotice arena_notice{mk5pause::source.remastered&&mk5stage::ArenaMask(mk5pause::source.game)};
     std::array<unsigned,4> viewport{};
     // The presentation pass (empty `shaders`: the nearest blit). The 8 textures of mk5crt::shader: the frame, then the
     // Remastered ones (4x stage, 8x fighters, writers, places, atlas, shadows, the stage painted on the GPU), here 1x1
@@ -232,6 +234,7 @@ struct Mk5Window::Impl {
         // The ladder's rung (step) and the guard's verdict (mk5stagegpu::Ladder): SDL has no GPU clock, so a thread looks at the fence of a painted frame's work,
         // submitted apart from the pass over the window's image (which may wait for the display). `lock` holds `sent`.
         std::thread watch;std::mutex lock;std::condition_variable wake;SDL_GPUFence* sent=nullptr;
+        bool reset_guard=false;
     };
     std::unique_ptr<StageGpu> stage_gpu;std::string stage_shot;   // MK1_STAGE_SHOT, as mk5_window.cpp's (SDR; rows in the swap chain's format)
     // MK1_HIGH_REFRESH: the frame last drawn (its textures stay) and the display's cadence; repeats: presents of it again.
@@ -467,7 +470,11 @@ struct Mk5Window::Impl {
                 g.wake.wait(held,[&]{return g.stop||g.sent;});if(g.stop)return;
                 held.unlock();const uint64_t from=clock_ns(),until=from+uint64_t(mk5stagegpu::kLateUs)*8000;
                 while(!SDL_QueryGPUFence(device,g.sent)&&clock_ns()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                SDL_ReleaseGPUFence(device,g.sent);ladder.Judge(unsigned((clock_ns()-from)/1000));g.step=ladder.rung;held.lock();g.sent=nullptr;
+                const unsigned us=unsigned((clock_ns()-from)/1000);
+                SDL_ReleaseGPUFence(device,g.sent);held.lock();g.sent=nullptr;
+                if(std::exchange(g.reset_guard,false))ladder.guard={};
+                else ladder.Judge(us);
+                g.step=ladder.rung;
             }});
     }
     void release_stage_gpu(){
@@ -649,12 +656,22 @@ struct Mk5Window::Impl {
     // 8x fighters' tiles. Returns the frame's own picture (the fighters' underlay
     // where the frame has their layers: the chain and the 1x pass read it, as there).
     std::vector<uint32_t> bare;   // a painted stage's picture without fighters, less the scenery beside what lies over it
-    Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
+    Shown prepare(const std::vector<uint32_t>& source_pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
         const bool lights=mk5stagegpu::Matched(fighters.dressing.stage.arena)&&mk5presentation::MarkLights(fighters,fighters.dressing.stage.arena>mk5stage::kStages2);
         const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
-        const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
+        auto& stage=fighters.dressing.stage;
+        const bool painted=stage_gpu&&mk5stagegpu::Painted(stage.arena)&&(stage_gpu->ready.load(std::memory_order_acquire)>>(stage.arena-1)&1)&&
+                           w==mk5stage::gpu_width&&h==mk5stagegpu::kHeight&&stage.kinds.size()==area&&stage.colours.size()==area;
+        const bool fallback=stage.arena==mk5select::kArena && !painted;
+        if(stage.arena==mk5select::kArena)mk5select::Pose(fighters,w,stage.select);
+        if(fallback){
+            if(!actors)bare=source_pixels;else fighters.backdrop.clear();
+            mk5select::Fallback(stage.select,w,actors?fighters.underlay:bare);
+        }
+        const bool scenery=!fallback && (actors?fighters.backdrop.size()==area:backdrop.size()==area);
+        const auto& pixels=fallback&&!actors?bare:source_pixels;
         const auto& colours=actors?fighters.underlay:pixels;
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
         if(actors&&large_store&&!large_stopped){
@@ -665,9 +682,6 @@ struct Mk5Window::Impl {
         pieces.places.clear();pieces.writers.clear();pieces.shadow.clear();
         const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
         mk5presentation::PlaceHudMask(mask,w,h,colours,fighters,game,hud_pictures,pieces,true);
-        auto& stage=fighters.dressing.stage;
-        const bool painted=stage_gpu&&mk5stagegpu::Painted(stage.arena)&&(stage_gpu->ready.load(std::memory_order_acquire)>>(stage.arena-1)&1)&&
-                           w==mk5stage::gpu_width&&h==mk5stagegpu::kHeight&&stage.kinds.size()==area&&stage.colours.size()==area;
         const bool select=painted&&mk5select::Is(stage.arena);
         if(!select)mk5presentation::PlaceScreenText(mask,w,h,colours,game,screen_text,pieces);   // the select screen's letters are its own
         hud_made=hud_pictures.made+screen_text.made;
@@ -885,6 +899,7 @@ struct Mk5Window::Impl {
     }
     // The pause over the last frame (render's overlay pass; the next frame draws its own). Without the shaders the picture only stands.
     void pause_over(){
+        if(stage_gpu){std::lock_guard<std::mutex> held(stage_gpu->lock);stage_gpu->reset_guard=true;}
         if(!last.valid||!main_pipeline)return;
         map_overlay(pause_word.pixels,pause_word.width,pause_word.height);
         SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
@@ -1177,6 +1192,7 @@ struct Mk5Window::Impl {
         if(!keep){
             if(controls.training){for(unsigned p=0;p<2;++p)history.Push(p,mk5training::held[p]);mk5training::Draw(overlay,w,h,history,boxes);}
             else overlay.clear();
+            arena_notice.Draw(overlay,w,h);
             draw(pixels,w,h,backdrop,fighters,mask,draws);
         }
         const uint64_t stamp=clock_ns();if(frames>=60)producer_timing.observe(stamp,frequency);

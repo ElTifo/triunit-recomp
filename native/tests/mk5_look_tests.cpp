@@ -8,6 +8,7 @@
 #include "mk5_widescreen.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_stage_gpu.hpp"
+#include "mk5_arena_notice.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -56,6 +57,57 @@ struct Rig {
 
 int main(int argc, char** argv) try {
     need(argc == 2, "pass the MK1 L5.0 ROM directory");
+    {
+        using namespace std::chrono;
+        mk5stagegpu::Ladder ladder;
+        mk5stage::ArenaNotice notice(true), disabled(false);
+        std::vector<uint32_t> overlay;
+        const auto start=steady_clock::time_point{}+seconds(10);
+        mk5stagegpu::Guard verySlow;
+        bool fallback=false;
+        for(int n=0;n<=17;++n)fallback=verySlow.Frame(600000,start+milliseconds(600*n));
+        check(fallback,"measured 600 ms GPU frames are not idle gaps");
+        mk5stagegpu::Guard uneven;
+        bool switched=false;
+        for(int n=0;n<420;++n)switched|=uneven.Frame(n%5==4?1000:32000,start+milliseconds(32*n));
+        check(!switched,"80 percent overall cannot replace 80 percent in each second");
+        notice.Draw(overlay,400,254,start);
+        check(overlay.empty(),"no GPU warning while shaders load");
+        ladder.Judge(50000);ladder.Judge(1000);
+        for(unsigned i=0;ladder.rung<mk5stagegpu::kLastRung&&i<100;++i)ladder.Judge(50000);
+        check(ladder.rung==mk5stagegpu::kLastRung,"the GPU has reached the lowest resolution");
+        auto now=start;
+        const auto sample=[&](unsigned us){ladder.Judge(us,now);now+=milliseconds(50);};
+        const auto run=[&](unsigned count,unsigned us){while(count--)sample(us);};
+        run(40,50000);run(10,1000);
+        check(!mk5stage::gpu_slow,"a short severe slowdown must not disable remastered arenas");
+        run(240,18279);
+        check(!mk5stage::gpu_slow,"frames within the arcade budget only affect reversible scaling");
+        for(unsigned i=0;i<240;++i)sample(i%4?50000:1000);
+        check(!mk5stage::gpu_slow,"75 percent late frames are not enough");
+        run(180,50000);run(10,1000);run(180,50000);
+        check(!mk5stage::gpu_slow,"recovery separates long slow bursts");
+        now+=minutes(1);
+        run(200,50000);run(8,1000);sample(50000);
+        check(!mk5stage::gpu_slow,"no credit for a pause or a new spike after recovery at the deadline");
+        now+=seconds(1);
+        for(unsigned i=0;i<200;++i)sample(i%5==4?1000:50000);
+        notice.Draw(overlay,400,254,start);
+        check(overlay.empty()&&!mk5stage::gpu_slow,"no warning while the GPU still paints");
+        sample(50000);
+        disabled.Draw(overlay,400,254,start);
+        check(overlay.empty()&&mk5stage::gpu_slow,"no warning for a player who chose arcade arenas");
+        notice.Draw(overlay,400,254,start);
+        check(overlay.size()==400*254&&overlay[0]==0&&overlay[230*400+200]!=0,"performance notice over the lower game area");
+        overlay.assign(534*254,0);overlay[42]=123;
+        notice.Draw(overlay,534,254,start+milliseconds(7999));
+        check(overlay[42]==123&&overlay[230*534+267]!=0,"notice keeps training overlay and works in widescreen");
+        overlay.clear();
+        notice.Draw(overlay,534,254,start+seconds(8));
+        notice.Draw(overlay,534,254,start+minutes(2));
+        check(overlay.empty(),"warning ends at eight seconds and stays off");
+        mk5stage::gpu_slow=false;
+    }
     const auto program = LoadMk5Program(argv[1]);
     const auto graphics = LoadMk5GlyphBank(argv[1]);
     Rig r(program, graphics, true, 0xffe854c0), o(program, graphics, false, 0xffe854c0), none(program, graphics, true, 0);

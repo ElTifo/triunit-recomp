@@ -23,6 +23,13 @@ const std::vector<std::string> names{"music-01","music-02","music-03","music-04"
 int main(int argc,char** argv){try{
     need(argc==2,"scratch directory argument");
     const fs::path root=fs::absolute(argv[1]);fs::create_directories(root);
+#ifndef _WIN32
+    const auto source=root/"source.wav",alias=root/"alias.wav",folder=root/"linked";
+    write(source,wav(1,48000,16,4));
+    fs::create_symlink(source,alias);fs::create_directory_symlink(root,folder);
+    const bool rejected=!customaudio::ReadWav(alias)&&!customaudio::ReadWav(folder/"source.wav");
+    fs::remove(alias);fs::remove(folder);need(rejected,"linked input accepted");
+#endif
     customaudio::Report r;
     // No folder at all and an empty folder: every slot falls back, nothing throws.
     auto t=customaudio::LoadSlots(root/"absent",names,{true,true,true,true},&r);
@@ -56,6 +63,8 @@ int main(int argc,char** argv){try{
       "music-04":{"file":"../music-01.wav"}}})");
     t=customaudio::LoadSlots(partial,names,{true,true,true,true},&r);
     need(r.slots_json&&r.loaded==2&&r.rejected==2,"slots.json entries differ");
+    need(r.slots[1].file=="music-01.wav"&&r.slots[1].status=="usable"&&
+         r.slots[2].status=="rejected"&&r.slots[3].file.empty(),"diagnostics must identify the effective file and reject unsafe aliases");
     need(t[0]->begin==480&&t[0]->end==4320&&!t[0]->loop&&std::abs(t[0]->gain-.5f)<1e-4f,"slot cut or gain differs");
     need(t[1]&&t[1]->Frames()==4800&&t[1]->repeat_begin==960&&t[1]->repeat_end==3840&&t[1]->end==4800,"loop window or reuse differs");
     need(!t[2]&&!t[3],"out-of-range cut or path traversal accepted");
@@ -83,6 +92,16 @@ int main(int argc,char** argv){try{
         m.Command(0x100|1);for(int n=0;n<5;++n)m.Render({0.f,0.f});need(m.Loops()==2,"MK1 looping slot must repeat");
         m.Command(0x100|0x21);need(m.ActiveCommand()==1,"MK1 effect command interrupted the music");
         m.Command(0x100|0x05);need(m.ActiveCommand()==0,"MK1 unmapped music selector must return to the board's music");
+        m.Command(0x100|3,96000);
+        const auto log="{"+m.MusicDiagnostics()+"}";
+        tinyjson::Parser parser(log);tinyjson::Value root;
+        need(parser.Parse(root)&&parser.End(),"music diagnostics must produce JSON");
+        auto& events=root.fields.at("music_events").items;
+        need(events.size()==4&&events[0].fields.at("command").number==20&&events[3].fields.at("ms").number==2000
+          &&events[3].fields.at("slot").text=="music-04","missing, rejected and usable cues must be logged in order");
+        const auto& slots=root.fields.at("music_slots").items;
+        need(slots[0].fields.at("status").text=="usable"&&slots[1].fields.at("status").text=="rejected"
+          &&slots[3].fields.at("status").text=="missing","session diagnostics lost the fallback reason");
     }
     std::cout<<"PASS custom audio slots: absent, empty, partial, corrupted, slots.json cuts/loops/gain, MK1 fallback per selector\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

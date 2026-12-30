@@ -172,7 +172,7 @@ def main(argv=None):
                             '--live-status', '<arquivo vivo de estado, sobrescrito>']
         write_json(a.PlanOutput, dict(version='temporaria-8', window_frames=a.WindowFrames, unlimited_session=a.WindowFrames == 0,
                    engine_sha256=sha(ENGINE), arguments=planned, presentation=visual, logs=str(logs), profile=str(profile),
-                   logging_max_bytes_per_session=6291456, poll_interval_ms=250, game_rules_changed=False))
+                   logging_max_bytes_per_session=6291456, poll_interval_ms=250, game_rules_changed=a.GameMode=='remastered'))
         return 0
     logs.mkdir(parents=True, exist_ok=True); profile.mkdir(parents=True, exist_ok=True)
     for folder in (logs, profile):   # the folders written into, and their files below (mk2_profile.cpp's rule)

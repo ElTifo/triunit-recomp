@@ -10,7 +10,7 @@ RemasteredMusic::RemasteredMusic(const std::filesystem::path& directory){
  std::vector<std::string> names;std::vector<bool> loops;
  for(const auto& slot:remastered_slots){names.emplace_back(slot.slot);loops.push_back(slot.loop);}
  // A slot without a usable user file keeps the board's own music for that selector.
- for(auto& track:customaudio::LoadSlots(directory,names,loops)){
+ for(auto& track:customaudio::LoadSlots(directory,names,loops,&report)){
   auto& t=tracks.emplace_back();
   if(track){t.pcm=std::move(track->pcm);t.begin=track->begin;t.end=track->end;t.loop=track->loop;
    t.repeat_begin=track->repeat_end?track->repeat_begin:track->begin;t.repeat_end=track->repeat_end?track->repeat_end:track->end;t.gain=.125f*track->gain;++loaded;}
@@ -27,11 +27,12 @@ RemasteredMusic::RemasteredMusic(const std::filesystem::path& directory){
  }
  char text[17];std::snprintf(text,sizeof text,"%016llx",static_cast<unsigned long long>(hash));fingerprint=text;
 }
-void RemasteredMusic::Command(uint16_t value){
+void RemasteredMusic::Command(uint16_t value,uint64_t sample){
  if(!(value&0x100)){active=-1;position=0;return;}
  const unsigned id=value&255;
  for(size_t i=0;i<remastered_slots.size();++i)if(id==remastered_slots[i].command){
   ++commands[id];
+  report.Request(sample,id,i);
   if(tracks[i].pcm.empty()){active=-1;position=0;return;}
   active=int(i);position=tracks[i].begin;limit=tracks[i].end;++starts;return;
  }

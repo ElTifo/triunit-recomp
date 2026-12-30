@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 // Without SSE2 (arm64), or with MK5_BICUBIC_SCALAR (the x64 proof of the scalar path), the same integers lane by lane.
 #if defined(__SSE2__) && !defined(MK5_BICUBIC_SCALAR)
@@ -265,6 +266,11 @@ inline bool Wanted(unsigned arena){return gpu_wanted>>(arena-1)&1;}
 // gpu_program, gpu_graphics: the player's ROM, which MK1's figures are cut from (mk5_stage_art.hpp): set before the window opens, alive until it is gone.
 inline const std::vector<uint8_t> *gpu_program=nullptr,*gpu_graphics=nullptr;
 inline unsigned gpu_width=0;inline std::atomic<uint64_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
+inline uint32_t ArenaMask(unsigned game){
+    constexpr const char* names[]={"MK1_DARK_STAGES","MK2_DARK_STAGES","MK3_DARK_STAGES"};
+    const char* mask=game>=1&&game<=3?std::getenv(names[game-1]):nullptr;
+    return mask?uint32_t(std::strtoul(mask,nullptr,10)):0;
+}
 // What a stage draws over its 4x scenery, under the fighters.
 struct Dressing { RainFall rain;StagePass stage; };
 inline void DrawDressing4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const Dressing& dressing){

@@ -181,15 +181,16 @@ The Windows asset has neither.
 
 ## Toolchain and Python
 
-Not embedded. The setup uses the compiler and Python already installed on the
-user's machine: MSYS2 MinGW-w64 g++ (validated version 16.1.0, expected at
-`C:/msys64/mingw64/bin/g++.exe`) and Python 3. Their licenses apply to those
-installations. Executables built with `-static` include the GCC runtime
+The setup can use an existing compiler and Python. On Windows it can also
+download the [Python embeddable distribution](https://www.python.org/downloads/release/python-31411/)
+and [WinLibs MinGW-w64 GCC](https://github.com/brechtsanders/winlibs_mingw/releases/tag/16.1.0posix-14.0.0-ucrt-r4)
+with the user's confirmation. The archives come directly from the providers
+and retain their licenses. The optional music importer can invoke a local
+copy of [FFmpeg](https://ffmpeg.org/). These tools are distributed separately.
+Executables built with `-static` include the GCC runtime
 libraries (GPL with the GCC Runtime Library Exception) and the MinGW-w64
 runtime and winpthreads (permissive licenses); a published binary of the
-launcher or setup must carry those notices. Embedding a fixed toolchain and
-an embeddable Python is planned; when it happens their notices will be added
-here.
+launcher or setup must carry those notices.
 
 On Linux and macOS the setup uses the system's g++ or clang and `python3`. The
 Linux launcher and games link libstdc++ and libgcc statically (GPL with the GCC

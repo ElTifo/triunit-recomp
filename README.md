@@ -68,16 +68,17 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.50.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0), the latest release**
+**[v0.51.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0), the latest release**
 
-- **Fighters in all three Remastered games** keep more of their facial detail
-  at 4x and 8x. The filter softens harsh highlights and corrects dark spots
-  and notches along the cheek. It also works with existing Hi-Res Art.
-- **Arena lighting and detail** have been refined across Mortal Kombat II and
-  all 13 arenas in Mortal Kombat 3. In Mortal Kombat, the torches fit their
-  mounts more closely and the trees at Palace Gates have their color back.
-- **Thunder follows the lightning** in The Pit, The Tower, Living Forest and
-  Soul Chamber. The first flash comes about five seconds into the fight.
+- **Windows setup** can download portable build tools with your permission
+  or locate an existing MSYS2 installation on another drive.
+- **[Launch a game directly](#launch-one-installed-game)** from a shortcut or front end with `--play mk1`, `--play mk2` or `--play mk3`.
+- **Widescreen with arcade arenas** is available in all three Remastered
+  games. Set **SCREEN** to **WIDE** and **ARENAS** to **ARCADE**.
+- **[Custom music](#your-own-music-custom_audio)** in Mortal Kombat and
+  Mortal Kombat II now has a file checker, an importer and session reports
+  that show which slot a scene uses.
+- **MK1 Remastered now has two playable secret characters.**
 
 Choose **Update** on the Build page for each game you already have installed.
 
@@ -85,6 +86,7 @@ Choose **Update** on the Build page for each game you already have installed.
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.50.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0) | Improved facial detail and arena lighting in all three Remastered games, with thunder timed to lightning. |
 | [**v0.49.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1) | Fixed a rare crash in Mortal Kombat II when the screen cleared just after a sound command. |
 | [**v0.49.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.0) | Hi-Res Art reuses mirrored poses, keeps fighters whole at the edges of widescreen and tracks progress separately for each game. |
 | [**v0.48.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.48.0) | The painted arenas of the three games drawn again, clean and sharper, and the Hidden Portal painted: 30 in all. Fighters lit by the arena, with smoother outlines and a shadow; what they throw is smooth too. |
@@ -152,7 +154,19 @@ light goes past paper white.
 - **It adapts to the graphics card.** When a card takes too long, the arena is
   painted at a lower internal resolution and goes back up when there is room.
   On a card too slow for the lowest one, and until an arena's shaders are
-  ready, the arcade's scenery is shown, in widescreen too.
+  ready, the arcade's scenery is shown, in widescreen too. The automatic
+  switch requires ten consecutive seconds at the lowest resolution with
+  at least 80% of measured frames over the game's 18.28 ms budget in each
+  second. Pausing or recovering for a quarter second resets the count.
+  A **GPU PERFORMANCE LIMIT** message appears for eight seconds when the
+  switch happens. Arcade arenas stay on for the rest of that
+  session. Your saved choice is unchanged. Shader loading and manually
+  choosing **ARCADE** do not trigger the message.
+- **Play in widescreen with arcade scenery.** In Remastered, open **GAME >
+  DISPLAY & HDR**, set **SCREEN** to **WIDE** and **ARENAS** to **ARCADE**.
+  The select screen and fighters keep their own settings. Rebuild older MK2
+  and MK3 installations to keep the painted select screen. **REMASTERED**
+  restores your previous arena choices, or enables all if the old mask was zero.
 - **Each arena can be switched off.** `darkstages` under `[Video.Remastered]`
   in each game's `launcher.ini` holds one bit an arena, in the game's order:
   4095 is all of them (the default), 0 is the arcade's scenery. In Mortal
@@ -489,7 +503,8 @@ up-to-date build).
 
 1. Double-click **`TriUnit Setup.cmd`**. It builds the app (`triunit.exe`) when
    it is missing or older than its sources, then opens it. A release already
-   contains `triunit.exe`.
+   contains `triunit.exe`. On Windows you can open it directly and choose
+   **Build > Install tools** if Python or the compiler is missing.
 2. **Legal**: read the notice and confirm that you own the original board / ROM
    files and obtained them legally. Verify and Build stay disabled until then.
 3. **ROM Setup**: choose the folder with the ROM files of each game (or one
@@ -505,8 +520,9 @@ up-to-date build).
    and press **PLAY**.
 
 > [!NOTE]
-> Nothing is downloaded. Everything the setup writes stays on your machine
-> (`roms/`, `generated/`, `build/`, `logs/`, all ignored by Git).
+> Verify and Build work offline once the tools are available. Portable tools
+> and Hi-Res Art have separate download confirmations. Setup files stay on
+> your machine in `roms/`, `generated/`, `build/` and `logs/`, all ignored by Git.
 
 On **Linux and macOS**, unpack the release and start the app with `./triunit`
 from that folder (or install it with [RecompLauncher](#recomplauncher)). The
@@ -520,21 +536,32 @@ steps are the same. See [Linux and macOS](#linux-and-macos) first.
 |-----------|-------------|
 | OS | Windows 10 or 11, 64-bit |
 | GPU | DirectX 12 |
-| Compiler | MinGW-w64 g++ for 64-bit Windows. Install [MSYS2](https://www.msys2.org/) and, in its terminal, run `pacman -S mingw-w64-x86_64-gcc` (MSYS2 alone has no compiler). Validated: **16.1.0** at `C:/msys64/mingw64/bin/g++.exe`; another version or location is reported as not validated, and the setup builds without `-Werror` so newer compiler warnings do not stop it. |
-| Python | 3.12 or later on `PATH` (`python` or the `py` launcher; validated: **3.13.2**). The setup uses only the standard library. |
+| Compiler | MinGW-w64 g++ for 64-bit Windows. Use **Install tools** or install [MSYS2](https://www.msys2.org/) and run `pacman -S mingw-w64-x86_64-gcc` in its terminal. The reference build uses **16.1.0** at `C:/msys64/mingw64/bin/g++.exe`. Other versions can build games too. |
+| Python | 3.12 or later. Use **Install tools** or your own Python (reference version **3.13.2**). The setup uses only the standard library. |
 | Compiler cache (optional) | `pacman -S mingw-w64-x86_64-ccache` in MSYS2. With it, building again after an update recompiles only what changed (cache in `build/native/compiler-cache`, at most 2 GB). |
 
-The toolchain and Python are not bundled; the setup uses the ones installed on
-your machine. The app shows what it found on its Overview page.
+**Build > Install tools** asks before downloading the missing tools. It uses
+[Python 3.14.11](https://www.python.org/downloads/release/python-31411/) and
+[WinLibs GCC 16.1.0](https://github.com/brechtsanders/winlibs_mingw/releases/tag/16.1.0posix-14.0.0-ucrt-r4)
+for x64, verifies both ZIPs by SHA-256 and keeps them unpacked under
+`build/native/portable/`. Allow up to 300 MB of downloads and 2 GB of free
+space. No administrator account or system PATH changes are needed. Keep
+the launcher open. See `logs/portable.log` for progress and errors.
+Hi-Res Art still needs a separate Python 3.12 or 3.13 with support for venv.
 
-The compiler is looked for in this order: the path in the `TRIUNIT_CXX`
-environment variable, `C:/msys64/mingw64/bin`, `C:/msys64/ucrt64/bin` (what
-`pacman -S mingw-w64-ucrt-x86_64-gcc` installs), then every folder on `PATH`.
-Only a g++ that targets `x86_64-w64-mingw32` is used. Python is `python.exe`
-on `PATH`, then the `py` launcher; the first one that is 3.12 or later is kept.
-The app also reads the `PATH` saved in Windows, so a Python or MSYS2 installed
-while it was open is found without restarting it. When something is missing,
-the setup says which one and what it found.
+Some MinGW linkers split their installation path at spaces. TriUnit uses
+the short Windows directory name when available. If your drive has short
+names (8.3) disabled, choose a folder without spaces for the compiler or,
+for portable tools, unpack the release into a folder such as `D:\TriUnit`.
+
+**Build > Locate MSYS2** selects the root containing `mingw64` or `ucrt64`
+for this session, even on another drive. To keep that choice, set
+`TRIUNIT_MSYS2` to the root. The search checks `TRIUNIT_CXX` (full path to
+`g++.exe`) first, then your selected root, `C:/msys64`, PATH, registered
+MSYS2 installations and the portable compiler. The target must be
+`x86_64-w64-mingw32`. The launcher checks Python on PATH, the py launcher,
+registered Python installations and finally the portable Python. Use
+**Check requirements** after changing your installation.
 
 Build time: the setup compiles on every core it has memory for, heaviest units
 first, and a game whose inputs did not change is not compiled again (its last
@@ -627,8 +654,24 @@ systems, with keyboard, mouse and controller navigation (<kbd>PgUp</kbd> / <kbd>
 | **Settings** | The app's own settings: General (launcher window, frame rate, V-Sync, motion, menu music), Controls (shared by all games: keys, buttons, pause, run-ahead, training mode) and Support (logs). |
 | **Legal** | The legal notice, the ROM ownership confirmation and links to `DISCLAIMER.md`, `THIRD_PARTY_NOTICES.md` and `LICENSE`. |
 
-The app runs `tools/setup/setup.py` with the Python found on `PATH` (`python3`
+The app runs `tools/setup/setup.py` with the detected Python (`python3`
 on Linux and macOS), one game at a time, and offers a game only when its setup finished on this machine.
+
+### Launch one installed game
+
+Use one command per shortcut or front-end entry. For a Windows shortcut,
+quote the full path to the executable and put the arguments after the quote.
+
+```text
+"D:\My Games\TriUnit\triunit.exe" --play mk1
+"D:\My Games\TriUnit\triunit.exe" --play mk2
+"D:\My Games\TriUnit\triunit.exe" --play mk3
+```
+
+On Linux and macOS use `./triunit --play mk2`, for example. Close any open
+launcher first. The command uses the saved edition and settings, waits for
+the game and returns its exit code. Startup errors return 1 for an unavailable
+game or invalid profile, 4 for invalid arguments and 6 for a launcher conflict.
 
 ## Build a game from the command line
 
@@ -725,6 +768,30 @@ in `custom_audio/<game>/` (see `custom_audio/<game>/README_AUDIO.txt`):
 - optional `slots.json` for cuts, loops and gain;
 - a slot that is missing or cannot be read falls back to the arcade's original
   music from your ROM.
+
+**Identify a track.** Run Remastered, reach the scene and exit normally.
+Look for `music_events` (last 64 requests with time, command and slot) and
+`music_slots` (file and status) in the session report. For MK1, open
+`summary.json` in the folder named by `logs/temporaria-8/ULTIMA-SESSAO.txt`.
+For MK2, read `build/native/mk2-native-v1/product/logs/native-experiment-latest.log`.
+See the [13 MK1 slots](custom_audio/mk1/README_AUDIO.txt) and
+[8 MK2 slots](custom_audio/mk2/README_AUDIO.txt). MK3 mixes voices, effects
+and music together and has no replacement slots.
+
+**Check or import your files** from the project folder. The first command
+lists missing, usable and rejected files. The second imports a local file
+into an empty slot. For MP3, Ogg Vorbis or WAV needing conversion, install
+FFmpeg on PATH or append `--ffmpeg "D:\Tools\ffmpeg.exe"`. A compatible WAV
+can be copied directly. Existing files are preserved.
+
+```text
+python tools/setup/music.py mk1
+python tools/setup/music.py mk2 --import music-02 "D:\My Music\track.ogg"
+```
+
+With portable Python, replace `python` with
+`.\build\native\portable\python\python.exe`. Restart the game after changes.
+Older builds need a rebuild to write the new session fields.
 
 The launcher menu can play `custom_audio/launcher/menu.wav`; without it the
 menu is silent.

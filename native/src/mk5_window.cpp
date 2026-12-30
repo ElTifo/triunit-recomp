@@ -22,6 +22,7 @@
 #include "mk5_audio_output.hpp"
 #include "mk5_training.hpp"
 #include "mk5_pause.hpp"
+#include "mk5_arena_notice.hpp"
 #include "mk5_fighter_8x.hpp"
 #include "mk5_pieces_8x.hpp"
 #include "mk5_hud_8x.hpp"
@@ -531,6 +532,7 @@ struct Mk5Window::Impl {
     // The pause (Pump): asked by the key's presses and the button's; the word is made by the game's thread before `paused` is set.
     std::atomic<unsigned> pause_presses{0};std::atomic<bool> paused{false};bool pause_button=false,pause_drawn=false;mk5pause::Picture pause_word;
     bool overlay_ready=false,overlay_pending=false,overlay_shown=false;mk5training::History history;
+    mk5stage::ArenaNotice arena_notice{mk5pause::source.remastered&&mk5stage::ArenaMask(mk5pause::source.game)};
     // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' drawn parts. large_boxes: those in
     // the upload buffer; large_copies: the boxes the texture has not received yet (emptied parts and new ones). over_*: the same of
     // the 4x picture while the GPU paints the stage under it.
@@ -1122,6 +1124,14 @@ struct Mk5Window::Impl {
         if(frame.draws.serial){++draw_frames;for(size_t k=0;k<frame.draws.count.size();++k)draw_pixels[k]+=frame.draws.count[k];}
         frame.lights=mk5stagegpu::Matched(frame.fighters.dressing.stage.arena)&&mk5presentation::MarkLights(frame.fighters,frame.fighters.dressing.stage.arena>mk5stage::kStages2);
         frame.actors=!frame.fighters.layers.empty();
+        if(frame.fighters.dressing.stage.arena==mk5select::kArena){
+            const auto& select=frame.fighters.dressing.stage.select;
+            mk5select::Pose(frame.fighters,frame.width,select);
+            if(!painted(frame)){
+                mk5select::Fallback(select,frame.width,frame.actors?frame.fighters.underlay:frame.pixels);
+                (frame.actors?frame.fighters.backdrop:frame.backdrop).clear();
+            }
+        }
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
@@ -1353,7 +1363,7 @@ struct Mk5Window::Impl {
         const bool frame=upload_frame(),hold=paused&&texture;
         if(hold==pause_drawn&&!(frame&&hold))return frame;
         pause_drawn=hold;wait_gpu();overlay_shown=hold;
-        if(hold)upload_overlay(pause_word.pixels,pause_word.width,pause_word.height);
+        if(hold){stage_ladder.guard={};upload_overlay(pause_word.pixels,pause_word.width,pause_word.height);}
         return true;
     }
     bool upload_frame(){
@@ -1981,7 +1991,7 @@ struct Mk5Window::Impl {
         crt_integer_vertical=crt.enabled()&&std::fmod(area.height,float(image_height))==0;
         bool stage_painted=false;
         if(stage_gpu_shown){
-            if(source_changed){stage_gpu_us=stage_gpu->Microseconds();if(stage_gpu_guarded&&stage_gpu_us)stage_ladder.Judge(stage_gpu_us);stage_gpu_rung=mk5stagegpu::kRungs[stage_ladder.rung];}
+            if(source_changed&&!pause_drawn){stage_gpu_us=stage_gpu->Microseconds();if(stage_gpu_guarded&&stage_gpu_us)stage_ladder.Judge(stage_gpu_us);stage_gpu_rung=mk5stagegpu::kRungs[stage_ladder.rung];}
             const bool made=stage_gpu->Resize(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)),stage_gpu_rung);
             if(made){set_srv(kStageGpuSrv,stage_gpu->Output(),DXGI_FORMAT_R8G8B8A8_UNORM);set_srv(kStageLightSrv,stage_gpu->Light(),DXGI_FORMAT_R16G16B16A16_FLOAT);}
             if(source_changed||made){
@@ -2296,7 +2306,8 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
         if(impl->controls.training){
             for(unsigned p=0;p<2;++p)impl->history.Push(p,mk5training::held[p]);
             mk5training::Draw(pending.overlay,width,height,impl->history,boxes);
-        }
+        }else pending.overlay.clear();
+        impl->arena_notice.Draw(pending.overlay,width,height);
     }
     LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(impl->stats_mutex);if(impl->frames>=60)impl->producer_timing.observe(stamp.QuadPart,impl->frequency);}
     impl->work_from=impl->mark_at=stamp.QuadPart;QueryThreadCycleTime(GetCurrentThread(),&impl->cycles_from);

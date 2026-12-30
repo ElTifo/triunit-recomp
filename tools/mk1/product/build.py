@@ -77,10 +77,10 @@ def main(action,engine=None):
    (PRODUCT/'session.py').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8')
    for name in ('session.ps1','LogStore.cs','LogStore.dll'):(PRODUCT/name).unlink(missing_ok=True)   # the session up to v0.48.0
    rec['player_cmos']=player_cmos(seed,temp)
-   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'python':sys.executable,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
+   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'python':sys.executable,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':True,'remastered_only':True,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
    write(PRODUCT/'manifest.json',manifest)
    source_paths=[p for directory in (ROOT/'native',HERE) for p in directory.rglob('*') if p.is_file() and '__pycache__' not in str(p)]
-   write(STAGE/'source-manifest.json',{'files':{p.relative_to(ROOT).as_posix():sha(p) for p in sorted(source_paths)},'engine_source_changed':True,'game_rules_changed':False})
+   write(STAGE/'source-manifest.json',{'files':{p.relative_to(ROOT).as_posix():sha(p) for p in sorted(source_paths)},'engine_source_changed':True,'game_rules_changed':True,'remastered_only':True})
    rec.update(engine_sha256=sha(engine),engine_bytes=engine.stat().st_size,manifest_sha256=sha(PRODUCT/'manifest.json'))
   assert before==inventory(),'Previous products/profiles modified'
   rec.update(passed=True,predecessors_preserved=before)

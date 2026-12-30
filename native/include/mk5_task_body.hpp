@@ -5,6 +5,7 @@
 #include "mk5_live_video.hpp"
 #include "mk5_protection.hpp"
 #include "mk5_sound_status.hpp"
+namespace mk5secret {struct Session;}
 
 // Shadow: internal to ContinueMain, the widescreen shadow pass changed the next PC (the driver dispatches it again).
 enum class TaskBodyStop {DswInput,SoundInput,DiInput,IrqHandler,TemporalBarrier,Untranslated,Budget,MainLoop,DiLimit,DecompressorComplete,TaskEntry,Epoch,Shadow};
@@ -55,6 +56,7 @@ class Mk5TaskBodyRunner {
     uint64_t main_di_target=0;
     uint32_t main_di_limit=0;
     std::unique_ptr<Mk5LiveVideo> video;
+    mk5secret::Session* secrets=nullptr;
     bool active_handler=false;
     bool cmos_write_enabled=false;
     // T-Unit video control/DMA palette as last requested, for CPU VRAM access
@@ -130,6 +132,10 @@ public:
     TaskBodyResult Boot(const Mk5BootInputs&);
     TaskBodyResult Run(const TaskBodyInputs&);
     TaskBodyResult ContinueMain(const TaskBodyInputs&,uint32_t new_di_limit);
+    void EnableSecrets(mk5secret::Session& session){video->secrets=secrets=&session;}
+    uint32_t select_delta(uint32_t from,uint32_t original,unsigned axis) const;
+    unsigned secret_actor() const;
+    bool secret_match() const;
     void AttachVideo(const VerifiedMk5GlyphBank&,bool remastered=false);
     const Mk5LiveVideo& Video()const{return *video;}
     // Widescreen (Remastered presentation): the shadow pass composes the 512-column frame from now on.

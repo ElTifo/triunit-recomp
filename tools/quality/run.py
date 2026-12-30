@@ -35,15 +35,38 @@ EXE = ".exe" if SYSTEM == "windows" else ""
 def mingw64(path):
     """True when `path` is a g++ for 64-bit MinGW-w64: not the MSYS or Cygwin g++, a 32-bit one or clang under that name."""
     try:
-        return path.is_file() and subprocess.run([str(path), "-dumpmachine"], capture_output=True, text=True,
-                                                 timeout=30).stdout.strip() == "x86_64-w64-mingw32"
+        return path.is_file() and subprocess.run([str(path), "-dumpmachine"], capture_output=True, check=True,
+                                                 timeout=30).stdout.strip() == b"x86_64-w64-mingw32"
     except (OSError, subprocess.SubprocessError):
         return False
 
 
+def msys_roots():
+    """MSYS2 installer entries, including a custom drive or folder. No recursive drive search."""
+    import winreg
+    uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(hive, uninstall, 0, winreg.KEY_READ | view) as keys:
+                    for index in range(winreg.QueryInfoKey(keys)[0]):
+                        name = winreg.EnumKey(keys, index)
+                        if not name.lower().startswith("msys2"):
+                            continue
+                        try:
+                            with winreg.OpenKey(keys, name) as entry:
+                                folder, kind = winreg.QueryValueEx(entry, "InstallLocation")
+                                if kind == winreg.REG_SZ and Path(folder).is_absolute():
+                                    yield Path(folder)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+
 def compiler_candidates():
-    """Where the user's g++ is looked for, in order: TRIUNIT_CXX, MSYS2 MINGW64 (the validated toolchain), MSYS2 UCRT64
-    (what msys2.org installs by default), then every folder on PATH. Linux and macOS: TRIUNIT_CXX, then g++ and clang++
+    """Windows: TRIUNIT_CXX, selected MSYS2 root, standard MINGW64/UCRT64, PATH, registered roots, portable tools.
+    Linux and macOS: TRIUNIT_CXX, then g++ and clang++
     on PATH; macOS also the Xcode clang++ (xcrun -f clang++)."""
     explicit = os.environ.get("TRIUNIT_CXX")
     found = [Path(explicit)] if explicit else []
@@ -57,9 +80,20 @@ def compiler_candidates():
                 xcode = ""
             found += [Path(xcode)] if xcode else []
         return list(dict.fromkeys(found))
+    def msys_compilers(root):
+        return [root / name / "bin/g++.exe" for name in ("mingw64", "ucrt64")]
+
+    selected = Path(os.environ.get("TRIUNIT_MSYS2", "").strip('"'))
+    if selected.is_absolute():
+        found += msys_compilers(selected)
     found += [VALIDATED_CC_PATH, VALIDATED_CC_PATH.parents[2] / "ucrt64/bin/g++.exe"]
     found += [Path(folder.strip('"')) / "g++.exe" for folder in os.environ.get("PATH", "").split(os.pathsep)
               if Path(folder.strip('"')).is_absolute()]
+    for root in msys_roots():
+        found += msys_compilers(root)
+    portable = ROOT / "build/native/portable/mingw64/bin/g++.exe"
+    if hasattr(Path, "is_junction") and not any(p.is_symlink() or p.is_junction() for p in (portable, *portable.parents)):
+        found.append(portable)
     return list(dict.fromkeys(found))
 
 
@@ -69,7 +103,7 @@ def find_compiler():
     if SYSTEM != "windows":
         return next((p.absolute() for p in compiler_candidates() if p.is_file()), Path("/usr/bin/g++"))
     for path in compiler_candidates():
-        if path.is_file() if path == VALIDATED_CC_PATH else mingw64(path):
+        if mingw64(path):
             return path
     return VALIDATED_CC_PATH
 
@@ -191,9 +225,16 @@ def platform_sources(sources):
 
 
 def for_system(args):
-    """A compiler command written for Windows, for this system: unchanged on Windows; elsewhere without the Windows-only
+    """A compiler command written for Windows, for this system: elsewhere without the Windows-only
     arguments, with -static as the system allows it and, when the command links, the system libraries last."""
     if SYSTEM == "windows":
+        # WinLibs splits its own path at spaces during linking. Keep the short directory through GCC's driver.
+        if args and " " in str(args[0]) and Path(args[0]).name.lower() == "g++.exe":
+            cc = Path(args[0])
+            short = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetShortPathNameW(str(cc.parent), short, len(short))
+            if 0 < n < len(short) and " " not in short.value:
+                return [str(Path(short.value) / cc.name), "-no-canonical-prefixes", *args[1:]]
         return args
     text = [str(value) for value in args]
     links = "-o" in text and not COMPILE_ONLY.intersection(text)
@@ -890,6 +931,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
                 scripts.append((part, script, group, limit, bool(CLOCKED & {part, name})))
     if not graphics:
         scripts.append(("setup-cli", ROOT / "tools/setup/test_setup.py", [], 60, False))
+        scripts.append(("music-import", ROOT / "tools/setup/test_music.py", [], 30, False))
         scripts.append(("mk1-session", ROOT / "tools/mk1/product/test_session.py", [], 60, False))
 
     def script_memory(name, script, limit):

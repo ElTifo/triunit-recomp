@@ -2,6 +2,8 @@
 #include "mk5_select_sheet.hpp"
 #include "../mk2/mk2_select.hpp"
 #include "../mk3/mk3_select.hpp"
+#include "../mk2/mk2_scanout.hpp"
+#include "../mk3/mk3_scanout.hpp"
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -25,6 +27,22 @@ std::vector<uint32_t> frame(const Art& art, unsigned width, const std::array<uin
 // MK2's: twelve portraits, its modes outliving it, its medal a part of its own.
 void second() {
     std::vector<uint8_t> graphics(0xc00000); for (size_t i = 0; i < graphics.size(); ++i) graphics[i] = gfx(i);
+    {
+        // A white flash across the whole grid, with no arena painting.
+        mk2::BootVideo video; mk2::BoardBootControls board;
+        std::vector<uint16_t> slots(65536); slots[(mk2::wide::kMode - 0x01000000) / 16] = mk2select::kChoosing2;
+        video.slot_ram = &slots; video.wide_rom = video.look_graphics = &graphics; video.palette_ram[0] = 0x7fff;
+        auto& io = board.io; io[1] = 50; io[2] = 250; io[3] = 252; io[5] = 20; io[6] = 274; io[7] = 288; io[8] = 0xe410;
+        const auto shown = [&](bool remastered) {
+            mk2::Scanout out(remastered);
+            for (unsigned y = 20; y <= 274; ++y) { board.vcount = y; out.Line(board, video); }
+            return out.fighter_frame().dressing.stage.arena == kArena2;
+        };
+        mk5stage::gpu_stages = 1u << (kArena2 - 1);
+        verify(shown(true) && !shown(false), "MK2: Remastered selection survives arcade scenery");
+        mk5stage::gpu_slow = true; verify(!shown(true), "MK2: slow GPU keeps the arcade selection"); mk5stage::gpu_slow = false;
+        mk5stage::gpu_stages = 0; verify(!shown(true), "MK2: wait for the selection shader");
+    }
     const auto word = [](uint32_t at) { return uint16_t(at * 2654435761u >> 15); };
     std::map<uint32_t, unsigned> ram; const auto held = [&](uint32_t at) { const auto i = ram.find(at); return i == ram.end() ? 0u : i->second; };
     mk2select::Follow follow; const auto read = [&](unsigned mode) { follow.Read(mode, held, word, &graphics); };
@@ -71,6 +89,15 @@ void third() {
     };
     std::map<uint32_t, unsigned> ram; const auto held = [&](uint32_t at) { const auto i = ram.find(at); return i == ram.end() ? 0u : i->second; };
     mk3select::Follow follow; const auto read = [&](unsigned mode) { follow.Read(mode, held, word, graphics); };
+    {
+        auto out = std::make_unique<mk3::Scanout>();
+        mk5stage::gpu_stages = 1u << (kArena3 - 1);
+        out->ReadSelect(); verify(!out->select_.now, "MK3: Original has no Remastered layers");
+        out->look_mode = [] { return kChoosing3; }; out->look_ram = held; out->look_rom = word; out->look_graphics = &graphics;
+        out->ReadSelect(); verify(bool(out->select_.now), "MK3: Remastered selection survives arcade scenery");
+        mk5stage::gpu_slow = true; out->ReadSelect(); verify(!out->select_.now, "MK3: slow GPU keeps the arcade selection"); mk5stage::gpu_slow = false;
+        mk5stage::gpu_stages = 0; out->ReadSelect(); verify(!out->select_.now, "MK3: wait for the selection shader");
+    }
     for (const unsigned mode : {2u, 9u, 13u}) { read(mode); verify(!follow.now, "MK3: another mode is not this screen"); }
     ram[kFighter3[0]] = 23; ram[kState3[0]] = 3; ram[kFighter3[1]] = 99; ram[kState3[1]] = 3;
     read(kChoosing3); verify(follow.now && follow.now.layout == &kThird && follow.now.who[0] == 3 && follow.now.state == std::array<int, 2>{1, 0}, "MK3: P1 on the fourth, P2 out");
@@ -109,6 +136,109 @@ void third() {
 
 int main() try {
     second(); third();
+    {
+        using namespace mk5secret;
+        for(const auto source:{0x15df130u,0x15e8de4u,0x15efae0u}){
+            verify(skull(source) && !skull(0x15df688),"skull parts only, not the removed mask");
+            for(unsigned pen:{34u,35u,36u,39u,47u,60u})
+                verify(bone(pen)<20 || bone(pen)==63,"bone shade never reads a costume colour");
+        }
+        verify(fabric(32,1,1,3,3,[](int,int){return 56u;})==56,"isolated warm fleck in costume");
+        verify(fabric(32,1,1,3,3,[](int x,int){return x?32u:56u;})==32,"keep skin at sleeve");
+        verify(fabric(33,0,0,1,1,[](int,int){throw std::runtime_error("out of sprite");return 0u;})==33,"clip to component");
+        Session game;
+        const auto tick=[&](unsigned a,unsigned b){
+            return game.poll(shared(a,b,~0u,false),[&](uint32_t at){
+                if(at==0x01051190)return 4u;
+                if(at==State[0] || at==State[1])return 3u;
+                return Base;
+            });
+        };
+        game.input(0,4,3,2,key(Left));
+        verify(game.delta(0,2,1)==2,"the left corner requests the ninja preview");
+        tick(0,key(Right));tick(0,0);
+        Screen view;view.state={1,1};Secrets(view,game);
+        verify(view.who[0]==8 && view.who[1]==9 && view.cell[8]==kLocked && view.cell[9]==kLocked,"two locked corners");
+        verify(view.hide[0] && view.hide[1],"locked slots have no actor");
+        for(unsigned i=0;i<std::size(red);++i){
+            unsigned a=i<std::size(green)?key(green[i]):0,b=key(red[i]);
+            for(int j=0;j<3;++j)verify(tick(a,b)==~0u,"code buttons never reach the cabinet");
+            tick(0,0);
+            verify(game.open(Green)==(i>=6) && game.open(Red)==(i==8),"held inputs count once, separately");
+        }
+        verify(tick(key(HighPunch),key(LowKick))==shared(key(HighPunch),key(LowKick),~0u,false),"confirm after release");
+        verify(game.silent(Fighter[0]) && game.silent(Fighter[1]),"no base voice on either side");
+        verify(game.breaking[0]>game.breaking[1] && game.breaking[1]>0,"each reveal starts on the last input");
+        for(unsigned i=0;i<27;++i)tick(0,0);
+        verify(!game.breaking[0] && !game.breaking[1],"neither reveal loops");
+        for(unsigned p=0;p<2;++p)game.input(p,4,4,Base,0);
+        view.state={2,2};Secrets(view,game);
+        verify(view.cell[8]==kPicked && view.cell[9]==kPicked && game.visible(0)==Green && game.visible(1)==Red,"independent choices");
+        game.input(0,1,0,Base,0);
+        verify(game.visible(0)==Normal && game.unlocked==3 && Session{}.unlocked==0,"only the session retains unlocks");
+        // Every entry, every single wrong button, both controllers. No clock-based shortcut.
+        for(unsigned p=0;p<2;++p)for(unsigned from:{0u,2u,4u,6u}){
+            const bool left=from<4;
+            const auto choice=left?Green:Red;
+            const Action enter=from==2?Left:from==4?Right:Down;
+            const auto* code=left?green:red;
+            const unsigned length=left?std::size(green):std::size(red);
+            for(unsigned wrong=0;wrong<=length;++wrong)for(unsigned button=0;button<Count;++button){
+                Session trial;
+                auto press=[&](uint32_t value){
+                    const auto result=trial.input(p,4,3,Base,value);
+                    trial.input(p,4,3,Base,0);
+                    return result;
+                };
+                trial.input(p,4,3,from,key(enter));
+                verify(trial.side[p].cursor==choice,"enter corner from either neighbour");
+                press(0);
+                for(unsigned i=0;i<length;++i)press(key(i==wrong?Action(button):code[i]));
+                const bool right=wrong==length || code[wrong]==button;
+                verify(trial.unlocked==(right?unsigned(choice):0),"a mistyped code must stay locked");
+                if(right){
+                    verify(press(key(LowKick))==key(LowKick),"unlock leaves a separate confirm");
+                    trial.input(p,4,4,Base,0);trial.input(p,2,1,Base,0);
+                    verify(trial.visible(p)==choice && trial.visible(1-p)==Normal,"choice stays on its own side");
+                    trial.input(p,4,3,from,0);
+                    verify(!trial.visible(p) && trial.open(choice),"reselect drops the pick only");
+                    trial.input(1-p,4,3,from,key(enter));
+                    trial.input(1-p,4,3,Base,0);
+                    verify(trial.visible(1-p)==choice,"other player can use session unlock");
+                }
+            }
+            Session leaving;
+            leaving.input(p,4,3,from,key(enter));leaving.input(p,4,3,Base,0);
+            leaving.input(p,4,3,Base,key(code[0]));leaving.input(p,4,3,Base,0);
+            leaving.input(p,4,3,Base,key(left?Right:Left));
+            verify(!leaving.side[p].cursor && !leaving.side[p].progress,"leave mid-code");
+            const unsigned neighbour=left?2:4;
+            Screen moving;moving.state[p]=1;moving.who[p]=Base;Secrets(moving,leaving);
+            verify(moving.who[p]==int(neighbour) && moving.hide[p]==left,"no jump to the base slot on exit");
+            for(unsigned i=0;i<6;++i)leaving.input(p,4,3,neighbour,0);
+            moving.who[p]=int(neighbour);Secrets(moving,leaving);
+            verify(!moving.hide[p] && !leaving.silent(Fighter[p]),"ordinary actor and voice return");
+            for(unsigned id=0;id<7;++id)for(unsigned button=0;button<Count;++button){
+                if((id==0 || id==6) && button==Down)continue;
+                if((id==2 && button==Left) || (id==4 && button==Right))continue;
+                Session ordinary;
+                verify(ordinary.input(p,4,3,id,key(Action(button)))==key(Action(button)),"ordinary choices pass through");
+                verify(!ordinary.side[p].cursor && !ordinary.unlocked,"no accidental choice");
+            }
+        }
+        Session timeout;
+        timeout.input(1,4,3,Base,key(Right));
+        timeout.input(1,13,1,Base,0);
+        verify(!timeout.side[1].cursor && !timeout.visible(1),"timeout never grants a locked character");
+        timeout.unlocked=Red;
+        timeout.input(1,4,3,Base,key(Right));
+        timeout.input(1,13,1,Base,0);
+        verify(timeout.visible(1)==Red,"timeout keeps an unlocked choice through the fade");
+        Session miss;
+        miss.input(0,4,3,Base,key(Right));
+        for(unsigned i=0;i<24;++i)miss.input(0,4,3,Base,key(Up));
+        verify(!miss.side[0].cursor && miss.side[0].target==6,"a held up leaves the red corner");
+    }
     // Follow
     std::map<uint32_t, unsigned> ram; unsigned dim = 1, stone = 128;
     const auto word = [&](uint32_t at) { const auto i = ram.find(at); return i == ram.end() ? 0u : i->second; };
@@ -152,7 +282,7 @@ int main() try {
     };
     maker.Make(s, mask, 534, 254, {}, find); const auto first = s.sheet;
     for (unsigned i = 0; i < first.size(); ++i) {
-        if (i == 2 * kCells - 1 || i > 2 * kCells) { verify(!first[i], "one medal, no part past the letters"); continue; }
+        if (i == kCells + kMedal || i > 2 * kCells) { verify(!first[i], "one medal, no part past the letters"); continue; }
         const auto& p = *first[i]; verify(p.pixels.size() == size_t(p.width) * p.height && p.x + p.width <= kFirst.sheet_width && p.y + p.height <= kFirst.sheet_height, "a part inside the sheet");
     }
     Picture flat{4, 4, std::vector<uint32_t>(16, 0xff336699)}; const auto wide = Larger(flat); verify(wide.size() == 32 * 32 && std::all_of(wide.begin(), wide.end(), [](uint32_t c) { return c == 0xff336699; }), "a flat picture stays flat");
@@ -168,6 +298,38 @@ int main() try {
     Screen narrow; narrow.art = art; narrow.rows.fill(~0u); std::vector<uint8_t> small(size_t(400) * 254, 0); small[size_t(kFirst.band_top[0] + 5) * 400 + 100] = letter;
     s = narrow; maker.Make(s, small, 400, 254, {}, find); verify(lit(), "4:3: the same column of the sheet");
 
+    // Both shader and software paths use the same two secret cells.
+    {
+        Screen corners;corners.art=art;corners.rows.fill(~0u);corners.who={8,9};corners.state={1,1};
+        for(unsigned w:{400u,534u}){
+            std::vector<uint32_t> pixels(size_t(w)*254);
+            corners.cell[8]=corners.cell[9]=kLocked;Fallback(corners,w,pixels);
+            const auto locked=pixels;
+            corners.cell[8]=corners.cell[9]=kPlain;Fallback(corners,w,pixels);
+            verify(locked!=pixels && pixels[w/2-112+127*w]==0x30ff54 && pixels[w/2+68+127*w]==0xff3828,"fallback draws both corners and selectors");
+            auto cracked=corners;cracked.breaking={7,12};
+            auto shards=pixels;Fallback(cracked,w,shards);
+            verify(shards!=pixels && shards!=locked,"the relief breaks before revealing both portraits");
+            float constants[20]{};Constants(constants,cracked,0,w);
+            verify(!std::memcmp(constants+10,cracked.breaking.data(),8),"both reveal clocks reach the shader");
+            mk5presentation::FighterFrame poses;poses.dressing.stage.select=corners;poses.layers.resize(2);
+            poses.opaque_order.assign(size_t(w)*254,UINT64_MAX);
+            for(unsigned p=0;p<2;++p){
+                auto& l=poses.layers[p];l.x=int(w/2)+(p?150:-150);l.y=180;l.width=l.height=1;
+                l.pixels={0xff000000u|art->cloth[0].yellow};
+            }
+            auto hidden=poses;
+            auto mask=corners;mask.cell[8]=mask.cell[9]=kLocked;
+            Pose(hidden,w,mask);
+            verify(!hidden.layers[0].pixels[0] && !hidden.layers[1].pixels[0],"both locked actors are transparent");
+            Pose(poses,w,corners);Lift(poses,w);
+            for(unsigned p=0;p<2;++p){
+                const auto& l=poses.layers[p];
+                verify(l.pixels[0]==(0xff000000u|(p?art->cloth[0].red:art->cloth[0].green)),"the standing fighter uses its palette");
+                verify(w==400 || !poses.opaque_order[size_t(l.y)*w+l.x],"wide preview is not clipped at the old screen edge");
+            }
+        }
+    }
     // Lift
     mk5presentation::FighterFrame fighters; fighters.layers.resize(1); fighters.layers[0].y = 100; fighters.opaque_order.assign(size_t(10) * 20, 0); fighters.opaque_order[10 * kLift + 3] = 7;
     Lift(fighters, 10); verify(fighters.layers[0].y == 96 && fighters.opaque_order.size() == 200 && fighters.opaque_order[3] == 7 && fighters.opaque_order[199] == 0, "the fighters and their order, four rows up");

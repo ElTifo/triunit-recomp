@@ -147,7 +147,7 @@ struct Control{int id;Rect box;bool enabled;};
 // A clickable element of the setup pages: geometry, label and state from one place, for drawing, hit-testing and focus.
 enum ButtonStyle {styleNormal,stylePrimary,styleField,styleHidden,styleCheck};
 struct Button{int id;Rect box;std::wstring label;bool enabled;ButtonStyle style;};
-enum VideoControl {videoProfile=274,videoScale=276,videoCas,videoSmaa,videoBilateral,videoFullscreen};
+enum VideoControl {videoProfile=274,videoArenas,videoScale=276,videoCas,videoSmaa,videoBilateral,videoFullscreen};
 enum MenuAudioControl {menuVolume=281,menuMute};
 enum DisplayControl {hdrMode=291,hdrPaper,hdrPeak,hdrHighlights};
 // Settings sections (tab id 220+n): a game's five (GAME under its cabinet) and the launcher's three (Settings in the navigation).
@@ -160,6 +160,35 @@ constexpr int fightersHoldControl=298; // PAUSE / RESUME on the HI-RES ART page 
 constexpr int artControl=299,artConfirmControl=393,artCancelControl=394;
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
 constexpr int controlCell=300,socdControl=390,runAheadControl=391,trainingControl=392;
+std::wstring launcherMutexName(const fs::path& root){
+#if defined(_WIN32) && defined(TRIUNIT_LAUNCHER_TESTS)
+    return L"Local\\TriUnitRecompTest-"+std::to_wstring(std::hash<std::wstring>{}(root.lexically_normal().wstring()));
+#else
+    (void)root;return L"Local\\TriUnitRecompLauncher";
+#endif
+}
+// Keep the singleton until the game and its logger have finished writing the profile.
+void waitForGame(Backend& backend) noexcept {
+    while(backend.running()){
+        try{backend.poll(false);}catch(...){/* Reap an exited session independently of a discovery failure. */}
+        if(backend.running())Sleep(100);
+    }
+}
+int playGame(const fs::path& root,int game){
+    Backend backend(root);
+    const auto log=[&](const std::string& line){try{eventLog(root,line);}catch(...){/* A UI log failure cannot change the game's exit code. */}};
+    // selectGame loads a profile only when changing cabinets. The initial cabinet is MK1.
+    const bool loaded=game==0?backend.load(false):backend.selectGame(game,false);
+    if(!loaded||!backend.available(game)){
+        log("game-start-error "+std::to_string(game)+(loaded?" unavailable":" invalid profile"));return 1;
+    }
+    backend.countFighters(true);
+    if(!backend.launch()){log("game-start-error "+std::to_string(game));return 1;}
+    log("game-start "+std::to_string(game));
+    waitForGame(backend);
+    log("game-return exit="+std::to_string(backend.exitCode()));
+    return int(backend.exitCode());
+}
 struct App {
     HWND window=nullptr;Backend backend;std::unique_ptr<Renderer> graphics;
     std::unique_ptr<MenuMusic> menuMusic;
@@ -198,10 +227,7 @@ struct App {
         // profile. The game is never asked to close: it is the player's, and only their closing it ends this wait.
         if(backend.running()){
             try{eventLog(backend.root(),"exception-or-scope-shutdown");}catch(...){}
-            while(backend.running()){
-                try{backend.poll();}catch(...){/* Reap an exited session independently of a discovery failure. */}
-                if(backend.running())Sleep(100);
-            }
+            waitForGame(backend);
         }
     }
     void refreshRecords(){for(size_t i=0;i<size_t(supportedGames);++i){try{records[i]=readSetup(backend.root(),compatibleGames[i].setupId);}catch(...){records[i]={};}}}
@@ -401,8 +427,8 @@ struct App {
     bool setupQueued()const{for(int i=0;i<supportedGames;++i){const auto& s=backend.setupGame(i);if(s.queued||s.active)return true;}return false;}
     int activeGame()const{for(int i=0;i<supportedGames;++i)if(backend.setupGame(i).active)return i;return -1;}
     bool idle(int i)const{const auto& s=backend.setupGame(i);return !s.queued&&!s.active;}
-    bool pythonMissing()const{const auto& r=backend.setupRequirements();return r.checked&&(r.python.empty()||!r.pythonSupported);}
-    bool canVerify(int i)const{return backend.romsAcknowledged()&&!backend.setupGame(i).folder.empty()&&idle(i)&&!backend.running()&&!pythonMissing();}
+    bool pythonMissing()const{const auto& r=backend.setupRequirements();return r.checked&&!r.usablePython();}
+    bool canVerify(int i)const{return backend.romsAcknowledged()&&!backend.setupGame(i).folder.empty()&&idle(i)&&!backend.running()&&!backend.installingTools()&&!pythonMissing();}
     bool canBuild(int i)const{return canVerify(i)&&!(backend.setupRequirements().checked&&backend.setupRequirements().compiler.empty());}
     std::wstring buildLabel(int i)const{
         const auto& s=backend.setupGame(i);
@@ -485,7 +511,13 @@ struct App {
                 b.push_back({50+i,{r.x+320,r.y+10,r.w-320-190,32},backend.setupGame(i).folder.wstring(),idle(i)&&!backend.running(),styleField});
                 b.push_back({60+i,{x1-170,r.y+17,150,40},backend.setupGame(i).active&&backend.setupGame(i).mode=="verify"?L"Verifying":L"Verify",canVerify(i),stylePrimary});}
         }else if(page==pageBuild){
-            b.push_back({124,{x1-410,140,220,40},L"Check requirements",!setupQueued(),styleNormal});
+#ifdef _WIN32
+            const auto& req=backend.setupRequirements();
+            const bool toolsReady=req.checked&&!setupBusy&&!backend.running()&&!backend.installingTools();
+            b.push_back({125,{x1-820,140,180,40},L"Locate MSYS2",toolsReady,styleNormal});
+            b.push_back({126,{x1-625,140,200,40},backend.installingTools()?L"Installing...":L"Install tools",toolsReady&&(pythonMissing()||req.compiler.empty()),stylePrimary});
+#endif
+            b.push_back({124,{x1-410,140,220,40},L"Check requirements",!setupQueued()&&!backend.installingTools(),styleNormal});
             bool any=false;for(int i=0;i<supportedGames;++i)any=any||canBuild(i);
             b.push_back({buildAllControl,{x1-170,140,150,40},L"Build all",any,stylePrimary});
             for(int i=0;i<supportedGames;++i){const Rect r=buildRow(i);const auto& s=backend.setupGame(i);const bool done=records[size_t(i)].finished;
@@ -552,6 +584,7 @@ struct App {
         act(navIds[size_t(k)]);
     }
     void close(){
+        if(backend.installingTools()){notice=L"Wait for the portable tools to finish installing before closing.";return;}
         if(backend.running()){closing=true;ShowWindow(window,SW_MINIMIZE);}   // the game stays: the launcher leaves when it closes
         else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote(true);invalidate();}
         else DestroyWindow(window);
@@ -605,6 +638,22 @@ struct App {
         if(id==120){backend.acknowledgeRoms(!backend.romsAcknowledged());notice=backend.romsAcknowledged()?L"Confirmation saved. You can verify and build your games.":L"Confirmation withdrawn.";return;}
         if(id>=121&&id<=123){openPath(backend.root()/std::array<const wchar_t*,3>{L"DISCLAIMER.md",L"THIRD_PARTY_NOTICES.md",L"LICENSE"}[size_t(id-121)]);return;}
         if(id==124){backend.checkRequirements();notice=L"Checking Python and the compiler...";return;}
+#ifdef _WIN32
+        if(id==125){
+            const auto folder=pickFolder(L"Select the MSYS2 root containing mingw64 or ucrt64 for this session");
+            if(folder.empty())return;
+            if(!SetEnvironmentVariableW(L"TRIUNIT_MSYS2",folder.c_str())){notice=L"Could not select the MSYS2 folder.";return;}
+            backend.checkRequirements();notice=L"Checking MSYS2 for this session. TRIUNIT_CXX takes priority.";return;
+        }
+        if(id==126){
+            if(MessageBoxW(window,L"Download missing tools from Python.org (Python 3.14.11) and GitHub (WinLibs GCC 16.1.0)?\n\n"
+                 L"Up to 300 MB to download. Files are verified and installed in build\\native\\portable only. No system PATH changes. "
+                 L"Keep this window open until setup finishes.",L"Install portable build tools",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
+                backend.installTools();notice=backend.status();
+            }
+            return;
+        }
+#endif
         if(id>=130&&id<130+supportedGames){setupFocus=reportGame=id-130;return;}
         if(id==10){showPage(pagePlay);draft=backend.config;}
         if(id==11)openSettings();
@@ -959,7 +1008,7 @@ struct App {
 #endif
         const bool exact=!r.compiler.empty()&&r.compiler==r.validated;
 #ifdef _WIN32
-        requirementLine(x,y,L"MSYS2 MinGW-w64 g++ 16.1.0",!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?L"not found (pacman -S mingw-w64-x86_64-gcc)":exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
+        requirementLine(x,y,L"MinGW-w64 g++ 16.1.0",!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?L"Build > Locate MSYS2 or Install tools":exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
 #else
         requirementLine(x,y,posixwin::compilerName,!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?posixwin::compilerMissing:exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
 #endif
@@ -980,7 +1029,7 @@ struct App {
         for(size_t k=0;k<2;++k){const float mx0=modes.x+24+float(k)*(col+20);g.fill({mx0,modes.y+68,3,30},red);g.text(mode[k].first,mx0+16,modes.y+68,20,white,.3f);paragraph(mode[k].second,mx0+16,modes.y+102,14,col-20,muted);}
         panel(audio);icon(9,audio.x+20,audio.y+18,white);g.text(L"Custom Audio & Tests",audio.x+58,audio.y+16,22,white,.4f);
         float ay=audio.y+62;
-        for(const wchar_t* line:{L"Your music: custom_audio/<game>/music-NN.wav",L"WAV PCM 16-bit, 48000 Hz, mono or stereo",L"Optional slots.json: cuts, loops and gain"}){
+        for(const wchar_t* line:{L"Your music: custom_audio/<game>/music-NN.wav",L"WAV PCM 16-bit, 48000 Hz, mono or stereo",L"Check or import: python tools/setup/music.py mk1 (or mk2)"}){
             g.rounded({audio.x+26,ay+6,8,8},4,red);g.text(fit(line,15,audio.w-70),audio.x+46,ay,15,white,.1f);ay+=30;}
         g.rounded({audio.x+26,ay+6,8,8},4,red);g.text(L"Run tests:",audio.x+46,ay,15,white,.1f);
         const Rect code{audio.x+136,ay-6,std::min(audio.w-160,330.f),30};g.rounded(code,5,fieldFill);g.rounded(code,5,panelEdge,1);
@@ -1049,9 +1098,9 @@ struct App {
         auto& g=*graphics;const float x1=contentRight();const auto& req=backend.setupRequirements();
         g.text(L"Build",contentLeft,140,28,white,.5f);
         paragraph(L"Generates each game's C++ from your ROM files and compiles it on this machine, one game at a time.",contentLeft,180,15,x1-contentLeft-440,muted);
-        const std::wstring tools=!req.checked?L"Checking Python and the compiler...":
+        const std::wstring tools=backend.installingTools()?L"Installing portable tools... See logs/portable.log":!req.checked?L"Checking Python and the compiler...":
             (req.python.empty()?L"Python 3 not found on PATH":L"Python "+widen(req.python))+L"  /  "+
-            (req.compiler.empty()?L"g++ not found":L"g++ "+widen(req.compiler)+(req.compiler==req.validated?L" (validated)":L" (not the validated "+widen(req.validated)+L")"));
+            (req.compiler.empty()?L"g++ not found":L"g++ "+widen(req.compiler)+(req.compiler==req.validated?L" (matches tested version)":L" (tested version: "+widen(req.validated)+L")"));
         g.text(tools,contentLeft,204,13,req.checked&&(req.python.empty()||req.compiler.empty())?gold:muted,.1f);
         const double t=launcher.reducedMotion?0:double(frameTicks()-started)/ticksPerSecond;
         for(int i=0;i<gameCount;++i){
@@ -1263,6 +1312,7 @@ struct App {
             r.push_back({251,L"HIGH REFRESH",L"Shows the original frames again at the desktop rate.",rowToggle,onOff(),v.highRefresh,true});
             if(widescreenAvailable())r.push_back({209,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCH fills any screen.",rowSegments,{L"TV FRAME",L"4:3",L"WIDE",L"STRETCH"},v.widescreen?(v.fill?3:2):v.bezel?0:1,true});
             else r.push_back({209,L"TV FRAME",L"Metal speaker panels with red neon around the game. Your own: custom_bezel/<game>/bezel.png.",rowToggle,onOff(),v.bezel,true});
+            if(videoRemastered)r.push_back({videoArenas,L"ARENAS",L"Change the scenery only. Fighters and screen shape stay the same.",rowSegments,{L"ARCADE",L"REMASTERED"},v.paintedStages&&v.darkStages,true});
             r.push_back({videoFullscreen,L"GAME FULLSCREEN",L"Window mode when this edition starts.",rowToggle,onOff(L"ON",L"WINDOW"),v.fullscreen,true});
             r.push_back({0,L"HDR"});
             r.push_back({hdrMode,L"HDR",L"HDR10 when Windows HDR is on for this monitor; SDR otherwise.",rowToggle,onOff(L"AUTO"),v.hdr,true});
@@ -1344,6 +1394,7 @@ struct App {
         case 250:v.sync=n;break;
         case 251:v.highRefresh=n!=0;break;
         case 209:if(widescreenAvailable()){v.bezel=n==0;v.widescreen=n>=2;v.fill=n==3;}else v.bezel=n!=0;break;
+        case videoArenas:v.paintedStages=n!=0;if(v.paintedStages&&!v.darkStages)v.darkStages=VideoConfig{}.darkStages;break;
         case videoFullscreen:v.fullscreen=n!=0;break;
         case hdrMode:v.hdr=n;break;
         case hdrPaper:v.hdrPaper=paperSteps()[size_t(n)];break;
@@ -1398,7 +1449,8 @@ struct App {
         if(what==271){backend.resetHighScores();notice=backend.status();return;}
         auto& v=video();const VideoConfig d{};const Config c{};   // every edition of the three games restores the raw image
         if(category==0){v.scaleMode=d.scaleMode;v.filter=d.filter;v.scanlines=d.scanlines;v.color=d.color;v.brightness=d.brightness;v.scalefx=d.scalefx;v.scalefxAmount=d.scalefxAmount;v.cas=d.cas;v.smaa=d.smaa;v.bilateral=d.bilateral;}
-        if(category==1){v.sync=d.sync;v.highRefresh=d.highRefresh;v.bezel=d.bezel;v.widescreen=d.widescreen;v.fill=d.fill;v.fullscreen=d.fullscreen;v.hdr=d.hdr;v.hdrPaper=d.hdrPaper;v.hdrPeak=d.hdrPeak;v.hdrHighlights=d.hdrHighlights;}
+        if(category==1){v.sync=d.sync;v.highRefresh=d.highRefresh;v.bezel=d.bezel;v.widescreen=d.widescreen;v.fill=d.fill;v.fullscreen=d.fullscreen;v.hdr=d.hdr;v.hdrPaper=d.hdrPaper;v.hdrPeak=d.hdrPeak;v.hdrHighlights=d.hdrHighlights;
+            if(videoRemastered)set(videoArenas,d.paintedStages);}
         if(category==2){draft.gameVolume=c.gameVolume;draft.audioLatency=c.audioLatency;}
         if(category==3){if(backend.adjustmentsAvailable())draftAdjustments={};draft.blood=c.blood;draft.violence=c.violence;draft.cmosCoinage=c.cmosCoinage;}
         if(category==4)draft.video(true).fighters8x=false;
@@ -1741,12 +1793,15 @@ int launcherMain(){
     try{
         std::vector<wchar_t> filename(32768);DWORD n=GetModuleFileNameW(nullptr,filename.data(),DWORD(filename.size()));if(!n||n>=filename.size())throw std::runtime_error("launcher executable path");root=fs::path(filename.data()).parent_path();
         int count=0;auto raw=CommandLineToArgvW(GetCommandLineW(),&count);if(!raw)throw std::runtime_error("launcher arguments");std::vector<std::wstring> args;for(int i=1;i<count;++i)args.emplace_back(raw[i]);LocalFree(raw);
-        fs::path capture;bool captureSettings=false;int captureTab=-1,capturePage=-1,captureGame=-1;
+        fs::path capture;bool captureSettings=false;int captureTab=-1,capturePage=-1,captureGame=-1,play=-1;
         // --ui-capture <png> [overview|roms|build|play|legal] / --settings-capture <png> [general|controls|support] /
         // --game-capture <png> <0|1|2> [picture|display|audio|arcade|art]: one deterministic frame (layout checks); nothing is saved.
         if(!args.empty()){unattended=true;if(args[0]==L"--prepare")return prepare(root,args);
             const bool shot=args[0]==L"--ui-capture"||args[0]==L"--settings-capture",gameShot=args[0]==L"--game-capture";
-            if((shot&&(args.size()==2||args.size()==3))||(gameShot&&(args.size()==3||args.size()==4))){capture=args[1];captureSettings=args[0]==L"--settings-capture";rejectLinks(capture);
+            if(args[0]==L"--play"){
+                if(args.size()==2)for(int k=0;k<supportedGames;++k)if(args[1]==compatibleGames[size_t(k)].setupId)play=k;
+                if(play<0)throw std::runtime_error("usage: --play mk1|mk2|mk3");
+            }else if((shot&&(args.size()==2||args.size()==3))||(gameShot&&(args.size()==3||args.size()==4))){capture=args[1];captureSettings=args[0]==L"--settings-capture";rejectLinks(capture);
                 if(gameShot){for(int k=0;k<supportedGames;++k)if(args[2]==std::to_wstring(k))captureGame=k;if(captureGame<0)throw std::runtime_error("unknown capture game");captureTab=0;}
                 const std::array<const wchar_t*,tabCount> tabs{L"picture",L"display",L"audio",L"arcade",L"art",L"general",L"controls",L"support"};
                 const std::array<const wchar_t*,5> pages{L"overview",L"roms",L"build",L"play",L"legal"};
@@ -1755,8 +1810,9 @@ int launcherMain(){
                     if(gameShot||captureSettings){captureTab=-1;for(int k=gameShot?0:launcherTab;k<(gameShot?gameTabs:tabCount);++k)if(name==tabs[size_t(k)])captureTab=k;if(captureTab<0)throw std::runtime_error("unknown capture section");}
                     else{for(int k=0;k<5;++k)if(name==pages[size_t(k)])capturePage=k;if(capturePage<0)throw std::runtime_error("unknown capture page");}}}
             else throw std::runtime_error("unknown launcher argument");}
-        HANDLE singleton=nullptr;if(capture.empty()){singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
+        HANDLE singleton=nullptr;if(capture.empty()){const auto name=launcherMutexName(root);singleton=CreateMutexW(nullptr,TRUE,name.c_str());if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);if(play>=0)return 6;auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
         struct MutexGuard{HANDLE h;~MutexGuard(){if(h){ReleaseMutex(h);CloseHandle(h);}}} mutexGuard{singleton};
+        if(play>=0)return playGame(root,play);
 #ifdef _WIN32
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);if(FAILED(com))throw std::runtime_error("launcher COM");struct ComGuard{~ComGuard(){CoUninitialize();}} comGuard;
         App app(root);WNDCLASSW cls{};cls.lpfnWndProc=App::procedure;cls.hInstance=instance;cls.lpszClassName=L"MkArcadeCollection";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("launcher class");

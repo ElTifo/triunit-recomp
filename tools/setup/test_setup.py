@@ -389,6 +389,41 @@ class FightersTests(unittest.TestCase):
 
 
 class RequirementsTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='win32','Windows PowerShell')
+    def test_portable_install_offline(self):
+        import subprocess
+        shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        subprocess.run([shell,'-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned',
+                        '-File',Path(__file__).with_name('test_portable.ps1')],check=True,timeout=25)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows registry')
+    def test_registered_msys2_locations(self):
+        import winreg
+        from tools.quality import run as q
+        key=mock.MagicMock()
+        with mock.patch.object(winreg,'OpenKey',return_value=key), mock.patch.object(winreg,'QueryInfoKey',return_value=(3,0,0)), \
+                mock.patch.object(winreg,'EnumKey',side_effect=lambda _,i:('Other','MSYS2 64bit','msys2')[i]), \
+                mock.patch.object(winreg,'QueryValueEx',side_effect=[OSError(),('relative',winreg.REG_SZ),
+                    ('D:/My MSYS2',winreg.REG_SZ),('E:/another',winreg.REG_DWORD)]+[OSError()]*4):
+            self.assertEqual(list(q.msys_roots()),[Path('D:/My MSYS2')])
+
+    @unittest.skipUnless(sys.platform=='win32','MSYS2 installations')
+    def test_compiler_from_selected_root_registry_and_portable_folder(self):
+        from tools.quality import run as q
+        chosen=Path('D:/My SDK/msys64')
+        registered=Path('E:/Apps/MSYS2')
+        explicit=Path('F:/cc/bin/g++.exe')
+        with mock.patch.dict(os.environ,{'TRIUNIT_CXX':str(explicit),'TRIUNIT_MSYS2':str(chosen),'PATH':'G:/gcc/bin'}):
+            self.assertEqual(q.compiler_candidates()[:3],[explicit,chosen/'mingw64/bin/g++.exe',chosen/'ucrt64/bin/g++.exe'])
+            with mock.patch.object(q,'msys_roots',return_value=[registered]):
+                candidates=q.compiler_candidates()
+                self.assertLess(candidates.index(Path('G:/gcc/bin/g++.exe')),candidates.index(registered/'mingw64/bin/g++.exe'))
+                self.assertEqual(candidates[-1],q.ROOT/'build/native/portable/mingw64/bin/g++.exe')
+                with mock.patch.object(q,'mingw64',side_effect=lambda p:p==chosen/'ucrt64/bin/g++.exe'):
+                    self.assertEqual(q.find_compiler(),chosen/'ucrt64/bin/g++.exe')
+                os.environ['TRIUNIT_MSYS2']='relative'
+                self.assertNotIn(Path('relative/mingw64/bin/g++.exe'),q.compiler_candidates())
+
     @unittest.skipUnless(sys.platform=='win32','MinGW-w64 locations')
     def test_compiler_is_found_beyond_the_validated_location(self):
         # Issues #9 and #13: g++ in MSYS2 UCRT64 or anywhere on PATH; only a 64-bit MinGW-w64 g++ counts.
@@ -396,7 +431,8 @@ class RequirementsTests(unittest.TestCase):
         real=q.DEFAULT_CC
         if not real.is_file():self.skipTest('no g++ on this machine')
         absent=Path('Z:/absent/mingw64/bin/g++.exe')
-        with mock.patch.object(q,'VALIDATED_CC_PATH',absent):
+        with mock.patch.object(q,'VALIDATED_CC_PATH',absent), mock.patch.object(q,'ROOT',Path('Z:/absent')), \
+                mock.patch.object(q,'msys_roots',return_value=[]), mock.patch.dict(os.environ,{'TRIUNIT_MSYS2':''}):
             with mock.patch.dict(os.environ,{'PATH':os.pathsep.join(('relative','Z:/absent',str(real.parent)))}):
                 os.environ.pop('TRIUNIT_CXX',None)
                 self.assertEqual(q.compiler_candidates()[:2],[absent,Path('Z:/absent/ucrt64/bin/g++.exe')])
@@ -430,6 +466,29 @@ class RequirementsTests(unittest.TestCase):
         with mock.patch.object(q,'DEFAULT_CC',Path('Z:/absent/g++.exe')):found=setup.requirements()
         self.assertEqual((found['compiler']['version'],found['ok']),(None,False))
         self.assertEqual(found['compiler']['validated'],setup.VALIDATED_CC)
+
+    @unittest.skipUnless(sys.platform=='win32','MinGW compiler target')
+    def test_existing_wrong_target_at_default_location_is_not_accepted(self):
+        from tools.quality import run as q
+        with mock.patch.object(q,'DEFAULT_CC',q.VALIDATED_CC_PATH),mock.patch.object(q,'mingw64',return_value=False), \
+                mock.patch.object(Path,'is_file',return_value=True),mock.patch('subprocess.run') as run:
+            run.return_value.stdout='16.1.0'
+            self.assertIsNone(setup.compiler_version())
+            with self.assertRaises(setup.SetupError):setup.toolchain()
+
+    @unittest.skipUnless(sys.platform=='win32','WinLibs linker paths')
+    def test_link_uses_short_directory_without_changing_driver_name(self):
+        from tools.quality import run as q
+        cc=Path('D:/Tools with spaces/bin/g++.exe')
+        def short(directory,buffer,limit):
+            self.assertEqual(Path(directory),cc.parent)
+            buffer.value='D:/TOOLS~1/bin'
+            return len(buffer.value)
+        with mock.patch.object(q.ctypes.windll.kernel32,'GetShortPathNameW',side_effect=short):
+            args=q.for_system([cc,'a.o','-o','output file.exe'])
+            self.assertEqual(Path(args[0]),Path('D:/TOOLS~1/bin/g++.exe'))
+            self.assertEqual(args[1:],['-no-canonical-prefixes','a.o','-o','output file.exe'])
+            self.assertEqual(q.for_system(['g++.exe','-dumpmachine']),['g++.exe','-dumpmachine'])
 
 
 if __name__=='__main__':unittest.main()

@@ -6,6 +6,27 @@
 #include <iterator>
 namespace {
 void need(bool value,const std::string& why){if(!value)throw std::runtime_error(why);}
+void selection_cue(){
+ using Board=mk5audio::WilliamsAudio::Impl;
+ // A sustained synthetic OKI voice makes both ends of the envelope observable.
+ std::vector<uint8_t> chip(0x40000,0);
+ chip[1]=1;chip[4]=0x30;
+ Board board(std::vector<uint8_t>(0x40000),std::move(chip),std::vector<uint8_t>(0x40000));
+ board.start_request=0;board.capture_start(0x80);board.capture_start(0x10);
+ const auto& samples=board.start_voice;
+ need(samples.size()==Board::cue_rate*14/10 && samples.front()==0 && samples.back()==0,"cue length and silent endpoints");
+ need(samples[Board::attack]>0 && samples[1]<samples[Board::attack] && samples[samples.size()-2]<samples.back()+1,"cue attack and release");
+ board.play_cue();
+ for(size_t i=0;i<Board::attack*2;++i)need(board.cue_sample()==samples[i],"cue keeps the chip sample rate");
+ board.play_cue();
+ need(board.cue_sample()==samples[Board::attack*2],"two unlocks do not restart the attack");
+ board.release_cue();
+ for(size_t i=0;i<Board::confirm_fade;++i){
+  const auto value=board.cue_sample();
+  need(i+1==Board::confirm_fade?value==0:value>0,"confirmation releases the cue without a cut");
+ }
+ need(board.cue_sample()==0 && board.oki.Status()==0xf0,"the board's voices stay untouched");
+}
 std::vector<uint8_t> read(const std::filesystem::path& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 void late_mode_write(){
  mk5audio::WilliamsAudio::Impl board(std::vector<uint8_t>(0x40000),std::vector<uint8_t>(0x40000),std::vector<uint8_t>(0x40000));   // no program: the chip alone
@@ -27,7 +48,7 @@ std::vector<int16_t> play(const std::filesystem::path& roms,bool game){
 }
 }
 int main(int argc,char** argv){try{
- need(argc==2,"argument: roms/mk1");late_mode_write();
+ need(argc==2,"argument: roms/mk1");late_mode_write();selection_cue();
  const auto alone=play(argv[1],false),game=play(argv[1],true);
  const size_t n=std::min(alone.size(),game.size());need(n>=239000,"short sound");
  size_t first=0;while(first<n && alone[first]==game[first])++first;

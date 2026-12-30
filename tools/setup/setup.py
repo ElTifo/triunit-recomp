@@ -44,7 +44,7 @@ INSTALL=dict(win32=dict(compiler='Install MSYS2 and, in its terminal, run pacman
 INSTALL=INSTALL.get(sys.platform,INSTALL['linux'])
 # Raised when a release changes what the setup builds: older records then ask for a new build (launcher_setup.hpp
 # kSetupVersion, recomplauncher.json prepare.version).
-SETUP_VERSION='58'
+SETUP_VERSION='59'
 MIN_PYTHON=(3,12)       # Path.is_junction (link guards of the setup, the package writers and temporary_tree)
 STEPS=('verify','stage','decoder','generate','accept','compile','seed','install')
 PROGRESS=dict(file=None,started=0.0,state={},lock=threading.Lock())   # lock: the two compile workers report units
@@ -126,7 +126,7 @@ def build_failed(built):
 def compiler_version():
     import subprocess
     from tools.quality import run as q
-    if not q.DEFAULT_CC.is_file():return None
+    if not q.DEFAULT_CC.is_file() or (q.SYSTEM=='windows' and not q.mingw64(q.DEFAULT_CC)):return None
     try:   # clang has no -dumpfullversion; its -dumpversion is the full version
         return next((v for flag in ('-dumpfullversion','-dumpversion') if (v:=subprocess.run([str(q.DEFAULT_CC),flag],
                      capture_output=True,text=True,timeout=30).stdout.strip())),None)
@@ -305,11 +305,12 @@ def toolchain():
     from tools.quality import run as q
     import subprocess
     cc=q.DEFAULT_CC
-    if not cc.is_file():
+    if not cc.is_file() or (q.SYSTEM=='windows' and not q.mingw64(cc)):
         raise SetupError('compiler_missing','The C++ compiler (g++) was not found.',
                          f"{INSTALL['compiler']} (tested: {VALIDATED_CC}); the README has the steps.",
                          'looked in '+', '.join(p.as_posix() for p in q.compiler_candidates()) if q.SYSTEM!='windows' else
-                         f'looked in {q.VALIDATED_CC_PATH.parent.as_posix()}, {q.VALIDATED_CC_PATH.parents[2].as_posix()}/ucrt64/bin and on PATH')
+                         'Checked TRIUNIT_CXX, TRIUNIT_MSYS2, MSYS2 defaults, PATH, registered and portable installations. '
+                         'Use Locate MSYS2 or Install tools on the Build page.')
     version=subprocess.run([str(cc),'--version'],capture_output=True,text=True).stdout.splitlines()[0]
     return dict(compiler=cc.name,version=version,sha256=_sha(cc))
 

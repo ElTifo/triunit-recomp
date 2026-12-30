@@ -11,6 +11,7 @@
 #include "mk5_select3_shader.hpp"
 #include "mk5_select_sheet.hpp"
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -111,17 +112,34 @@ inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque
         if(f.writer[i]>=mk5draw::kFirst&&f.draws[f.writer[i]-mk5draw::kFirst].cls==mk5draw::Class::shadow&&!f.draws[f.writer[i]-mk5draw::kFirst].fixed)stage.kinds[i]=uint8_t((stage.kinds[i]&~mk5stage::kStageFront)|mk5stage::kStageShadow);
     if(opaque_order.size()==stage.kinds.size())for(size_t i=0;i<stage.kinds.size();++i)if(stage.kinds[i]&mk5stage::kStageShadow)opaque_order[i]=UINT64_MAX;
 }
-// The guard for a weak GPU: one verdict a painted frame, whether its GPU work took most of the game's 18.3 ms (kLateUs). Thirty
-// late ones beyond those in time (half a second when all are) and the session goes on with the CPU's passes; a spike does not count.
-// shortcut: no way back within the session (another program may have held the GPU), until someone reports it.
-inline constexpr unsigned kLateUs=15000,kLateFrames=30;
+// Scaling is reversible and leaves headroom. Giving up arenas for the session requires a sustained
+// overrun of the whole arcade frame (54.7069 Hz) even at minimum scale. Measure only painted frames.
+inline constexpr unsigned kLateUs=15000,kFrameBudgetUs=18279,kSlowSeconds=10;
 struct Guard{
-    unsigned late=0;
-    constexpr bool Frame(bool slow){late=slow?late+1:late?late-1:0;return late>=kLateFrames;}
-    void Judge(bool slow){if(Frame(slow)&&!mk5stage::gpu_slow.exchange(true))std::fprintf(stderr,"mk5 stage gpu: too slow here, the arcade's scenery from here on\n");}
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point start{},last{},lastSlow{};
+    unsigned frames=0,late=0,streak=0;
+    bool Frame(unsigned us,Clock::time_point now){
+        using namespace std::chrono;
+        // A long GPU pass is evidence, a gap without GPU work is not.
+        if(frames&&now-last>microseconds(us)+milliseconds(500))*this={};
+        const bool slow=us>kFrameBudgetUs;
+        if(slow)lastSlow=now;
+        else if(!frames||now-lastSlow>=milliseconds(250)){*this={};return false;}
+        if(!frames)start=now;
+        else if(now-start>=seconds(1)){
+            streak=late*5>=frames*4?streak+1:0;
+            start+=seconds(1);
+            if(now-start>=seconds(1))start=now; // never count multiple seconds from a single sample
+            frames=late=0;
+        }
+        last=now;++frames;late+=slow;
+        return streak>=kSlowSeconds&&slow;
+    }
+    void Judge(unsigned us,Clock::time_point now){
+        if(Frame(us,now)&&!mk5stage::gpu_slow.exchange(true))std::fprintf(stderr,"mk5 stage gpu: too slow here, the arcade's scenery from here on\n");
+    }
 };
-constexpr unsigned GuardAt(unsigned every){Guard g;for(unsigned n=1;n<=1000;++n)if(g.Frame(n%every==0))return n;return 0;}   // late one frame in `every`
-static_assert(GuardAt(1)==kLateFrames&&!GuardAt(2)&&!GuardAt(3));
 // Before the guard, a weak GPU paints the stage's own passes smaller (rung: the masks', the scene's and the picture's size, of
 // the full one), the fighters and the HUD as sharp as before. Ten late frames beyond those in time: down to the rung whose
 // pixels fit in kAimUs; 300 in a row that would fit there one rung up (5.5 s): back up. A GPU never late stays at the full size.
@@ -135,7 +153,13 @@ struct Ladder{
         if(late)--late;
         if(!rung||At(us,rung-1)>kAimUs)calm=0;else if(++calm>=kCalmFrames){--rung;calm=0;}
     }
-    void Judge(unsigned us){if(rung==kLastRung)guard.Judge(us>kLateUs);Frame(us);}
+    void Judge(unsigned us,Guard::Clock::time_point now){
+        const bool minimum=rung==kLastRung;
+        if(minimum)guard.Judge(us,now);
+        Frame(us);
+        if(minimum&&rung!=kLastRung)guard={};
+    }
+    void Judge(unsigned us){Judge(us,rung==kLastRung?Guard::Clock::now():Guard::Clock::time_point{});}
 };
 // The rung after n frames of a GPU that needs `full` us at the full size, `fixed` of them whatever the size.
 constexpr unsigned LadderAt(unsigned full,unsigned fixed,unsigned n,Ladder l={}){for(;n;--n){const float r=kRungs[l.rung];l.Frame(fixed+unsigned(float(full-fixed)*r*r));}return l.rung;}
