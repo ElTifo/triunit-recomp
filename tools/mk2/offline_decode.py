@@ -1,8 +1,9 @@
 """Authenticated TMS34010 decoding for reached PCs and aligned ROM inventory."""
 import hashlib
-import io
+from itertools import islice
 import json
 import os
+import struct
 import subprocess
 import time
 from tools.mk2 import generate_video_irq as generated
@@ -45,6 +46,36 @@ def parse_row(rom, line, expected, *, aligned_scan=False):
     return width, flags, raw, asm
 
 
+def binary_rows(rom, data):
+    """Check each record against its position and bytes in the authenticated image."""
+    header = struct.Struct('<IIH')
+    words = {bits:struct.Struct('<'+'H'*(bits//16)) for bits in (16,32,48,80)}
+    rows = {}
+    pos = 0
+    for offset in range(0,len(rom),2):
+        if pos+header.size > len(data):
+            raise ValueError('Incomplete aligned decoder header')
+        pc, result, length = header.unpack_from(data,pos)
+        pos += header.size
+        bits = result & 0xffff
+        truncated = result == 0 and pc >= END-64 and length == 0
+        if pc != BASE+offset*8 or (not truncated and (bits not in words or not length)):
+            raise ValueError('Invalid aligned decoder row')
+        layout = words[bits or 16]
+        start = pos+layout.size
+        end = start+length
+        if end > len(data) or data[pos:start] != rom[offset:offset+layout.size]:
+            raise ValueError('Incomplete row or decoded words differ from authenticated ROM')
+        asm = data[start:end].decode('ascii').strip()
+        if not truncated and (not asm or '\n' in asm or '\t' in asm or '\r' in asm):
+            raise ValueError('Invalid aligned decoder text')
+        rows[pc] = bits, result & 0xffff0000, layout.unpack_from(data,pos), asm
+        pos = end
+    if pos != len(data):
+        raise ValueError('Trailing aligned decoder output')
+    return rows
+
+
 def scan_aligned(rom, program=None):
     """Decode at every word boundary in one process. Width zero marks a truncated fetch."""
     program = authenticate(rom, program)
@@ -57,15 +88,10 @@ def scan_aligned(rom, program=None):
         compile_seconds = time.perf_counter() - built
         decoder_sha = quality.sha(exe)
         started = time.perf_counter()
-        output = subprocess.run([str(exe), '--aligned-stdin'], input=rom, capture_output=True, timeout=90)
+        output = subprocess.run([str(exe), '--aligned-binary'], input=rom, capture_output=True, timeout=90)
         if output.returncode or output.stderr:
             raise ValueError('Aligned offline decoder failed: ' + repr(output.stderr[-300:]))
-        rows = {}
-        with io.StringIO(output.stdout.decode('ascii'), newline=None) as lines:
-            for pc, line in zip(range(BASE, END, 16), lines):
-                rows[pc] = parse_row(rom, line.rstrip('\n'), pc, aligned_scan=True)
-            if len(rows) != len(rom)//2 or lines.readline():
-                raise ValueError('Incomplete or trailing aligned decoder output')
+        rows = binary_rows(rom,output.stdout)
         decode_seconds = time.perf_counter() - started
     if cleanup['exists_after']:
         raise ValueError('Aligned offline decoder scratch retained')
@@ -86,30 +112,38 @@ def decode(rom,pcs,*,cache=None,batch_instructions=512,program=None):
     cached={} if cache is None else cache
     result={pc:cached[pc] for pc in wanted if pc in cached}
     wanted.difference_update(result)
+    if not wanted:
+        return result,dict(calls=0,decoded_rows=0,selected_rows=len(result),
+                           cleanup=dict(created=False,exists_after=False))
     from tools.setup import decoder as source_decoder
     decoder=source_decoder.tms34010()   # pinned sources; same rows as the decoder that DECODER_SHA256 records
     proof={'calls':0,'decoded_rows':0,'selected_rows':0}
     with quality.scratch_tree() as (scratch,cleanup):
         proof['cleanup']=cleanup;image=scratch/'program.bin';image.write_bytes(rom)
+        selected=iter(sorted(wanted))
         while wanted:
-            start=min(wanted);offset=(start-0xff800000)//8
-            # TMS34010's maximum instruction size is80 bits; remain inside the image.
-            count=min(batch_instructions,max(1,(len(rom)-offset)//10))
-            output=subprocess.run([str(decoder),str(image),'0xff800000',hex(start),str(count)],capture_output=True,text=True,timeout=10)
+            if cache is None:
+                batch=list(islice(selected,batch_instructions))
+                start,count,request='--pcs',len(batch),''.join(f'{pc:08x}\n' for pc in batch)
+            else:
+                # Callers with an explicit cache also consume sequential read-ahead.
+                pc=min(wanted)
+                start,count,request=hex(pc),min(batch_instructions,max(1,(END-pc)//80)),None
+            output=subprocess.run([str(decoder),str(image),hex(BASE),start,str(count)],
+                                  input=request,capture_output=True,text=True,timeout=10)
             proof['calls']+=1
             if output.returncode or output.stderr.strip():raise ValueError('Offline decoder failed: '+output.stderr[-300:])
             lines=output.stdout.splitlines()
             if len(lines)!=count:raise ValueError('Incomplete offline decoder batch')
-            expected=start
-            for line in lines:
-                pc = expected
+            for index,line in enumerate(lines):
+                if cache is None:pc=batch[index]
                 row = parse_row(rom, line, pc)
                 proof['decoded_rows']+=1
-                cached[pc]=row
+                if cache is not None:cache[pc]=row
                 if pc in wanted:
-                    result[pc]=row;wanted.remove(pc)
-                expected=pc+row[0]
-            if start in wanted:raise ValueError('Decoder omitted requested entry')
+                    result[pc]=row
+                    wanted.remove(pc)
+                pc+=row[0]
     if cleanup['exists_after']:raise ValueError('Offline decoder scratch retained')
     proof['selected_rows']=len(result)
     return result,proof

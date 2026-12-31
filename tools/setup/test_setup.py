@@ -153,8 +153,9 @@ class FailureTests(unittest.TestCase):
 
 class SelfCheckTests(unittest.TestCase):
     """The MK3 self-check digests come from parsed values, so line ends do not matter and each piece diverges alone."""
-    def output(self,pcm='0b',frontier='none',frames=(1,2,3),end='\n'):
-        rows=[json.dumps(dict(frame=f,cycle=f*10,rgb=f'{f:016x}',palette='aa',pcm=pcm if f==2 else '00',state='ff')) for f in frames]
+    def output(self,pcm='0b',frontier='none',frames=(1,2,3),end='\n',transfer='0b'):
+        rows=[json.dumps(dict(frame=f,cycle=f*10,rgb=f'{f:016x}',palette='aa',pcm=pcm if f==2 else '00',
+                              transfer_pcm=transfer if f==2 else '00',state='ff')) for f in frames]
         return end.join([*rows,json.dumps(dict(preview=True,frontier=frontier,frames=3))])+end
 
     def test_digests_ignore_line_ends_and_name_the_piece_that_differs(self):
@@ -162,6 +163,8 @@ class SelfCheckTests(unittest.TestCase):
         base=mk3.self_check_digests(self.output(),3)
         self.assertEqual(base,mk3.self_check_digests(self.output(end='\r\n'),3))
         other=mk3.self_check_digests(self.output(pcm='0c'),3)
+        self.assertEqual([n for n in base if base[n]!=other[n]],['mk3/self-check/speaker'])
+        other=mk3.self_check_digests(self.output(transfer='0c'),3)
         self.assertEqual([n for n in base if base[n]!=other[n]],['mk3/self-check/pcm'])
 
     def test_a_short_run_or_a_frontier_stop_is_a_failure_not_a_digest(self):
@@ -252,6 +255,30 @@ class ReuseTests(unittest.TestCase):
 
 class ShardTests(unittest.TestCase):
     """A source that includes a generated driver gets that game's generated units, before the libraries."""
+    def test_mk1_requires_every_fixed_sound_vector(self):
+        from tools.mk1 import generate_audio
+        # Two synthetic NOPs and seven big-endian vectors, one entry missing.
+        rom=bytearray(0x4000)
+        rom[:2]=b'\x12\x12'
+        with mock.patch.object(generate_audio,'keys',return_value=[(0,0xc000)]):
+            rom[-14:]=b'\xc0\x00'*7
+            self.assertIn('case 0x0c000:',generate_audio.graph(rom))
+            for i in range(-14,0,2):
+                rom[i+1]=1
+                with self.subTest(offset=i),self.assertRaisesRegex(ValueError,'6809'):
+                    generate_audio.graph(rom)
+                rom[i+1]=0
+
+    def test_mk1_rejects_even_one_unsupported_label_in_any_graph(self):
+        from tools.mk1 import generate,roms
+        from tools.setup import mk1
+        for part in ('task_body','main_loop','boot'):
+            report={f'mk5_{part}_graph.inc':dict(unsupported=1)}
+            with self.subTest(part=part),mock.patch.object(roms,'program_image',return_value=b''), \
+                 mock.patch.object(generate,'texts',return_value=({},report)):
+                with self.assertRaisesRegex(ValueError,'lost translated forms'):
+                    mk1.texts()
+
     def test_driver_include_brings_the_generated_units(self):
         from tools.setup import mk2
         with tempfile.TemporaryDirectory() as temp:

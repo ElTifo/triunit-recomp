@@ -704,11 +704,15 @@ def in_parallel(jobs):
     return results
 
 
+def fast_flags(sanitizer="none"):
+    return ["-std=c++17", "-O1" if sanitizer != "none" else "-O2", "-ffp-contract=off",
+            "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "native/include"),
+            "-I" + str(ROOT / "native/launcher")]
+
+
 def fast(cc, sanitizer, scratch, graphics=False):
     started = time.perf_counter()
-    flags = [str(cc), "-std=c++17", "-O1" if sanitizer != "none" else "-O2", "-ffp-contract=off",
-             "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "native/include"),
-             "-I" + str(ROOT / "native/launcher")]
+    flags = [str(cc), *fast_flags(sanitizer)]
     env = {"PATH": str(cc.parent) + os.pathsep + os.environ.get("PATH", "")}
     if sanitizer == "address":
         # All diagnostics stay on stderr (captured in bounded memory). Windows
@@ -748,6 +752,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         if not active:
             return rows
     cases = [
+        ("mk1-pixel", ["native/tests/mk5_pixel_tests.cpp"], [], []),
         ("controls", [f"{CURRENT}/controls_contract.cpp"], [], []),
         ("player-controls", ["native/tests/mk5_controls_tests.cpp"], [], []),
         ("training-overlay", ["native/tests/mk5_training_tests.cpp"], [], []),
@@ -823,7 +828,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         cases.append(("pieces-8x", ["native/tests/mk5_pieces_8x_tests.cpp"], [], []))
         cases.append(("mk23-stage-looks", ["native/tests/mk5_look23_tests.cpp"], [], []))
         cases.append(("mk2-stage-looks", ["native/tests/mk2_look_tests.cpp"], [], []))
-        cases.append(("mk3-stage-looks", ["native/tests/mk3_look_tests.cpp"], [], []))
+        cases.append(("mk3-stage-looks", ["native/tests/mk3_look_tests.cpp"], ["-I" + str(ROOT / "native/mk3")], []))
         mk2_roms = ROOT / "roms/mk2"
         mk2_manifest = json.loads((ROOT / "tools/mk2/roms-l31.json").read_text(encoding="utf-8"))
         if all((mk2_roms / row["path"]).is_file() for row in mk2_manifest["roms"] if row["region"] != "dcs"):
@@ -905,6 +910,10 @@ def fast(cc, sanitizer, scratch, graphics=False):
     if not graphics and SYSTEM != "windows":
         rows.append({"name": "mk2-python-tests", "skipped": "Windows tools over the user's ROM (Linux: the F1 gate)"})
     if not graphics and SYSTEM == "windows":
+        scripts.append(("rom-inventory", ROOT / "tools/oracle/rom_inventory_tests.py", [], 30, False))
+        scripts.append(("mk2-sparse-decoder", ROOT / "tools/mk2/test_decode_batch_size.py", [], 30, False))
+        scripts.append(("mk2-build-identities", ROOT / "tools/mk2/test_build_identities.py", [], 30, False))
+        scripts.append(("mk1-service-evidence", ROOT / "tools/oracle/test_mk1_service.py", [], 30, False))
         for name in ("test_foundation.py", "test_executor.py", "test_reference.py", "test_adsp.py", "test_dsp_branch_closure.py", "test_attract_dma.py", "test_video_irq.py", "test_dispatcher.py", "test_task_resume.py", "test_task_queue.py", "test_task_palette.py", "test_task_draw.py", "test_task_batch.py", "test_coin_queue.py", "test_coin_accounting.py", "test_coin_pair.py", "test_start_wait.py", "test_next_wait.py", "test_prestart_wait.py", "test_start_input.py", "test_start_release.py", "test_selection.py", "test_first_fight.py", "test_architectural_dispatch.py", "test_replay.py", "test_crash_report.py", "test_coverage.py", "test_replay_state.py", "test_qualification.py", "test_live_suspend.py", "test_save_state.py", "test_first_fight_controls.py", "test_first_fight_ops.py", "test_first_fight_video.py", "test_first_fight_adsp.py", "test_stream_transport.py", "test_native_json.py", "test_native.py", "test_scanout_reference.py", "test_native_settings.py", "test_dac_timeline.py", "test_dac_reference.py", "test_audio.py", "test_batch_cli.py", "test_continuation.py", "test_native_continuation.py", "test_profile.py", "test_valid_cmos_boot.py", "test_host_controls.py", "test_host_runtime.py", "test_native_dependencies.py", "test_compact_dsp.py", "test_offline_decode.py", "test_host_resume.py", "test_profile_session.py", "test_first_boot_sport.py", "test_launcher_lifecycle.py", "test_native_launcher.py", "test_static_cfg.py", "test_valid_cmos_startup.py", "test_valid_cmos_draw.py", "test_valid_cmos_draw_generator.py", "test_valid_host_session.py", "test_host_close.py", "test_valid_host_edges.py", "test_profile_cpp.py", "test_cmos_file_cpp.py", "test_cmos_rename_retry.py"):
             script = ROOT / "tools/mk2" / name
             classes = ["GuardTests"] if name == "test_offline_decode.py" else ["ExternalIrqTests","PairWindowTests"] if name == "test_coin_pair.py" else ["NativeSettingsTests"] if name == "test_native_settings.py" else []

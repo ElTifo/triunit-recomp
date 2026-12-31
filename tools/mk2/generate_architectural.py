@@ -51,6 +51,14 @@ INLINE_POINTER_SELECTORS = {
 PARTITIONS = Path(__file__).with_name('partitions.json')
 TRANSFER_EVIDENCE = {'EXGPC': EXCHANGE_EVIDENCE, 'CALL': CALL_EVIDENCE, 'JUMP': JUMP_EVIDENCE}
 
+# Reachable service forms on this image. BootOps still checks the video mode at execution.
+SERVICE_FORMS = {
+    0xffa339f0,  # MOVB_AR in the sound diagnostic
+    0xffa58df0, 0xffa598d0, 0xffa59900, 0xffa59930, 0xffa59960,  # PIXT
+    0xffa58fd0, 0xffa58ff0, 0xffa59070,  # CVXYL, DRAV
+    0xffa5fe40, 0xffa5fe90,  # EXGF
+}
+
 
 def closure_targets(pc, size, asm, vector, *, rom=None, mk2=True):
     """mk2=False: another authenticated program; the MK2 L3.1 evidence below does not apply."""
@@ -196,7 +204,8 @@ def generate(rom):
         rows.update(decoded);pending=set()
         for pc,(size,flags,raw,asm) in decoded.items():
             try:
-                emitter.emit_instruction(pc,size,asm,raw,RomAddresses(),{pc:(vector,)},end=0xff80dd30,mame_table=True)
+                emitter.emit_instruction(pc,size,asm,raw,RomAddresses(),{pc:(vector,)},end=0xff80dd30,
+                                         batch_forms=pc in SERVICE_FORMS,mame_table=True)
                 targets=closure_targets(pc,size,asm,vector)
                 instruction_targets=cfg.direct_targets(pc,size,asm,vector) or ()
                 # Reserved dispatch is a 16-bit no-op in MAME; the decoded targets stay roots, so no PC leaves the closure.
@@ -210,7 +219,8 @@ def generate(rom):
         pending.update(computed_pc_entries(rows,seen)-rows.keys())
     pcs=set(rows);blocks={};frontiers={}
     for pc,(size,flags,raw,asm) in sorted(rows.items()):
-        try:code=emitter.emit_instruction(pc,size,asm,raw,pcs,edges,end=0xff80dd30,mame_table=True)
+        try:code=emitter.emit_instruction(pc,size,asm,raw,pcs,edges,end=0xff80dd30,
+                                          batch_forms=pc in SERVICE_FORMS,mame_table=True)
         except ValueError as error:
             frontiers[f'{pc:08x}']={'asm':asm,'error':str(error)}
             code=f'throw std::runtime_error("MK2 untranslated instruction {pc:08x}: {asm}");'

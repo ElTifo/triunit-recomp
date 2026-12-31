@@ -18,6 +18,8 @@ struct Mk5BootInputs {
     uint16_t pending=0,next_line=0;
     uint32_t quanta_to_next=0;
     uint32_t instruction_budget=64000000;
+    bool raster_from_reset=false;
+    bool stop_at_main=false;
 };
 struct TaskBodyInputs {
     std::optional<uint16_t> dsw,main_dsw;
@@ -47,6 +49,7 @@ class Mk5TaskBodyRunner {
     Mk5BoardState& f;ResetTrace& s;
     uint32_t expected_pc=0,expected_sp=0,instruction_next=0;uint64_t expected_cycles=0;
     TaskBodyResult result;TaskBodyInputs inputs;Mk5BootInputs boot_inputs;uint32_t remaining=0;
+    uint32_t graphics_remaining=0;
     bool immediate_irq=false,completed=false;
     bool boot_mode=true,booted=false;
     bool main_mode=false,main_started=false;
@@ -72,6 +75,11 @@ class Mk5TaskBodyRunner {
           r.boot_mode,r.booted,r.main_mode,r.main_started,r.subroutine,r.subroutine_sp,r.boot_graph,r.last_pre_pc,
           r.graph_steps,r.main_di_target,r.main_di_limit,*r.video,r.active_handler,r.cmos_write_enabled,r.data_bank,
           r.dma_palette,r.protection,r.sound_status);
+        // Interrupt entry stacks ST.P and resets the live status until RETI.
+        const auto& entries=r.irq.entries();
+        const bool suspended=r.active_handler && !entries.empty() && (entries.back().saved_status&0x02000000);
+        if(suspended || (r.s.status&0x02000000))a(r.graphics_remaining);
+        else if constexpr(A::reading)r.graphics_remaining=0;
     }
     // Widescreen shadow pass (mk5_widescreen.hpp, Mk5LiveVideo wide layer), once per built frame after the real walk's first
     // instruction has been counted: with the clip longs widened in a RAM journal, the scenery streamer (unless the game is
@@ -108,11 +116,15 @@ class Mk5TaskBodyRunner {
     void xy(uint32_t& r,uint32_t v,bool subtract);
     uint32_t read(uint32_t pc,uint32_t a,unsigned width,bool sign=true);
     void ram_store(uint32_t a,unsigned width,uint32_t v);   // a RAM field (0x01000000..0x01400000), by word
-    void write(uint32_t pc,uint32_t a,unsigned width,uint32_t v);
+    void write(uint32_t pc,uint32_t a,unsigned width,uint32_t v,unsigned bus_cycle=0);
     uint32_t port_read(uint32_t pc,uint32_t a,unsigned width);
     uint16_t vram_word(uint32_t a);
     void push(uint32_t pc,uint32_t value);uint32_t pop();unsigned fw(unsigned field)const;
-    uint32_t shift_load(uint32_t bit);
+    uint32_t read_pixel(uint32_t pc,uint32_t bit);
+    uint32_t graphics_xy(uint32_t pc,bool binary);
+    void shift_store(uint32_t bit,bool page_clear);
+    uint32_t destination_xy(uint32_t xy) const;
+    void write_xy(uint32_t pc,uint32_t xy,uint32_t color);
     uint32_t pixblt_b_xy(uint32_t pc);
     void native_block(uint32_t pc);
     void dispatch();
@@ -130,6 +142,7 @@ public:
     // Reset through the first task entry (ffc8bf50): stop TaskEntry, or the
     // first frontier. The raster epoch is started before the first EINT.
     TaskBodyResult Boot(const Mk5BootInputs&);
+    bool RasterFromReset()const{return irq.FromReset();}
     TaskBodyResult Run(const TaskBodyInputs&);
     TaskBodyResult ContinueMain(const TaskBodyInputs&,uint32_t new_di_limit);
     void EnableSecrets(mk5secret::Session& session){video->secrets=secrets=&session;}

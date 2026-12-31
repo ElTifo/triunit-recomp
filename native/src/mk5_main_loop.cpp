@@ -32,6 +32,14 @@ TaskBodyResult Mk5TaskBodyRunner::ContinueMain(const TaskBodyInputs& in,uint32_t
         if(stop==TaskBodyStop::Shadow)continue;
         if(shadow){shadow_failed();continue;}
         if(stop==TaskBodyStop::IrqHandler && s.next_original_pc==0xffc98bd0 && inputs.active_di && video)continue;
+        if(stop==TaskBodyStop::IrqHandler && video && !active_handler && !irq.entries().empty()){
+            const auto& e=irq.entries().back();
+            if((e.source_mask==2 || e.source_mask==4) && e.stacked && e.target_pc==s.next_original_pc && s.status==0x10 &&
+               read(e.target_pc,s.a[15],32)==e.saved_status && read(e.target_pc,s.a[15]+32,32)==e.return_pc){
+                active_handler=true;
+                continue;
+            }
+        }
         result.stop=stop;break;
     }
     mk5audio::GameAudioSync(s.reference_cycles);

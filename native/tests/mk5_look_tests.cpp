@@ -57,6 +57,10 @@ struct Rig {
 
 int main(int argc, char** argv) try {
     need(argc == 2, "pass the MK1 L5.0 ROM directory");
+    check(mk5state::SlotName(false,false)=="slot1.state" && mk5state::SlotName(true,false)=="slot1-remastered.state",
+          "the launcher's save files keep their paths");
+    check(mk5state::SlotName(false,true)=="slot1-reset-clock.state" && mk5state::SlotName(true,true)=="slot1-remastered-reset-clock.state",
+          "reset timing has separate save files in both editions");
     {
         using namespace std::chrono;
         mk5stagegpu::Ladder ladder;
@@ -110,6 +114,60 @@ int main(int argc, char** argv) try {
     }
     const auto program = LoadMk5Program(argv[1]);
     const auto graphics = LoadMk5GlyphBank(argv[1]);
+    for(uint16_t dsw:{0xffff,0xfffe}){
+        Mk5MemoryBuffers memory; ResetTrace cpu{};
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0,dsw);
+        cpu.a[15]=0xffe23500;
+        auto rejects=[](auto action){
+            try{action();}catch(const std::runtime_error&){return true;}
+            return false;
+        };
+        check(rejects([&]{irq.AdvanceCycles(1);})==bool(dsw&1),"A15 link is service only");
+        check(rejects([&]{irq.guard_frame(true);}) && rejects([&]{irq.guard_frame(false);}),
+              "ROM cannot back an interrupt frame");
+        cpu.status|=0x00200000;
+        check(rejects([&]{irq.AdvanceCycles(1);}),"A15 link requires interrupts masked");
+    }
+    {
+        Mk5MemoryBuffers memory; ResetTrace cpu{}; BootDiState di;
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0);
+        check(irq.io()[29]==274 && irq.quanta_to_next_scanline()==6325,"reset starts in vertical blank");
+        irq.AdvanceCycles(394);
+        check(irq.scanlines().empty(),"scanline fired before its CPU timeslice");
+        irq.AdvanceCycles(1);
+        check(irq.scanlines().size()==1 && irq.scanlines()[0].at_quanta==6325 && irq.io()[29]==275,
+              "fractional timer keeps its physical edge at the whole cycle boundary");
+        Mk5LiveVideo video(graphics,cpu,memory,irq,di);
+        video.Write(0,6,8);video.Write(0,7,1);
+        video.Write(0,1,0x800c,22);
+        irq.AdvanceCycles(23);video.Update();
+        check(video.Read(1)&0x8000,"DMA busy until the timed MMTM write plus pixel cost");
+        irq.AdvanceCycles(1);video.Update();
+        check(!(video.Read(1)&0x8000) && video.commands.back().due_ns==(395+22)*160+8*41,"DMA completion deadline");
+    }
+    {
+        Rig v(program, graphics, true, 0);
+        const auto size=v.di.shiftreg.size(),last=v.memory.vram.size()-size;
+        for(size_t i=0;i<size;++i)v.memory.vram[i]=uint16_t(i*37);
+        v.memory.vram[last-1]=0x5678;
+        v.video->ShiftLoad(0);
+        v.video->ShiftStore(uint32_t(last*8+7));
+        check(v.memory.vram[last-1]==0x5678 && std::equal(v.di.shiftreg.begin(),v.di.shiftreg.end(),v.memory.vram.begin()+last),
+              "shift transfer uses the entire row and ignores the three low bits");
+        bool caught=false;
+        try{v.video->ShiftStore(uint32_t((last+1)*8));}catch(const std::runtime_error&){caught=true;}
+        negative(caught,"shift store beyond VRAM");
+    }
     Rig r(program, graphics, true, 0xffe854c0), o(program, graphics, false, 0xffe854c0), none(program, graphics, true, 0);
     r.Present(); o.Present(); none.Present();
     bool canonical = true;

@@ -122,7 +122,7 @@ class DcsAdspLot(unittest.TestCase):
         unmeasured block; the busy-loop slice (jump to self) of execute_run."""
         u2=(ROOT/'roms/mk3'/generate_adsp.U2).read_bytes()
         census=generate_adsp.census(u2)
-        self.assertEqual((census['boot']['verified'],census['bank1']['verified']),(63,1711),'verified blocks = measured pairs')
+        self.assertEqual((census['boot']['verified'],census['bank1']['verified']),(63,1786),'verified blocks = measured pairs')
         self.assertEqual(census['boot']['untranslated']+census['bank1']['untranslated'],0,census)
         self.assertEqual((setup_mk3.adsp_dir()/'mk3_adsp_bank1.inc').read_text('utf-8'),generate_adsp.generate_bank1(u2),'stale generated bank-1 blocks')
         # dual-read form: operation on the old registers, then the DAG1 data read, then the DAG2 program read (op >> 4)

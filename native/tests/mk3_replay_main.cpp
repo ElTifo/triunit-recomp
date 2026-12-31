@@ -1,5 +1,7 @@
 #include "mk3_board.hpp"
 #include "mk3_dcs.hpp"
+#include "../mk3/mk3_speaker.hpp"
+#include "../mk2/mk2_audio.hpp"
 #include "mk5_program.hpp"
 #include <algorithm>
 #include <array>
@@ -26,6 +28,7 @@
 //   every FIRST STEP LAST   periodic checkpoints FIRST, FIRST+STEP, ... <= LAST; several due at one boundary give one record
 //   point C                 one more record at the first boundary >= C (after the periodic one there)
 //   horizon H               stop at the first boundary >= H (END record there)
+//   watch-pc PC             log the cycle and following instruction PC on each visit (bit addresses)
 //   tape CYCLE PORT VALUE   from the boundary >= CYCLE on, io port PORT (0-3: IN0, IN1, DSW, IN2) reads VALUE
 //   dump REGION CYCLE       whole REGION (ram cmos palette vram dm pm) as hex at the first boundary >= CYCLE (0: at END)
 //   window LO HI            every bus write and device read with LO <= cycle <= HI, after the run (several lines: their union)
@@ -110,9 +113,10 @@ struct Spec {
     std::vector<Tape> tape;
     std::vector<std::pair<std::string, uint64_t>> dumps;
     std::vector<uint64_t> points;
+    std::vector<uint8_t> watched;
     struct Mutation { uint32_t word; uint16_t mask; uint64_t cycle; };
     std::vector<Mutation> mutations;
-    bool game = false, routes = false, first_all = false, events = false;
+    bool game = false, routes = false, first_all = false, events = false, dcs_bus = false;
     std::vector<uint64_t> digest;
     uint64_t bot = 0;
     struct BotWord { uint32_t address; bool pointer; uint32_t offset; };
@@ -128,10 +132,19 @@ Spec ReadSpec(const std::vector<std::string>& lines) {
         bool ok = true;
         if (key == "every") ok = bool(row >> s.first >> s.step >> s.last) && s.step && s.first >= 1000;
         else if (key == "horizon") ok = bool(row >> s.horizon);
+        else if (key == "watch-pc") {
+            uint32_t pc = 0;
+            ok = bool(row >> pc) && pc >= 0xff800000u && !(pc & 15);
+            if (ok) {
+                if (s.watched.empty()) s.watched.resize(0x80000);
+                s.watched[(pc - 0xff800000u) >> 4] = 1;
+            }
+        }
         else if (key == "point") { uint64_t c = 0; ok = bool(row >> c) && c >= 1000 && (s.points.empty() || c >= s.points.back()); s.points.push_back(c); }
         else if (key == "window") { uint64_t lo = 0, hi = 0; ok = bool(row >> lo >> hi) && lo <= hi; s.windows.emplace_back(lo, hi); }
         else if (key == "first") { std::string all; ok = bool(row >> all) && all == "all"; s.first_all = true; }
         else if (key == "events") s.events = true;
+        else if (key == "dcs-bus") s.dcs_bus = true;
         else if (key == "digest") { for (uint64_t mask; row >> mask;) s.digest.push_back(mask); ok = s.digest.size() == mk3::Dcs8k::FieldNames().size(); }
         else if (key == "bot") {
             ok = bool(row >> s.bot) && s.bot;
@@ -293,9 +306,12 @@ struct Session {
     size_t tape = 0, mutation = 0, dump = 0, point = 0;
     uint64_t next = ~0ull, bot_next = 0, last = 0;
     uint64_t due = 0;                 // no spec line acts before this cycle (0: not known, look)
+    uint32_t watch_pc = 0;
+    uint64_t watch_cycle = 0;
     size_t records = 0;               // digest: records so far, the digests of the open block, the links of the closed ones
     std::vector<uint8_t> block;
     std::vector<std::string> links;
+    mk3::DacTimeline dac;
     std::vector<std::pair<std::string, uint64_t>> dumps;   // spec.dumps by cycle; 0: at the END record
     uint64_t stop_at = ~0ull;         // fork: the first boundary >= stop_at is left unhandled (keep: handled after a copy)
     bool keep = false, forked = false;
@@ -409,6 +425,12 @@ struct Snapshot { mk3::Board board; Session session; uint64_t at; };   // at: ev
 
 bool Session::Handle(mk3::Board& b) {
     const uint64_t cycle = b.Cycles();
+    if (!spec.watched.empty()) {
+        if (watch_pc) Put(out, "IND %llu %u %u\n", (unsigned long long)watch_cycle, watch_pc, b.s.pc);
+        const uint32_t pc = b.s.pc;
+        watch_pc = pc >= 0xff800000u && spec.watched[(pc - 0xff800000u) >> 4] ? pc : 0;
+        watch_cycle = cycle;
+    }
     if (cycle < due && b.s.writes.size() < Longest() && b.s.reads.size() < Longest()) return false;   // every instruction: nothing to do yet
     if (cycle < 1000 || (b.s.status & kPixbltRestart)) return false;   // tape rows apply from cycle 1000 / restart re-entry
     if (cycle >= stop_at) {
@@ -460,14 +482,31 @@ bool Session::Handle(mk3::Board& b) {
     return cycle >= spec.horizon;
 }
 
+// Advance the mono DMADAC stream before each transfer/disable. A transfer
+// queues samples for later consumption, and disable discards the unread tail.
+static void Speaker(const mk3::Dcs8k& d, Session& z) {
+    mk2::DcsFloatAudio audio([&](const float* p,size_t n){
+        const auto* bytes=reinterpret_cast<const uint8_t*>(p);
+        Put(z.out,"SPEAKER %s\n",Hex({bytes,bytes+n*sizeof(float)}).c_str());
+    });
+    size_t block = 0, tail = 0;
+    z.dac.Render(d, block, tail, audio);
+}
+
 void Session::Finish(mk3::Board& b, const std::string& frontier) {
     Emit(b, "\"end\"");
+    if(spec.dcs_bus)Speaker(b.dcs,*this);
     for (const auto& [region, at] : spec.dumps) if (!at) Dump(b, region, 0);   // dump REGION 0: at the END record
     Put(out, "{\"frontier\":\"%s\",\"dcs_frontier\":\"%s\",\"tape_applied\":%zu,\"mutations_applied\":%zu,\"writes\":%zu,\"reads\":%zu,\"host_events\":%zu,\"interrupts\":%zu,\"dac_ns\":[",
         frontier.c_str(), b.dcs_frontier.c_str(), tape, mutation, b.s.writes.size() + writes_dropped, b.s.reads.size() + reads_dropped,
         b.host_events.size(), b.o.interrupts.size());
     for (size_t k = 0; k < b.dcs.dac_blocks.size(); ++k) Put(out, "%s%llu", k ? "," : "", (unsigned long long)b.dcs.dac_blocks[k].ns);
     Put(out, "],\"profile\":\"%s\",", spec.game ? "game" : spec.routes ? "strict-routes" : "strict");
+    if (spec.dcs_bus) {
+        Put(out, "\"dac_count\":[");
+        for (size_t k = 0; k < b.dcs.dac_blocks.size(); ++k) Put(out, "%s%u", k ? "," : "", b.dcs.dac_blocks[k].count);
+        Put(out, "],");
+    }
     PrintFirst(out, log, spec.first_all);
     Put(out, "}\n");
     if (spec.events) events.PrintAll(out);
@@ -495,6 +534,21 @@ void Bind(mk3::Board& b, Session& z) {
     if (z.spec.game) b.SetProfile(mk3::Profile::Game, &z.log);
     else if (z.spec.routes) b.SetProfile(mk3::Profile::Strict, &z.log, &mk3::RouteVerifiedSet());
     b.dcs.observe_access = [](const mk3::Dcs8k&, const mk3::AdspAccess&) { return false; };   // no ADSP access history (bounded memory)
+    if (z.spec.dcs_bus) {
+        b.dcs.profile = mk3::Profile::Strict;
+        b.dcs.routes = nullptr;
+        b.dcs.observe_access = [&z](const mk3::Dcs8k& d, const mk3::AdspAccess& a) {
+            z.dac.Observe(d, a);
+            const bool buffer = a.address >= 0xc00 && a.address < 0xde0;
+            if ((a.kind == 'r' || a.kind == 'd') && (buffer || (a.address >= 0x2000 && a.address < 0x3000))) {
+                const unsigned offset = buffer ? 0x400000u + a.address : (d.sounddata_bank % 0x400u) * 0x1000u + a.address - 0x2000u;
+                const auto ns = a.kind == 'd' ? d.NextTimerNs() : d.local_ns;
+                std::printf("BUS %llu %u %u %u\n", static_cast<unsigned long long>(ns),
+                            offset, unsigned(a.pc), unsigned(a.value));
+            }
+            return false;
+        };
+    }
     b.stop = [&z, &b](const mk3::Board&) { return z.Handle(b); };
 }
 

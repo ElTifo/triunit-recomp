@@ -126,9 +126,14 @@ def translate(ins):
 
 
 def graph(u3):
+    nodes=keys()
+    # SWI3, SWI2, FIRQ, IRQ, SWI, NMI and reset, in the fixed U3 window.
+    targets={int.from_bytes(u3[i:i+2],'big') for i in range(len(u3)-14,len(u3),2)}
+    if any(pc<0xc000 or (0,pc) not in nodes for pc in targets):
+        raise ValueError('Missing fixed 6809 interrupt or reset entry')
     out=['// Generated offline from authenticated original U3 bytes. No runtime opcode decode.',
          'switch((uint32_t(instruction_start.pc<0xc000?instruction_bank:0)<<16)|instruction_start.pc){']
-    for bank,pc in keys():   # table order (the emission order of the qualified graph)
+    for bank,pc in nodes:   # table order (the emission order of the qualified graph)
         ins=m6809.decode(m6809.u3_reader(u3,bank),pc)
         out.append(f'case 0x{bank:x}{pc:04x}:{{ // {ins.raw.hex()} {ins.text}\n{translate(ins)}\n}}')
     out+=['default: frontier=true;return;','}']

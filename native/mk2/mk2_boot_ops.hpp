@@ -6,6 +6,7 @@
 #include "mk2_widescreen.hpp"
 #include "mk2_adsp.hpp"
 #include <initializer_list>
+#include <optional>
 #include <string>
 
 namespace mk2 {
@@ -26,6 +27,8 @@ struct BootContinuation {
     std::vector<BootCheckpoint> points;
     bool observe_history = true;
     BootExecution execution;
+    struct InputRead { unsigned scanlines, port; uint16_t value; };
+    std::optional<std::vector<InputRead>> replay_reads;
 };
 // Fixed-translation primitives; no instruction decoding or branch dispatch.
 class BootOps {
@@ -322,8 +325,11 @@ public:
         }
         else if (address <= 0x003ffff0) value = out.video.ReadVram(address, s.board);
         else if (address == 0x01600000 || address == 0x01600010 || address == 0x01600020 ||
-                 address == 0x01600030 || address == 0x01600040)
+                 address == 0x01600030 || address == 0x01600040) {
             value = s.board.ReadBootInput(address);
+            if (out.replay_reads && address <= 0x01600020)
+                out.replay_reads->push_back({s.board.scanline_events,(address-0x01600000)/16,value});
+        }
         // Read handlers of the pinned mk2 map not modelled here: DCS state/data, the ROM mirror, TMS I/O past DPYADR.
         else if (address == 0x01d00010 || address == 0x01d01020 || address == 0x01d01030 ||
                  (address >= 0x1f800000 && address <= 0x1ffffff0) || address >= 0xc0000000)

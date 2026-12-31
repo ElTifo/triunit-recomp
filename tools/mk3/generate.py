@@ -211,7 +211,7 @@ def continuations(rows,graph):
 # return address + 0x30 bits, or by JUMP A6 through the 8 longs at FF992160 (CMPI 7h,A6; JRLS; CLR A6).
 INLINE_CALLS={0xff97ef90:(0x30,0xff992160,8)}
 
-def inline_calls(rom,rows,graph):
+def inline_calls(rom,rows,graph,added=None):
     """Continuations of INLINE_CALLS reached in `graph`: every CALLR/CALLA to the routine whose call site is in
     the closure, plus the table targets from the ROM. Candidate
     roots only, not verified; non-code targets are dropped."""
@@ -219,7 +219,9 @@ def inline_calls(rom,rows,graph):
     for routine,(skip,table,count) in INLINE_CALLS.items():
         if routine not in graph:continue
         call=re.compile(rf'CALL[AR] +{routine:X}h')
-        out|={pc+rows[pc][0]+skip for pc in graph if rows[pc][0] and call.fullmatch(rows[pc][3])}
+        # A newly reached routine can have callers from earlier passes.
+        callers=graph if added is None or routine in added else added
+        out|={pc+rows[pc][0]+skip for pc in callers if rows[pc][0] and call.fullmatch(rows[pc][3])}
         out|={int.from_bytes(rom[(table-BASE)//8+4*k:(table-BASE)//8+4*k+4],'little') for k in range(count)}
     return {t for t in out if t in rows and rows[t][0] and not rows[t][3].startswith('DW')}
 
@@ -229,11 +231,15 @@ def closures(rom,rows,measured):
     until each closure is stable."""
     pointers={int.from_bytes(rom[n:n+4],'little') for n in range(0,len(rom)-3,2)}
     pointers={pc for pc in pointers if pc in rows and rows[pc][0] and not rows[pc][3].startswith('DW')}
-    def extra_roots(pcs):
-        more={pc+rows[pc][0] for pc in pcs if rows[pc][3].startswith('TRAP ')}|continuations(rows,pcs)|inline_calls(rom,rows,pcs)
-        more|={pc+16 for pc in pcs if reserved(rows[pc]) and pc+16 in rows and rows[pc+16][0] and not rows[pc+16][3].startswith('DW')}
-        return more
     def closure(roots):
+        seen=set()
+        def extra_roots(pcs):
+            added=pcs-seen
+            seen.update(added)
+            more={pc+rows[pc][0] for pc in added if rows[pc][3].startswith('TRAP ')}
+            more|=continuations(rows,added)|inline_calls(rom,rows,pcs,added)
+            more|={pc+16 for pc in added if reserved(rows[pc]) and pc+16 in rows and rows[pc+16][0] and not rows[pc+16][3].startswith('DW')}
+            return more
         graph,_,_,open_edges=static_batch.tms_graph(rom,rows,reader_roots=sorted(roots),program=PROGRAM,extra_roots=extra_roots)
         return graph,open_edges
     return closure(measured),closure(measured|pointers|trace_roots(rows)),pointers

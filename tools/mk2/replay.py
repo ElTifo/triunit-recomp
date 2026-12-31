@@ -155,6 +155,9 @@ def recovery_source(*,audio=False,fighter_observation=False):
     marker='        mk2::GeneratedBoot generated('
     assert source.count(marker)==1
     source=source.replace(marker,'        mk2::ReplayCapture runtime_capture;runtime_capture.Start(Sha256(program.bytes),Sha256(image),image,mk2::ReplayCapture::diagnostic_limit);\n'+marker)
+    marker='        const auto draw=mk2::DeliverAs<mk2::ValidCmosContinuation>(generated);'
+    assert source.count(marker)==1
+    source=source.replace(marker,'        generated.State().replay_reads.emplace();\n'+marker)
     first=source.index('        auto provider=[=]');last=source.index('        auto current=',first)
     source=source[:first]+'''        std::ifstream timeline{std::filesystem::path(argv[7])};
         std::vector<std::pair<uint64_t,uint32_t>> events;uint64_t at;uint32_t value;
@@ -243,15 +246,18 @@ def checked_snapshot_frames(frames,cycles):
     return sorted(frames)
 
 
-def main():
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs',type=Path,nargs='+');parser.add_argument('--cycles',type=int)
     parser.add_argument('--original',action='store_true',help='Compare CPU, complete memories, final raster and all audio against pinned Original')
     parser.add_argument('--roundtrip',action='store_true',help='Capture actual provider transitions and replay them again; compare entire native state/raster/audio')
+    parser.add_argument('--reuse-foundation',action='store_true',help='Windows probe: reuse fast -O2 objects, 30 s per build or execution')
     parser.add_argument('--static-batch', action='store_true', help='Compile and exercise the isolated batch AOT candidate')
     parser.add_argument('--snapshot-frames',type=int,nargs='+',help='Complete intermediate rasters to compare, at most64 frames within the execution horizon')
     parser.add_argument('--fighter-observation',action='store_true',help='Enable fighter layer collection and count complete frames, layers and native coverage')
-    parser.add_argument('--report',type=Path,required=True);args=parser.parse_args()
+    parser.add_argument('--report',type=Path,required=True);args=parser.parse_args(argv)
+    if args.reuse_foundation and (args.static_batch or q.SYSTEM!='windows'):
+        parser.error('--reuse-foundation requires the standard Windows executor')
     if args.report.exists():parser.error('Preserve the existing receipt; choose another --report')
     cases=[]
     for path in expand_logs(args.logs):
@@ -267,6 +273,8 @@ def main():
         cases.append((path,capture,cycles))
     r={'passed':False,'scope':'Reset plus exact captured CMOS and legal input timeline. '+('Full pinned Original state/raster/audio comparison per case.'if args.original else'Native discovery only; no Original/finisher qualification.'),'cases':[]}
     diagnostic_paths=DIAGNOSTIC_PATHS
+    if args.reuse_foundation:
+        diagnostic_paths+=('tools/quality/replay_check.py','tools/quality/cpp_build.py','tools/quality/run.py')
     r['diagnostic_inputs']={p:q.sha(q.ROOT/p)for p in diagnostic_paths}
     try:
         with q.scratch_tree()as(scratch,cleanup):
@@ -282,6 +290,11 @@ def main():
                 r['static_batch'] = {}
                 batch_sources = static_batch.prepare(scratch, q.ROOT/'roms/mk2', r['static_batch'])
                 build = static_batch.compile_candidate(scratch, batch_sources, exe, env, replay_source=source)
+            elif args.reuse_foundation:
+                from tools.quality import replay_check
+                sources=[source,*[q.ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp']]
+                build=replay_check.build_foundation(sources,exe,scratch,env,30)
+                r['foundation_replay_sha256']=q.sha(exe) if build['passed'] else None
             else:
                 build=q.command([q.DEFAULT_CC,*package.FLAGS,'-static',source,
                     *[q.ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp'],
@@ -292,22 +305,23 @@ def main():
             negative=q.command([exe,scratch/'missing-roms','--smoke'],scratch,cwd=q.ROOT,env=env)
             r['incomplete_arguments']=q.compact(negative)
             assert not negative['passed'] and 'Replay harness requires validated timeline/CMOS/hash' in negative['stdout']
-            for path,capture,cycles in cases:
-                wall_seconds=execution_wall_seconds(cycles)
+            def execute(case):
+                path,capture,cycles=case
+                wall_seconds=30 if args.reuse_foundation else execution_wall_seconds(cycles)
                 assert q.sha(path)==capture['source_sha256'],'Input capture changed during discovery'
-                timeline=scratch/'inputs.txt';timeline.write_text(''.join(f'{tick} {value}\n'for tick,value in capture['inputs']))
-                cmos=scratch/'initial-cmos.bin';cmos.write_bytes(capture['cmos'])
                 with q.scratch_tree()as(case_scratch,case_cleanup):
+                    case_env=dict(env,TEMP=str(case_scratch),TMP=str(case_scratch))
+                    timeline=case_scratch/'inputs.txt';timeline.write_text(''.join(f'{tick} {value}\n'for tick,value in capture['inputs']))
+                    cmos=case_scratch/'initial-cmos.bin';cmos.write_bytes(capture['cmos'])
                     output=case_scratch/'native';output.mkdir()
                     frame_list=''.join(f'{n}\n'for n in capture.get('snapshot_frames',[]))
                     (output/'sample-frames.txt').write_text(frame_list)
                     result=q.command([exe,q.ROOT/'roms/mk2','--smoke',str(cycles),'replay',output if args.original or args.roundtrip else '',
-                                      '2000000',timeline,cmos,capture['cmos_sha256']],case_scratch,cwd=q.ROOT,env=env,timeout=wall_seconds,output_limit=MAX_CAPTURE_BYTES)
+                                      '2000000',timeline,cmos,capture['cmos_sha256']],case_scratch,cwd=q.ROOT,env=case_env,timeout=wall_seconds,output_limit=MAX_CAPTURE_BYTES)
                     row={'log_sha256':capture['source_sha256'],'requested_cycles':cycles,'input_transitions':len(capture['inputs']),
                          'snapshot_frames_requested':capture['snapshot_frames'],
                          'initial_cmos_sha256':capture['cmos_sha256'],'host_wall_limit_seconds':wall_seconds,'execution':compact_execution(result),'cleanup':case_cleanup}
                     if 'recipe'in capture:row.update(recipe=capture['recipe'],reference_visual_acceptance=capture['reference_visual_acceptance'],recipe_end_frame=capture['recipe_end_frame'])
-                    r['cases'].append(row)
                     if result['passed']:
                         if result['discarded_output_bytes']:raise ValueError('Replay stdout capture was truncated')
                         row['native']=json.loads(next(line for line in result['stdout'].splitlines()if line.startswith('{')))
@@ -321,7 +335,7 @@ def main():
                             observed_cmos=case_scratch/'captured-initial-cmos.bin';observed_cmos.write_bytes(observed['cmos'])
                             again=case_scratch/'roundtrip';again.mkdir()
                             (again/'sample-frames.txt').write_text(frame_list)
-                            second=q.command([exe,q.ROOT/'roms/mk2','--smoke',str(cycles),'replay',again,'2000000',timeline,observed_cmos,observed['cmos_sha256']],case_scratch,cwd=q.ROOT,env=env,timeout=wall_seconds,output_limit=MAX_CAPTURE_BYTES)
+                            second=q.command([exe,q.ROOT/'roms/mk2','--smoke',str(cycles),'replay',again,'2000000',timeline,observed_cmos,observed['cmos_sha256']],case_scratch,cwd=q.ROOT,env=case_env,timeout=wall_seconds,output_limit=MAX_CAPTURE_BYTES)
                             trip={'passed':False,'execution':compact_execution(second),'captured_transitions':len(observed['inputs']),
                                   'captured_cmos_equal':observed['cmos']==capture['cmos']};row['roundtrip']=trip
                             if second['passed']:
@@ -342,7 +356,7 @@ def main():
                                 trip['comparison_seconds'] = time.perf_counter()-comparison_started
                         if args.original:
                             from tools.mk2 import replay_reference
-                            try:row['original']=replay_reference.compare(case_scratch/'original',capture,row['native'],output,env,wall_seconds=wall_seconds)
+                            try:row['original']=replay_reference.compare(case_scratch/'original',capture,row['native'],output,case_env,wall_seconds=wall_seconds)
                             except Exception as error:row['original']={'passed':False,'error':repr(error)}
                     else:
                         row['first_frontier']=describe_failure(result['stdout'])
@@ -352,6 +366,11 @@ def main():
                                 rows,proof=__import__('tools.mk2.offline_decode',fromlist=['decode']).decode(emitter.load_program(q.ROOT/'roms/mk2'),[pc])
                                 row['first_frontier'].update(authenticated_instruction=rows[pc],decoder=proof)
                             except ValueError as error:row['first_frontier']['decoder_error']=str(error)
+                if case_cleanup['exists_after']:raise RuntimeError('Replay scratch retained')
+                return row
+            r['cases']=q.in_parallel([(1536<<20,lambda case=case:execute(case)) for case in cases])
+            if args.reuse_foundation:
+                assert r['foundation_replay_sha256']==q.sha(exe),'Replay executable changed during comparison'
             assert identity==package.identities(scratch,env),'Source changed during replay discovery'
             if args.static_batch:
                 assert r['static_batch']['native_compile_contract']==static_batch.native_compile_contract(),'Native compiler or build recipe changed'

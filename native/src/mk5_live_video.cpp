@@ -340,7 +340,7 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
         }
     }
 }
-void Mk5LiveVideo::Update(){if(pending && irq.elapsed_quanta()*10>=due){pending=false;regs[1]&=0x7fff;irq.SetExternalLine(0,true);completions.push_back(due);}}
+void Mk5LiveVideo::Update(){if(pending && irq.Reached(irq.elapsed_quanta()*10,due,160)){pending=false;regs[1]&=0x7fff;irq.SetExternalLine(0,true);completions.push_back(due);}}
 uint16_t Mk5LiveVideo::Read(unsigned offset)const{return regs.at(offset==0?1:offset);}
 // Which picture a page's monks and host have. The arcade's walk and the wide one both tell it: with the fight at an end of the
 // Throne Room the host sits in the margin, where only the wide walk draws him.
@@ -350,13 +350,15 @@ void Mk5LiveVideo::Crowd(unsigned page,uint32_t source,uint32_t palette){
     const uint32_t turn=source-kHost;const auto clap=std::find(kHostClaps.begin(),kHostClaps.end(),source);
     if(clap!=kHostClaps.end())hosts[page]=int8_t(13+(clap-kHostClaps.begin()));else if(turn<7*kHostStep&&turn%kHostStep==0)hosts[page]=int8_t(6+turn/kHostStep);
 }
-void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
+void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus_cycle){
     unsigned index=offset;if(offset==12 || offset==13)index=(regs[15]&32)?offset:offset+4;
     if(index!=1 || !(value&0x8000)){regs.at(index)=value;if(index==1)irq.SetExternalLine(0,false);return;}
     auto r=regs;r[1]=value;
     DmaShape d;
     if(!Shape(r,gfx,d) || pending)throw std::runtime_error("MK5 DMA unsupported mode/source/overlap frontier");
-    regs=r;irq.SetExternalLine(0,false);uint64_t now=irq.elapsed_quanta()*10;due=now+41ULL*((d.width*256)/d.xstep)*((d.height*256)/d.ystep);pending=true;commands.push_back({pc,now,due,r});
+    regs=r;irq.SetExternalLine(0,false);
+    const uint64_t now=irq.elapsed_quanta()*10+(irq.FromReset()?160ULL*bus_cycle:0);
+    due=now+41ULL*((d.width*256)/d.xstep)*((d.height*256)/d.ystep);pending=true;commands.push_back({pc,now,due,r});
     const auto caller=ObjectDrawReturn(pc);
     const auto owner=FighterOwner(caller,r[8]);
     if(secrets && owner && d.bpp==6 && !d.fill){
@@ -705,32 +707,46 @@ void Mk5LiveVideo::CpuWrite(uint32_t bit,unsigned width,uint32_t value,bool draw
     fighters.ClearWith(first,width/8,[this,first](size_t x){return uint16_t(m.vram[first+x]&0x7fff);});
 }
 uint32_t Mk5LiveVideo::ShiftLoad(uint32_t bit){if(shadow_active)throw std::runtime_error("MK5 shift register load in the widescreen shadow pass");size_t index=bit>>3;if(index+1024>m.vram.size())throw std::runtime_error("MK5 shiftreg range");std::copy_n(m.vram.begin()+index,1024,di.shiftreg.begin());++shift_loads;return di.shiftreg[0];}
-uint32_t Mk5LiveVideo::FillXY(ResetTrace& s){
-    if(shadow_active)throw std::runtime_error("MK5 FILL XY in the widescreen shadow pass");
-    const auto& io=irq.io();
-    uint32_t base=s.b[4]&~7u; // Pinned FILL aligns daddr to PSIZE8; B4 stays live.
-    // Whole-instruction budget, DINT path. No host CPU-cycle slice or scanout.
-    if(!(io[8]&0x800) || (io[11]!=0 && io[11]!=0x2c) || io[20]!=0x12 || io[21]!=8 || s.b[2]!=0 || s.b[3]!=0x2000 || s.b[7]!=0x007f0001 || (base!=0 && base!=0x100000) || (s.status&0x02200000)!=0)
-        throw std::runtime_error("MK5 FILL XY unsupported live graphics state");
-    const bool scenery=!backdrop.empty() && IsBackdropMode();
-    s.status|=0x02000000;for(unsigned y=0;y<127;++y){
-        size_t index=(base+y*s.b[3])>>3;
-        std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
-        if(wide.book.On())std::fill_n(wide.book.vram.begin()+index,di.shiftreg.size(),mk5draw::kClear);
-        wide.Mirror(m.vram,index,di.shiftreg.size());wide.MarkCleared(index);
-        if(wide.Enabled() && !backdrop.empty()){wide_scene.resize(wide.pens.size());const auto from=wide.pens.begin()+(index>>9)*mk5wide::kLayerWidth;
-            std::copy_n(from,(di.shiftreg.size()>>9)*mk5wide::kLayerWidth,wide_scene.begin()+(from-wide.pens.begin()));}
-        if(!blood_layer.empty())std::fill_n(blood_layer.begin()+index,di.shiftreg.size(),0);
-        if(!backdrop.empty()){
-            std::transform(di.shiftreg.begin(),di.shiftreg.end(),backdrop.begin()+index,
-                           [scenery](uint16_t pixel){
-                               // The original page clear uses the live backdrop pen, 0x003f.
-                               const auto pen=uint16_t(pixel&~backdrop_owner);
-                               return uint16_t(pen|(scenery && pen==0x003f?backdrop_owner:0));
-                           });
-            fighters.ClearWith(index,di.shiftreg.size(),[this,index](size_t x){return backdrop[index+x];});
-        }
-        ++shift_stores;
+void Mk5LiveVideo::ShiftStore(uint32_t bit){
+    if(shadow_active)throw std::runtime_error("MK5 shift register store in the widescreen shadow pass");
+    const size_t index=bit>>3,count=di.shiftreg.size();
+    if(index+count>m.vram.size())throw std::runtime_error("MK5 shiftreg range");
+    std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
+    if(!blood_layer.empty())std::fill_n(blood_layer.begin()+index,count,0);
+    if(!backdrop.empty())std::transform(di.shiftreg.begin(),di.shiftreg.end(),backdrop.begin()+index,
+                                       [](uint16_t pixel){return uint16_t(pixel&~backdrop_owner);});
+    fighters.ClearWith(index,count,[this,index](size_t x){return uint16_t(m.vram[index+x]&0x7fff);});
+    for(size_t i=index;i<index+count;++i){
+        wide.VramAuthor(i,mk5draw::kCpu);
+        wide.Mirror(m.vram,i,1);
     }
-    s.status&=~uint32_t(0x02000000);s.b[2]+=0x007f0000;return (io[11]&0x20)?516:262;
+    ++shift_stores;
+}
+uint32_t Mk5LiveVideo::FillBudget(uint32_t cycles)const{
+    if(!pending)return cycles;
+    const uint64_t now=irq.elapsed_quanta()/16;
+    if(due/160<=now)throw std::logic_error("MK5 FILL before DMA update");
+    return uint32_t(std::min<uint64_t>(cycles,due/160-now));
+}
+void Mk5LiveVideo::FillShiftRow(uint32_t bit){
+    if(shadow_active)throw std::runtime_error("MK5 FILL XY in the widescreen shadow pass");
+    const size_t index=bit>>3;
+    if(index+di.shiftreg.size()>m.vram.size())throw std::runtime_error("MK5 shiftreg range");
+    const bool scenery=!backdrop.empty() && IsBackdropMode();
+    std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
+    if(wide.book.On())std::fill_n(wide.book.vram.begin()+index,di.shiftreg.size(),mk5draw::kClear);
+    wide.Mirror(m.vram,index,di.shiftreg.size());wide.MarkCleared(index);
+    if(wide.Enabled() && !backdrop.empty()){wide_scene.resize(wide.pens.size());const auto from=wide.pens.begin()+(index>>9)*mk5wide::kLayerWidth;
+        std::copy_n(from,(di.shiftreg.size()>>9)*mk5wide::kLayerWidth,wide_scene.begin()+(from-wide.pens.begin()));}
+    if(!blood_layer.empty())std::fill_n(blood_layer.begin()+index,di.shiftreg.size(),0);
+    if(!backdrop.empty()){
+        std::transform(di.shiftreg.begin(),di.shiftreg.end(),backdrop.begin()+index,
+                       [scenery](uint16_t pixel){
+                           // The original page clear uses the live backdrop pen, 0x003f.
+                           const auto pen=uint16_t(pixel&~backdrop_owner);
+                           return uint16_t(pen|(scenery && pen==0x003f?backdrop_owner:0));
+                       });
+        fighters.ClearWith(index,di.shiftreg.size(),[this,index](size_t x){return backdrop[index+x];});
+    }
+    ++shift_stores;
 }

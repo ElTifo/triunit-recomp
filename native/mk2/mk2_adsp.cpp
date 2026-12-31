@@ -512,8 +512,17 @@ void AdspBoot::EnterIrq2() {
         ((pc_sp==2 && !loop_sp && !cntr_sp && matches(0x08d0,11)) ||
          (pc_sp==3 && loop_sp==1 && cntr_sp==1 && pc_stack_[2]==0x09fa &&
           loops_[0].start==0x09fa && loops_[0].end==0x09ff && matches(0x09fa,6)));
+    // IRQ2 returns observed during the sound diagnostic (tools/oracle/mk2_service.py).
+    static constexpr const char* diagnostic_counters[]={
+        "a6a8b3daeade6db875b68f4168447b37c263575ff73d6c2274b95642bd3b98d7",
+        "26a0d3e31840d1681a910566a0631ede903e693312484562e064bc77d3c3cc76",
+        "7e09235c9bed51af9d71a2d555652b33f0990e195954152d7adecaa60cf7ebbe",
+        "3e8f52c0c3b574118cf4adf4144eb9838f447ef96135e8117adfa3453ee73d4e"};
+    const bool diagnostic=service_firmware && mstat==10 && matches(0xd5,13) && pc_sp==1 &&
+        pc_stack_[0]==0xd5 && loop_sp==1 && cntr_sp==1 && loops_[0].start==0xd5 && loops_[0].end==0xe1 &&
+        DigestIn(WordsDigest({pc,cntr}),diagnostic_counters);
     const bool service_context=rom_.size()==6*0x80000 && pm[4]==FirmwareWord(4) &&
-        pm[0x394]==FirmwareWord(0x394) && pm[0x3e7]==FirmwareWord(0x3e7) && (idle || scale_loop || mixer);
+        pm[0x394]==FirmwareWord(0x394) && pm[0x3e7]==FirmwareWord(0x3e7) && (idle || scale_loop || mixer || diagnostic);
     const bool qualified_context=service_firmware ? service_context && imask==0x20 :
         ((boot_context || firmware_context) && imask==0x20) || checksum_context;
     if (!qualified_context || icntl || stat_sp || pc_sp >= 16)

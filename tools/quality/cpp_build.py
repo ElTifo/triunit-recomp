@@ -224,7 +224,7 @@ def cached_compile(command, tool, args, cwd, deadline):
 
 def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None,
           timeout=240, workers=None, use_cache=None, cache_directory=CACHE_DIRECTORY,
-          compile_from_scratch=False):
+          compile_from_scratch=False, unicode_sources=()):
     """Compile separately, preserve source/link order, and always remove test objects."""
     # includes generated on this machine (generated/<game>/<sha>/), when a source names one
     from tools.setup.paths import generated_flags, generated_sources
@@ -241,6 +241,9 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
     if not executable.is_relative_to(scratch):
         raise ValueError('Build output must stay in the owned temporary directory')
     sources = [Path(p).absolute() for p in sources]
+    unicode_sources = {Path(p).absolute() for p in unicode_sources}
+    if not unicode_sources.issubset(sources):
+        raise ValueError('Unicode compilation requested for an unknown source')
     if len(set(sources)) != len(sources):
         raise ValueError('Duplicate compilation source')
     tool = ccache_tool() or (CCACHE if q.SYSTEM == 'windows' else None)   # the pinned ccache is a Windows program
@@ -341,7 +344,8 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                     return {'passed': False, 'skipped': True, 'source': str(source), 'stdout': ''}, output
                 # Relative filenames give regenerated units stable preprocessor paths.
                 local = compile_from_scratch and source.parent == scratch
-                args = [compiler, *flags, '-c', source.name if local else source, '-o', output]
+                extra = ['-municode'] if source in unicode_sources else []
+                args = [compiler, *flags, *extra, '-c', source.name if local else source, '-o', output]
                 with memory(max(UNIT_MEMORY, int(weights[number] * BYTES_MEMORY))):
                     if stop:
                         return {'passed': False, 'skipped': True, 'source': str(source), 'stdout': ''}, output

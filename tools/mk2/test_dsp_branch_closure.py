@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 ROOT = Path(__file__).resolve().parents[2]
-from tools.mk2 import oracle_digest
+from tools.mk2 import coverage, generate_adsp, oracle_digest
 MANIFEST = Path(__file__).with_name('dsp_branch_closure.json')
 
 
@@ -76,6 +76,39 @@ class DspBranchClosureTests(unittest.TestCase):
         self.assertFalse(missing_edges(mapped), missing_edges(mapped))
         for pc in self.manifest['pcs']:
             self.assertEqual(mapped.get(int(pc, 16)), word(self.data, int(pc, 16)), pc)
+
+    def test_boot_and_command_closures_match_u2(self):
+        source = generate_adsp.generate(self.data)
+        self.assertEqual(source, self.source)
+        seed = generate_adsp.generate_seed(self.data)
+        lines = source.splitlines()
+        variants = {(bank, pc): (op, line) for pc, bank, _, line, op in coverage.dsp_entries(source, self.data)}
+        initial = {(bank, pc) for pc, bank, *_ in coverage.dsp_entries(seed, self.data)}
+        self.assertTrue(initial <= variants.keys())
+        self.assertEqual(len(variants) - len(initial), 170)
+        # Boot branches cross the old frontier at 007e and 009a. Low PM dispatches
+        # through I4 at 01d5, whose bounded command table is checked in dsp_sources.
+        for bank, base, roots, count in (
+                ('boot', 0, [0x7e, 0x9a], 155), ('low', 0x1000, range(0x310, 0x320), 15)):
+            expected = set()
+            pending = list(roots)
+            while pending:
+                pc = pending.pop()
+                if pc in expected:
+                    continue
+                at = base + 4*pc
+                op = int.from_bytes(self.data[at:at+3], 'big')
+                actual, line = variants[bank, pc]
+                self.assertEqual(actual, op, (bank, pc))
+                if (bank, pc) not in initial:
+                    expected.add(pc)
+                    self.assertIn(f'CheckOpcode(0x{op:06x}); Advance();', lines[line-1])
+                    if 0x18 <= op >> 16 <= 0x1f:
+                        self.assertIn(f'pc = 0x{(op >> 4) & 0x3fff:04x};', lines[line-1])
+                        self.assertEqual('PushPc();' in lines[line-1], op >> 16 >= 0x1c)
+                pending.extend(target for target in successors(pc, op) if (bank, target) not in initial)
+            self.assertEqual(len(expected), count)
+            self.assertEqual(expected, {pc for image, pc in variants.keys() - initial if image == bank})
 
     def test_missing_crash_word_and_late_variant_are_detected(self):
         mapped = mapped_words(self.data, self.source)

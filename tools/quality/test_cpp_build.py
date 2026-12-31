@@ -42,13 +42,13 @@ class CppBuildTests(unittest.TestCase):
         self.owner.__exit__(None, None, None)
         self.assertFalse(self.cleanup['exists_after'])
 
-    def build(self, *, name='result', flags=None, cached=False, timeout=60, workers=2):
+    def build(self, *, name='result', flags=None, cached=False, timeout=60, workers=2, unicode_sources=()):
         if cached and q.SYSTEM != 'windows' and builder.ccache_tool() is None:
             self.skipTest('no ccache on this machine (Linux/macOS: the one on PATH)')
         executable = self.scratch / (name + '.exe')
         result = builder.build(q.DEFAULT_CC, self.flags if flags is None else flags,
             [self.main, self.other], [], executable, self.scratch, env=self.env,
-            timeout=timeout, workers=workers, use_cache=cached, cache_directory=self.cache)
+            timeout=timeout, workers=workers, use_cache=cached, cache_directory=self.cache, unicode_sources=unicode_sources)
         return result, executable
 
     def output(self, executable):
@@ -79,6 +79,20 @@ class CppBuildTests(unittest.TestCase):
         self.assertEqual(len(result['build_units']), 2)
         self.assertFalse(result['object_cleanup']['exists_after'])
         self.assertFalse(list(self.scratch.rglob('*.o')))
+
+    @unittest.skipUnless(q.SYSTEM=='windows','MinGW Unicode compile flag')
+    def test_unicode_flag_is_scoped_to_the_selected_unit_and_cache_key(self):
+        self.main.write_text('#ifdef UNICODE\n#error unexpected UNICODE\n#endif\n'+self.main.read_text())
+        self.other.write_text('#ifdef UNICODE\nint value(){return 3;}\n#else\nint value(){return 2;}\n#endif\n')
+        plain,a=self.build(name='plain',cached=True)
+        self.assertTrue(plain['passed'],plain['stdout'])
+        self.assertEqual(self.output(a),'42')
+        changed,b=self.build(name='unicode',cached=True,unicode_sources=[self.other])
+        self.assertTrue(changed['passed'],changed['stdout'])
+        self.assertEqual(self.output(b),'43')
+        self.assertEqual(changed['compiler_cache']['hits'],1)
+        with self.assertRaises(ValueError):
+            self.build(unicode_sources=[self.header])
 
     def test_warm_cache_reuses_real_objects_without_retaining_test_objects(self):
         first, a = self.build(name='first', cached=True)
