@@ -139,8 +139,18 @@ void writePreferences(const fs::path& path,const std::string& bytes){
    created=true;
    DWORD written=0;
    if(!WriteFile(file.h,bytes.data(),DWORD(bytes.size()),&written,nullptr)||written!=bytes.size()||!FlushFileBuffers(file.h))throw std::runtime_error("write config");}
-  unlinked(path);unlinked(temporary);
-  if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("replace config Win32 "+std::to_string(GetLastError()));
+  for(unsigned attempt=0;;++attempt){
+   unlinked(path);unlinked(temporary);
+   if(MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))break;
+   const auto error=GetLastError();
+#ifdef _WIN32
+   // As with CMOS, tolerate brief contention during consecutive saves.
+   if(attempt<9&&(error==ERROR_ACCESS_DENIED||error==ERROR_SHARING_VIOLATION||error==ERROR_LOCK_VIOLATION)){
+    Sleep(10);continue;
+   }
+#endif
+   throw std::runtime_error("replace config Win32 "+std::to_string(error));
+  }
  }catch(...){
   if(created){try{unlinked(temporary);DeleteFileW(temporary.c_str());}catch(...){}}
   throw;
