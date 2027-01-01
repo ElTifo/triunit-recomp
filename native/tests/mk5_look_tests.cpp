@@ -116,6 +116,33 @@ int main(int argc, char** argv) try {
     const auto program = LoadMk5Program(argv[1]);
     const auto graphics = LoadMk5GlyphBank(argv[1]);
     {
+        Rig page(program,graphics,true,0);
+        page.Hold(25,mk5select::kStone); page.Hold(26,0xffe96ea0);
+        page.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        page.Present();
+        negative(!page.screen->panels,"panels: ranking stone alone is not a profile");
+        for(bool ending:{false,true})for(unsigned i=0;i<(ending?14u:7u);++i){
+            const uint32_t entry=(ending?0xffde9080:0xffdeac10)+32*i;
+            const uint32_t photo=page.Rom(entry) | uint32_t(page.Rom(entry+16))<<16;
+            const uint32_t first=photo+64;
+            const unsigned w=page.Rom(photo),h=page.Rom(photo+16);
+            check(ending? ((w==130 && h==98) || ((w==98 || w==100) && (h==129 || h==130))) :
+                  (w==108 && h==81),"panels: original portrait and landscape sizes");
+            auto* row=&page.memory.vram[(kTop+10)*512+kLeft];
+            std::fill_n(row,kWidth,0x1909);
+            for(unsigned j=0;j<4;++j){
+                const unsigned at=first+0x410*j;
+                check(j==3? (page.Rom(at)>0 && page.Rom(at)<=64) : page.Rom(at)==64,"panels: photo palette length");
+                page.Hold(j+1,at); row[4+j]=uint16_t(((j+1)<<8)|3);
+            }
+            row[12]=14; row[13]=15;
+            page.Present();
+            const auto& f=page.screen->panels;
+            check(f && f.story && !f.tower && page.At(3,10)==(ending?mk5panels::kReflections[i/2]:mk5panels::kBronze),"panels: reflection follows the page");
+            for(unsigned j:{4,5,6,7,12,13})check(page.At(j,10)==expand(page.memory.palette[row[j]]),"panels: keep every photo bank, letter and shadow");
+        }
+    }
+    {
         Rig v(program,graphics,true,0,true);
         v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=7;
         v.Hold(25,mk5select::kStone); v.Hold(26,0xffe96ea0);

@@ -68,12 +68,15 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.52.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.52.0), the latest release**
+**[v0.53.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.53.0), the latest release**
 
-In **MK1 Remastered**, the palace has new lighting and guards across the
-widescreen view. The secret fighters now face a darker version of themselves
-in mirror matches. RecompLauncher can flag an unsupported ROM folder during
-setup and detect when all the games in that folder have finished building.
+In **MK1 Remastered**, the tower, versus screen, biographies and endings share
+the character select screen's stone finish. Thin bronze edges frame the original
+photos, with a different highlight for each fighter's ending.
+
+The standalone launcher can now [install stable updates](#update-a-standalone-release)
+on Windows, Linux and macOS. If you have v0.52.0 or earlier, install this release
+manually once to enable the updater.
 
 Choose **Update** on the Build page for each game you already have installed.
 
@@ -81,6 +84,7 @@ Choose **Update** on the Build page for each game you already have installed.
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.52.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.52.0) | Palace lighting, widescreen guards and secret fighter mirror matches in MK1 Remastered. Improved setup detection in RecompLauncher. |
 | [**v0.51.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1) | Both playable secret characters keep their costume colors in all three Test Your Might challenges. |
 | [**v0.51.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0) | Two playable secret characters in MK1 Remastered, portable Windows setup, direct launch, widescreen with arcade arenas and custom music tools. |
 | [**v0.50.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0) | Improved facial detail and arena lighting in all three Remastered games, with thunder timed to lightning. |
