@@ -9,6 +9,7 @@
 #include "mk5_art.hpp"
 #include "mk5_storm.hpp"
 #include "mk5_hud_pens.hpp"
+#include "mk5_panels.hpp"
 #include <filesystem>
 class Mk5LiveVideo;
 // RGB is sampled from live VRAM/palette at each raster edge, before DPYADR
@@ -34,6 +35,7 @@ class Mk5Scanout {
     // emissive pen; the last whole frame's (empty: none). Presentation only, not in a save state: a load shows none until a frame ends.
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look23::HudFrame hud;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
+    mk5panels::Frame panels;   // uses art_work while no stage is shown
     bool look_read=false,look_kept=false;uint64_t look_seen=UINT64_MAX;   // look_seen: the frame whose blood and people were read, at its first line: an undone one (F6) reads its look again halfway down
    
     uint8_t look_arena=0;uint16_t look_sky=0;

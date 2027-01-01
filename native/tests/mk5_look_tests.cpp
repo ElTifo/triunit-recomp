@@ -35,10 +35,11 @@ struct Rig {
         const unsigned count = std::min(unsigned(Rom(palette)), 256u);
         for (unsigned k = 0; k < count; ++k) memory.palette[slot * 256 + k] = Rom(palette + 16 + 16 * k);
     }
-    Rig(const VerifiedMk5Program& p, const VerifiedMk5GlyphBank& g, bool remastered, uint32_t key) : program(p) {
+    Rig(const VerifiedMk5Program& p, const VerifiedMk5GlyphBank& g, bool remastered, uint32_t key, bool wide=false) : program(p) {
         cpu.a[15] = 0x01000200;
         auto& io = epoch.io;
         io[1] = 0; io[2] = io[3] = kWidth / 2; io[5] = 0; io[6] = uint16_t(kRows); io[7] = 288; io[8] = 0xe400; io[27] = kLeft / 2;
+        if(wide){io[2]=io[3]=mk5wide::kVisible/2; io[27]=mk5wide::kMargin/2;}
         epoch.quanta_to_next_scanline = 1;
         irq = std::make_unique<Mk5IrqController>(p, cpu, memory, epoch);
         if (remastered) video = std::make_unique<Mk5LiveVideo>(g, cpu, memory, *irq, di, &p);
@@ -114,6 +115,45 @@ int main(int argc, char** argv) try {
     }
     const auto program = LoadMk5Program(argv[1]);
     const auto graphics = LoadMk5GlyphBank(argv[1]);
+    {
+        Rig v(program,graphics,true,0,true);
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=7;
+        v.Hold(25,mk5select::kStone); v.Hold(26,0xffe96ea0);
+        std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);
+        v.video->EnableWide(program.bytes); v.video->wide.page_soft.fill(true);
+        v.screen->EnableWidePresentation(*v.video); v.Present();
+        const auto& wide=v.screen->wide_presentation();
+        const auto& center=v.screen->pixels();
+        bool same=true;
+        for(unsigned y=0;y<kRows;++y){
+            const auto* row=wide.data()+y*mk5wide::kLayerWidth;
+            const auto* src=center.data()+y*mk5wide::kVisible;
+            same &= std::equal(src,src+400,row+67) && row[0]==src[66] && row[533]==src[333];
+        }
+        check(same,"panels: wide tower extends stone without moving the arcade columns");
+    }
+    for(bool tower:{true,false}){
+        Rig v(program,graphics,true,0),original(program,graphics,false,0);
+        for(auto* a:{&v,&original}){
+            a->memory.ram[(mk5widescreen::kMode-0x01000000)/16]=7;
+            a->Hold(25,tower?mk5select::kStone:0xffe969f0);
+            a->Hold(26,tower?0xffe96ea0:0xffe95fb0);
+            a->Hold(2,mk5select::kFacts[0].palette); a->Hold(3,0xffe96930);
+            auto* row=&a->memory.vram[(kTop+10)*512+kLeft];
+            std::fill_n(row,kWidth,0x1909);
+            row[4]=0x0205; row[9]=0x0303; row[15]=tower?2:11;
+            a->Present();
+        }
+        check(v.At(4,10)==original.At(4,10) && v.At(9,10)==original.At(9,10),"panels: photo and red emblem untouched");
+        check(v.At(3,10)!=v.At(2,10) && v.At(5,10)!=v.At(3,10) && original.At(2,10)==original.At(3,10),"panels: bronze outside only, light from left");
+        if(tower){   // the font's pen 2 starts red, then the tower uses blue (fcr 450)
+            check(v.At(15,10)==original.At(15,10) && (v.At(15,10)>>16)>0,"panels: keep red on the same pen");
+            for(auto* a:{&v,&original}){a->memory.palette[2]=31; a->Present();}
+        }
+        check(v.At(15,10)>original.At(15,10) && (v.At(15,10)&255)==(original.At(15,10)&255),"panels: brighter blue");
+        std::fill(v.memory.palette.begin(),v.memory.palette.end(),0); v.Present();
+        check(!v.At(3,10) && !v.At(15,10),"panels: black stays black");
+    }
     for(uint16_t dsw:{0xffff,0xfffe}){
         Mk5MemoryBuffers memory; ResetTrace cpu{};
         cpu.a[15]=0x01000200;

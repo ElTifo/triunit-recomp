@@ -60,6 +60,7 @@ void Mk5Scanout::ReadLook(unsigned page){
     // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
     look_kept=!look_kept&&last_art&&!art;
     if(look_kept){hud=last_hud;emit=last_emit;art=last_art;}
+    panels=art?mk5panels::Frame{}:mk5panels::Read(mode,pointer,rom,ram);
     if(thunder){
         storm.Frame(frames_,unsigned(art.arena),mode==2 && art.arena==mk5look::Arena::pit && art.gpu);
         if(art.arena==mk5look::Arena::pit)art.pit_flash=uint32_t(storm.last);
@@ -115,11 +116,22 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                         covered && !fighter_complete.backdrop.empty()?fighter_complete.backdrop.data():nullptr,art_complete.data(),width_,height_,art_done.cam+int(kWideWidth-width_)/2,covered?fighter_complete.covered.data():nullptr},art_cache);
                     Bleed(0);fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
+            if(panels && art_work.size()==complete.size()){
+                auto& f=fighter_complete;
+                mk5panels::Finish(panels,art_work,width_,height_,complete,f.serial?f.underlay.data():nullptr,
+                    backdrop_complete.empty()?nullptr:backdrop_complete.data(),f.serial && !f.backdrop.empty()?f.backdrop.data():nullptr);
+            }
             if(!select.now)select_done={};
             else{const auto cell=select_done.cell;select_done=select.now;std::copy_n(cell.begin(),mk5select::kMedal,select_done.cell.begin());if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
             if(wide_video){
                 if(wide_soft_work&&!art_done.gpu&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins); a painted stage has its own
-                    mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
+                    mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){
+                        if(panels && panels.tower && width_==mk5wide::kVisible){
+                            const unsigned x=unsigned(i%kWideWidth),left=mk5wide::kWideMargin;
+                            const size_t from=(i/kWideWidth)*width_+(x<left?left-1-x:width_-1-(x-left-width_));
+                            if((x<left || x>=left+width_) && art_work[from]==mk5panels::Wall)wide_work[i]=complete[from];
+                        }
+                        if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
                         if(!wide_emit_work.empty())wide_emit_work[i]=0;
                         if(draw_sampler.valid)draw_sampler.Generated(i);});
                 }
@@ -149,7 +161,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){return expand_rgb(wet(pen,memory.palette.data()));};
     if((emit||hud)&&!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
-    if(art)art_work.resize(work.size());else art_work.clear();   // every pixel of every line written below
+    if(art || panels)art_work.resize(work.size());else art_work.clear();   // every pixel of every line written below
     const bool marks=emit||hud_line;   // off it every byte stays the 0 the frame starts with
     for(unsigned x=0;x<width_;++x){
         const auto index=row+((col+x)&511);
@@ -189,6 +201,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                 under_kind=art.Of(b&0x7fff);shown_kind=mk5art::kAir;}}
         art_work[rows_*width_+x]=uint8_t(shown_kind|under_kind<<4);
     }
+    if(panels)for(unsigned x=0;x<width_;++x)
+        art_work[rows_*width_+x]=enabled?panels.Of(memory.vram[row+((col+x)&511)]):mk5panels::Keep;
     if(presentation && presentation->FighterVideo().enabled()){
         const auto start=rows_*width_;
         fighter_work.Line(presentation->FighterVideo(),rows_,row,col,work.data()+start,

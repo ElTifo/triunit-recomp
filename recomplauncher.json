@@ -20,7 +20,7 @@
     "program": ["triunit.exe", "triunit"],
     "args": ["--prepare", "--roms", "{input:game}"],
     "label": "Checking your ROM files, then generating and compiling each game on this PC",
-    "done": ["{install}/generated/triunit-61.ready"],
+    "done": ["{install}/generated/triunit-62.ready"],
     "options": [
       {
         "id": "own_roms",
