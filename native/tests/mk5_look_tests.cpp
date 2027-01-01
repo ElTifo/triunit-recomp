@@ -307,6 +307,20 @@ int main(int argc, char** argv) try {
             if (k == 1) for (unsigned i = 0; i < 9; ++i) check(inked(a, 4 + 388 * (i % 4), 1324 + 188 * (i / 4), 380, 180) > 40, "stage art: the monks");
             if (k == 1) for (unsigned i = 0; i < 6; ++i) check(inked(a, 4 + 312 * (i % 5), 1888 + 472 * (i / 5), 304, 468) > 40, "stage art: the turns of the Courtyard's host");
             if (k == 2) check(inked(a, 4, 4, 760, 1016) > 40 && inked(a, 196, 1028, 328, 416) > 10, "stage art: the gate, the robed guard");
+            if (k == 2) {
+                mk5art::Frame frame;
+                frame.arena = mk5look::Arena::palace;
+                check(frame.Named(0xffe860f0) == mk5art::kSolid, "stage art: arcade guards remain on the unpainted stage");
+                frame.gpu = true;
+                check(frame.Named(0xffe860f0) == mk5art::kFront && frame.Booked(0xffe860f0, 1) == mk5art::kFront,
+                      "stage art: replace both regular and wide-margin guard palettes");
+                const auto guard = [&](unsigned x, unsigned y, unsigned w, unsigned h) {
+                    return inked(a, 196 + 4*x, 1028 + 4*y, 4*w, 4*h);
+                };
+                check(guard(2, 41, 1, 2) > 50 && guard(5, 42, 2, 5) > 80, "stage art: fingers and palm surround the spear");
+                check(!guard(0, 0, 6, 38) && !guard(4, 51, 7, 40), "stage art: no second blade or shaft on the guard");
+                check(!guard(14, 49, 6, 5), "stage art: clear space beneath the sleeve");
+            }
             if (k == 4) check(inked(a, 944, 4, 304, 468) > 40 && inked(a, 628, 1312, 304, 468) > 40 && inked(a, 404, 1788, 592, 368) > 20, "stage art: the host, the dragon");
             if (k == 6) for (unsigned i = 0; i < 7; ++i) check(i == 5 ? !inked(a, 64 * i, 0, 64, 80) : inked(a, 64 * i, 0, 64, 80) > 25, "stage art: the statues' heads");
         }

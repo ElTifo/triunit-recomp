@@ -1,5 +1,6 @@
 #include "mk5_live_video.hpp"
 #include "mk5_secrets.hpp"
+#include "mk5_stage_bicubic.hpp"
 #include "mk5_widescreen.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -19,6 +20,12 @@ uint32_t dma_source(uint32_t source){
 unsigned graphics_pixel(const std::vector<uint8_t>& gfx,uint32_t bit,unsigned bpp){
     const size_t byte=bit/8;
     return ((gfx.at(byte)|(unsigned(gfx.at(byte+1))<<8))>>(bit&7))&((1u<<bpp)-1);
+}
+// Palace's painted guards replace the small bodies, arms and two lengths of spear.
+// Keep their backing scenery for the GPU, leaving the original DMA and VRAM untouched.
+bool palaceGuard(uint32_t source){
+    return (source==0x272b61c || source==0x272d35c || source==0x272d5e4 || source==0x272dca4)
+        && (mk5stage::gpu_stages.load(std::memory_order_relaxed)&2) && !mk5stage::gpu_slow.load(std::memory_order_relaxed);
 }
 bool actor_slot(uint32_t bit){
     return bit>=0x010080d0 && bit<0x01041630 && (bit-0x010080d0)%0x290==0;
@@ -398,6 +405,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
     uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
     const bool record=wide.book.On();const auto layer=wide.Pens((r[8]>>8)&0x7f);
+    const bool guard=scenery && scene && palaceGuard(d.source);
     const int landing=d.fill||owner?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0){const int x=r[4]&0x3ff;Pool(landing,x>=768?x-1024:x,r[5],(r[1]&16)!=0);}
     const bool past=!d.fill&&!owner&&!scenery&&scene&&!star.empty()&&Past(r,d.height);if(flat||past)Starred(r[5]);
@@ -442,7 +450,8 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus
         if(blood_out)blood_out[dest]=0;
         if(shade)shade[dest]=cast||shadow?uint16_t(pen|0x8000):uint16_t(0);
         if(scene){
-            if(scenery)scene[dest]=pen|backdrop_owner;
+            if(guard)scene[dest]|=backdrop_owner;
+            else if(scenery)scene[dest]=pen|backdrop_owner;
             else scene[dest]&=~backdrop_owner;
         }
         ++pixels_written;
@@ -450,7 +459,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus
             const int column=int(dest&511);const auto at=wide.At(dest);
             if(at>=0 && (!merge || (column>=mk5wide::kMargin && column<mk5wide::kMargin+mk5wide::kVisible))){
                 const uint8_t under=owner?uint8_t(layer.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
-                const uint16_t before=wide.pens[size_t(at)];const bool hide=flat||(past&&WideBare(size_t(at)));layer(size_t(at),pen,!world);if(hide)WideStar(size_t(at),before);if(behind)behind[at]=wide.pens[size_t(at)];
+                const uint16_t before=wide.pens[size_t(at)];const bool hide=flat||(past&&WideBare(size_t(at)));layer(size_t(at),pen,!world);if(hide)WideStar(size_t(at),before);if(behind&&!guard)behind[at]=wide.pens[size_t(at)];
                 layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
@@ -577,6 +586,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     if(secrets && d.bpp==6 && !d.fill && e.layer<0)
         d.costume=secrets->costume(WidePalette((r[8]>>8)&0x7f));
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
+    const bool guard=e.scenery && palaceGuard(d.source);
     const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0)Pool(landing,int(r[4])-mk5wide::kExtra+(e.fixed?0:wide.shift),r[5],(r[1]&16)!=0);
     const bool past=!d.fill&&!e.scenery&&Past(r,d.height);if(flat||past)Starred(r[5]);
@@ -590,7 +600,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
             rec.layer=true;rec.booked=wide.booked[slot];rec.piece=e.piece;wide.Author(wide.book.Add(rec));
         }
         const auto layer=wide.Pens((r[8]>>8)&0x7f);const size_t size=wide.pens.size();
-        uint16_t* const behind=e.scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
+        uint16_t* const behind=e.scenery&&!guard&&!wide_scene.empty()?wide_scene.data():nullptr;
         Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
             if(dest>=size)return;
             const uint16_t before=wide.pens[dest];const bool hide=flat||(past&&WideBare(dest));layer(dest,pen,e.fixed);if(hide)WideStar(dest,before);if(behind)behind[dest]=wide.pens[dest];if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);

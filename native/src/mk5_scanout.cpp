@@ -258,6 +258,14 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
             continue;}
         const uint16_t pen=under>=0?uint16_t(under):layer.Enabled()?layer.pens[at]:memory.vram[row+((col+dest_x-margin)&511)];
         const uint8_t k=kind(pen);
+        // At a wide edge the arcade columns may not exist. Use the same scenery
+        // behind the replaced guards as in the centre, also for booked palettes.
+        if(art.gpu && art.arena==mk5look::Arena::palace && k==mk5art::kFront){
+            if(const int scene=wide_video->WideScene(at);scene>=0){
+                const auto b=kind(uint16_t(scene));
+                wide_art_work[dest]=uint8_t(b<<4|b);wide_look_work[dest]=kBehind|colour(uint16_t(scene));
+                continue;}
+        }
         // A fighter or the HUD: the layer's own scenery behind it (its planes do not stand where the arcade's do, even with
         // the window in place: taken from the arcade's columns, the Lair's shadows jumped under the score).
         if(const int scene=art.gpu && under<0 && !k?wide_video->WideScene(at):-1;scene>=0){
