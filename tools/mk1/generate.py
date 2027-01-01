@@ -257,10 +257,10 @@ def emit_graph(rows,M,boot=False):
         except (ValueError,AssertionError,IndexError):unsupported.append({'pc':hex(pc),'asm':asm});code=['throw TaskBodyStop::Untranslated;'];terminal=True
         out +=[f'pc_{pc:08x}: {{ // {asm}']
         if M and not boot and pc in (0xffe13c10,0xffe1a310,0xffe2a930):
-            # Service calls and Remastered coin/credit audits near a display IRQ
-            # need the emitted instructions with individual pre/step boundaries.
+            # A coin audit can cross a display IRQ in either edition. Fall through
+            # to individual pre/step boundaries if the atomic call cannot fit.
             out.append(f'if((boot_inputs.ports.in2_dsw&0x10000u) && (s.status&0x0fffffff)==0x00200030 && '
-                       f'(!secrets || irq.CanRunIrqFree(block_cycles(0x{pc:08x})))){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
+                       f'irq.CanRunIrqFree(block_cycles(0x{pc:08x}))){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
         out +=[f'pre(0x{pc:08x}); instruction_next=0x{n:08x};']+code
         if not terminal:out +=[f'step(0x{pc:08x},0x{n:08x},{cost});',jump(n)]
         out.append('}')

@@ -10,6 +10,18 @@ from tools.oracle import mk1_oracle
 
 
 class ServiceEvidence(unittest.TestCase):
+    def test_coin_audits_keep_instruction_boundaries_near_irq(self):
+        from tools.mk1 import generate
+        sites=(0xffe13c10,0xffe1a310,0xffe2a930)
+        graph,unsupported=generate.emit_graph({pc:(16,'NOP',0) for pc in sites},True)
+        self.assertFalse(unsupported)
+        for pc in sites:
+            with self.subTest(pc=hex(pc)):
+                call=next(line for line in graph.splitlines() if f'native_block({pc:#x})' in line)
+                self.assertIn(f'irq.CanRunIrqFree(block_cycles({pc:#x}))',call)
+                self.assertNotIn('secrets',call)
+                self.assertIn(f'pre({pc:#x}); instruction_next=',graph.split(call,1)[1])
+
     @patch('tools.mk1.generate.table',return_value=[0xff810000])
     def test_resume_exchange_and_native_transfer_count(self,table):
         start='MK1_FILL FFC99C20 1 0 0 30001 800 8'
