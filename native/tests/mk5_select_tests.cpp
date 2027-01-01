@@ -139,13 +139,54 @@ int main() try {
     {
         using namespace mk5secret;
         for(const auto source:{0x15df130u,0x15e8de4u,0x15efae0u}){
-            verify(skull(source) && !skull(0x15df688),"skull parts only, not the removed mask");
+            verify(skull(source,0,0) && !skull(0x15df688,0,0),"skull parts only, not the removed mask");
             for(unsigned pen:{34u,35u,36u,39u,47u,60u})
                 verify(bone(pen)<20 || bone(pen)==63,"bone shade never reads a costume colour");
         }
+        verify(skull(0x15e027c,28,0) && !skull(0x15e027c,45,4),"jaw above the collar");
+        verify(skull(0x15e93fc,21,0) && skull(0x15e93fc,27,7) &&
+               !skull(0x15e93fc,20,4) && !skull(0x15e93fc,21,8),"jaw alongside the shoulder");
+        verify(skull(0x15f03aa,14,4) && skull(0x15f03aa,16,10) &&
+               !skull(0x15f03aa,12,11) && !skull(0x15f03aa,14,12),"nape ends before the shoulder");
+        verify(bareArm(0x15d7fea,7,8) && bareArm(0x15d7fea,43,25) &&
+               !bareArm(0x15d7fea,16,25),"unmasking: preserve trim between the arms");
+        verify(bareArm(0x15e027c,8,25) && bareArm(0x15e027c,53,24) &&
+               !bareArm(0x15e027c,18,25),"upright: separate both arms from the vest");
+        verify(bareArm(0x15e9b5e,12,7) && !bareArm(0x15e9b5e,13,0) &&
+               bareArm(0x15f1334,25,18) && !bareArm(0x15f1334,28,43) &&
+               !bareArm(0x15df688,0,0),"fire: protect arm highlights without changing trim or mask");
+        for(unsigned pen=0;pen<64;++pen)
+            verify(pen<34 || pen==63 ? skinShade(pen)==pen : skinShade(pen)>=20 && skinShade(pen)<34,
+                   "bare arms retain skin and white, never costume shades");
         verify(fabric(32,1,1,3,3,[](int,int){return 56u;})==56,"isolated warm fleck in costume");
         verify(fabric(32,1,1,3,3,[](int x,int){return x?32u:56u;})==32,"keep skin at sleeve");
         verify(fabric(33,0,0,1,1,[](int,int){throw std::runtime_error("out of sprite");return 0u;})==33,"clip to component");
+        for(unsigned human:{0u,1u})for(auto pick:{Green,Red}){
+            Session ladder;
+            ladder.unlocked=3;ladder.side[human].picked=pick;
+            const auto cpu=1-human;
+            std::vector<uint16_t> ram(0x5200);
+            const auto slot=[&](unsigned a)->uint16_t&{return ram.at((a-0x01000000)/16);};
+            slot(State[human])=1;slot(Fighter[human])=slot(Fighter[cpu])=Base;
+            slot(0x01051190)=2;slot(0x01051a10)=8;
+            verify(ladder.contestant(0,ram)==pick && ladder.contestant(1,ram)==pick,"both mirror bars have the same name");
+            std::array<uint32_t,16> regs{};regs[13]=0x01000000;
+            std::vector<uint8_t> rom(1<<20);
+            const auto read=[&](unsigned a){return ladder.data(0,a,32,0,regs,ram,rom,0);};
+            ram[2]=1+human;const auto base=read(0xffc83a20);
+            ram[2]=1+cpu;const auto other=read(0xffc83a20);
+            verify(base==(pick==Green?GreenPalette:RedPalette) && other==(pick==Green?RedPalette:GreenPalette),"mirror has a separate palette");
+            const auto i=(base+63*16-0xff800000u)/8;
+            const unsigned colour=pick==Green?0x03e0:0x7c00;
+            rom[i]=uint8_t(colour);rom[i+1]=uint8_t(colour>>8);
+            verify(read(other+63*16)==(0x7fff0000u|(pick==Green?22u<<5:22u<<10)),"dark mirror cloth, neutral highlight");
+            slot(State[cpu])=1;
+            verify(!ladder.contestant(cpu,ram),"a challenger keeps the chosen identity");
+            slot(State[cpu])=0;slot(0x01051a10)=9;
+            verify(!ladder.contestant(cpu,ram),"no mirror during endurance");
+            ladder.credits();
+            verify(!ladder.active() && !ladder.visible(human) && ladder.unlocked==3,"credits use the original cast without relocking");
+        }
         Session game;
         const auto tick=[&](unsigned a,unsigned b){
             return game.poll(shared(a,b,~0u,false),[&](uint32_t at){

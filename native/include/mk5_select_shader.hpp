@@ -39,6 +39,7 @@ float3 tile(int col,int row,float2 u){
 float3 port(int i,float2 p){
     float2 u=(p-at(i))/hb()*.5+.5;
     float3 face=tile(mode(i)==3?7:i,mode(i)==1,u);
+    if(i>=8 && mode(i)==3)face*=.85;
     uint age=i==8?spare.x:i==9?spare.y:0;
     if(!age)return face;
     // Split the original relief along irregular radial cracks. Each shard

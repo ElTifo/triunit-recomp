@@ -252,7 +252,7 @@ unsigned Mk5TaskBodyRunner::secret_actor() const {
     if(!secret_match())return 0;
     for(unsigned n=0;n<2;++n){
         const unsigned at=((n?0x01051510u:0x01051230u)-0x01000000u)/16;
-        if(s.a[8] && s.a[8]==(uint32_t(m.ram[at])|(uint32_t(m.ram[at+1])<<16)))return secrets->side[n].picked;
+        if(s.a[8] && s.a[8]==(uint32_t(m.ram[at])|(uint32_t(m.ram[at+1])<<16)))return secrets->contestant(n,m.ram);
     }
     return 0;
 }
@@ -581,7 +581,7 @@ void Mk5TaskBodyRunner::native_block(uint32_t pc){
     // before. Budget and instruction counts see one call, as the graphs expect.
     if(shadow || (main_mode && (s.status&0x0fffffff)!=0x00200030))throw TaskBodyStop::Untranslated;
     if(pc==0xffe2a930 && !inputs.dsw && !boot_mode)throw TaskBodyStop::DswInput;
-    uint64_t max=pc==0xffe2a930?311:10000;
+    const auto max=block_cycles(pc);
     if(!irq.CanRunIrqFree(max))throw TaskBodyStop::TemporalBarrier;
     if(subroutine)throw std::runtime_error("MK5 nested power-on subroutine");
     uint64_t before=s.reference_cycles;uint32_t sp=s.a[15];

@@ -64,7 +64,8 @@ template<class Put> void Blit(const std::array<uint16_t,18>& r,const DmaShape& d
                     unsigned pixel=0;
                     if(!d.fill){const uint32_t bit=row+(ix>>8)*d.bpp;const size_t byte=bit/8;pixel=((bytes[byte]|(unsigned(bytes[byte+1])<<8))>>(bit&7))&mask;}
                     if(d.costume && pixel>=28){
-                        if(mk5secret::skull(d.source))pixel=mk5secret::bone(pixel);
+                        if(mk5secret::skull(d.source,ix>>8,iy>>8))pixel=mk5secret::bone(pixel);
+                        else if(mk5secret::bareArm(d.source,ix>>8,iy>>8))pixel=mk5secret::skinShade(pixel);
                         else if(pixel<=33)pixel=mk5secret::fabric(pixel,ix>>8,iy>>8,d.width,d.height,
                             [&](unsigned x,unsigned y){return graphics_pixel(gfx,d.source+6*(y*d.width+x),6);});
                     }
@@ -370,7 +371,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus
     const auto owner=FighterOwner(caller,r[8]);
     if(secrets && owner && d.bpp==6 && !d.fill){
         const auto palette=WidePalette((r[8]>>8)&0x7f);
-        d.costume=secrets->costume(palette);
+        d.costume=secrets->costume(palette,m.ram);
         // The selection previews can still be using either of the base palettes.
         if((palette==0xffe9bb80 || palette==mk5secret::RedPalette) &&
            m.ram[(0x01051190-0x01000000)/16]==4)
@@ -420,7 +421,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus
     if(secrets && d.height==11 && d.width==RomWord(nameplate) &&
        d.source==dma_source(RomWord(nameplate+64)|(uint32_t(RomWord(nameplate+80))<<16))){
         const unsigned side=r[4]>=200;
-        const auto pick=secrets->side[side].picked;
+        const auto pick=secrets->contestant(side,m.ram);
         if(pick){
             label.source=0;label.bpp=8;letters.resize(d.width*d.height+1);
             const auto pair=[&](uint32_t at){return RomWord(at)|(uint32_t(RomWord(at+16))<<16);};
@@ -584,7 +585,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     r[4]=mk5wide::LayerX(r[4]);
     DmaShape d;if(!Shape(r,gfx,d))return;
     if(secrets && d.bpp==6 && !d.fill && e.layer<0)
-        d.costume=secrets->costume(WidePalette((r[8]>>8)&0x7f));
+        d.costume=secrets->costume(WidePalette((r[8]>>8)&0x7f),m.ram);
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
     const bool guard=e.scenery && palaceGuard(d.source);
     const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;

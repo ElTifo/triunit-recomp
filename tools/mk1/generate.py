@@ -224,7 +224,7 @@ def emit_graph(rows,M,boot=False):
                     # The two-page ending rejoins the credits at this original branch.
                     credits=imm(rows[secrets.CREDITS_BRANCH][1].split()[1])
                     if credits not in rows or op!='JA':raise ValueError('missing credits entry')
-                    code=[f'if(secret_match()){{step(0x{pc:08x},0x{credits:08x},{cost}); {jump(credits)}}}']
+                    code=[f'if(secret_match()){{secrets->credits(); step(0x{pc:08x},0x{credits:08x},{cost}); {jump(credits)}}}']
                 if op!='JA':code=[f'push(0x{pc:08x},0x{n:08x});']
                 if M and not boot and pc==secrets.SELECT_VOICE_TASK:
                     # A2 still points to the confirming player's slot. The delayed task loses it.
@@ -257,9 +257,10 @@ def emit_graph(rows,M,boot=False):
         except (ValueError,AssertionError,IndexError):unsupported.append({'pc':hex(pc),'asm':asm});code=['throw TaskBodyStop::Untranslated;'];terminal=True
         out +=[f'pc_{pc:08x}: {{ // {asm}']
         if M and not boot and pc in (0xffe13c10,0xffe1a310,0xffe2a930):
-            # Test Switch low: service calls cross IRQ boundaries. Run each emitted
-            # instruction with its own pre/step instead of entering an atomic block.
-            out.append(f'if((boot_inputs.ports.in2_dsw&0x10000u) && (s.status&0x0fffffff)==0x00200030){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
+            # Service calls and Remastered coin/credit audits near a display IRQ
+            # need the emitted instructions with individual pre/step boundaries.
+            out.append(f'if((boot_inputs.ports.in2_dsw&0x10000u) && (s.status&0x0fffffff)==0x00200030 && '
+                       f'(!secrets || irq.CanRunIrqFree(block_cycles(0x{pc:08x})))){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
         out +=[f'pre(0x{pc:08x}); instruction_next=0x{n:08x};']+code
         if not terminal:out +=[f'step(0x{pc:08x},0x{n:08x},{cost});',jump(n)]
         out.append('}')

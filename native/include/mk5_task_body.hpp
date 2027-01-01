@@ -126,6 +126,7 @@ class Mk5TaskBodyRunner {
     uint32_t destination_xy(uint32_t xy) const;
     void write_xy(uint32_t pc,uint32_t xy,uint32_t color);
     uint32_t pixblt_b_xy(uint32_t pc);
+    static constexpr unsigned block_cycles(uint32_t pc){return pc==0xffe2a930?311:10000;}
     void native_block(uint32_t pc);
     void dispatch();
     void execute();

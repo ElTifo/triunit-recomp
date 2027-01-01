@@ -151,6 +151,8 @@ inline void Fallback(const Screen& s,unsigned width,std::vector<uint32_t>& pixel
         for(int v=-2;v<54;++v)for(int u=-2;u<43;++u){
             uint32_t c=a && (!b || u+v<46)?0x30ff54:b?0xff3828:0x19191c;
             if(u>=0 && u<41 && v>=0 && v<52)c=s.cell[i]==kFlash?0xffffff:pic.pixels[size_t(v*74/52)*59+u*59/41];
+            if(i>=8 && s.cell[i]==kLocked && u>=0 && u<41 && v>=0 && v<52)
+                c=((c>>16&255)*85/100<<16)|((c>>8&255)*85/100<<8)|(c&255)*85/100;
             if(i>=8 && s.breaking[i-8] && u>=0 && u<41 && v>=0 && v<52){
                 const float t=std::clamp((float(s.breaking[i-8])-3)/23,0.f,1.f);
                 const float x=(u-20)/41.f,y=(v-25.5f)/52-.56f*t*t,r=std::sqrt(x*x+y*y);
