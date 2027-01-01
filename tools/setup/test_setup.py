@@ -421,6 +421,148 @@ class FightersTests(unittest.TestCase):
             self.assertNotEqual(json.loads((Path(d)/'p.json').read_text(encoding='utf-8'))['code'],'python_version')   # a link is no version error
 
 
+class ReleaseUpdateTests(unittest.TestCase):
+    def setUp(self):
+        from tools.setup import release_update as u
+        from tools.publish import package
+        self.u=u
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.enterContext(mock.patch.dict(os.environ,RECOMPLAUNCHER='0'))
+        def release(tag):
+            data={u.PROGRAM:tag.encode(),'tools/setup/release_update.py':b'# test',
+                  'native/test.cpp':tag.encode(),'custom_audio/test.wav':b'original'}
+            if tag=='v1.9.0':data['tools/old.py']=b'old'
+            else:data['tools/new.py']=b'new'
+            contents=dict(version=tag,platform=u.SUFFIX,files={k:hashlib.sha256(v).hexdigest() for k,v in data.items()})
+            data[u.MARKER]=json.dumps(contents).encode()
+            return data
+        self.before=release('v1.9.0')
+        for name,body in self.before.items():
+            path=self.root/name
+            path.parent.mkdir(exist_ok=True,parents=True)
+            path.write_bytes(body)
+        self.tag='v1.10.0'
+        self.archive=self.root/'fixture'
+        writer=package.write_tar_gz if u.SUFFIX.endswith('.gz') else package.write_zip
+        writer(self.archive,[(k,0o755,v) for k,v in release(self.tag).items()],1700000000)
+        name=f'TriUnit-Recomp-{self.tag}-{u.SUFFIX}'
+        self.asset=dict(name=name,browser_download_url=f'https://github.com/{u.REPO}/releases/download/{self.tag}/{name}',
+                        digest='sha256:'+u.digest(self.archive),size=self.archive.stat().st_size)
+        self.info=dict(tag_name=self.tag,draft=False,prerelease=False,assets=[self.asset])
+        def get(url,limit,output=None):
+            if output is None:return self.info
+            self.assertEqual(url,self.asset['browser_download_url'])
+            self.assertEqual(limit,self.asset['size'])
+            output.write_bytes(self.archive.read_bytes())
+        self.real_fetch=u.fetch
+        self.fetch=self.enterContext(mock.patch.object(u,'fetch',side_effect=get))
+
+    def test_check_then_install_leaves_player_files_alone(self):
+        u=self.u
+        for name in ['roms/game.zip','build/saves','generated/game/config','custom_audio/test.wav']:
+            path=self.root/name
+            path.parent.mkdir(exist_ok=True,parents=True)
+            path.write_bytes(b'player')
+        self.assertEqual(u.update(self.root)['version'],self.tag)
+        self.assertEqual(self.fetch.call_count,1)
+        report=u.update(self.root,self.tag)
+        self.assertEqual(report['program_sha256'],u.digest(self.root/u.PROGRAM))
+        self.assertEqual((self.root/u.PROGRAM).read_text(),self.tag)
+        self.assertTrue((self.root/'tools/new.py').exists())
+        self.assertFalse((self.root/'tools/old.py').exists())
+        self.assertEqual(len([f for f in self.root.rglob('*') if f.is_file() and f.read_bytes()==b'player']),4)
+        self.assertNotIn('version',u.update(self.root))
+
+    def test_network_errors_do_not_change_files(self):
+        u=self.u
+        def interrupted(url,limit,output=None):
+            if output:
+                output.write_bytes(b'partial')
+            raise TimeoutError('offline')
+        self.fetch.side_effect=interrupted
+        for install in (None,self.tag):
+            with self.subTest(install=install):
+                self.assertRaises(TimeoutError,u.update,self.root,install)
+                for name,body in self.before.items():self.assertEqual((self.root/name).read_bytes(),body)
+                self.assertFalse((self.root/'.triunit-update').exists())
+
+    def test_reject_untrusted_url_and_missing_digest_before_download(self):
+        for key,bad in [('browser_download_url','https://example.invalid/download'),('digest',''),('size',0)]:
+            with self.subTest(key=key),mock.patch.dict(self.asset,{key:bad}):
+                self.fetch.reset_mock()
+                self.assertRaises(ValueError,self.u.update,self.root,self.tag)
+                self.assertEqual(self.fetch.call_count,1)
+
+    def test_slow_transport_timeout_and_size_limits(self):
+        u=self.u
+        url='https://example.invalid'
+        output=self.root/'body'
+        def response(body):
+            stream=io.BytesIO(body)
+            stream.url=url
+            return stream
+        with mock.patch.object(u.urllib.request,'urlopen',side_effect=[response(b'{}'),response(b'1234'),response(b'x'),response(b'a')]):
+            self.assertEqual(self.real_fetch(url,2),{})
+            self.assertRaisesRegex(ValueError,'Oversized',self.real_fetch,url,3)
+            self.assertRaisesRegex(ValueError,'Incomplete',self.real_fetch,url,2,output)
+            with mock.patch.object(u.time,'monotonic',side_effect=[0,181]):
+                self.assertRaises(TimeoutError,self.real_fetch,url,4,self.root/'slow')
+
+    def test_interrupted_download_does_not_block_retry_or_remove_unknown_files(self):
+        previous=self.root/'.triunit-download-previous'
+        previous.mkdir()
+        (previous/'partial').write_bytes(b'x')
+        self.u.update(self.root,self.tag)
+        self.assertEqual((previous/'partial').read_bytes(),b'x')
+        self.assertEqual(list(self.root.glob('.triunit-download-*')),[previous])
+
+    def test_management_and_source_checkout_never_contact_github(self):
+        with mock.patch.dict(os.environ,RECOMPLAUNCHER='1'):
+            self.assertRaises(ValueError,self.u.update,self.root)
+        (self.root/'.git').mkdir()
+        self.assertRaises(ValueError,self.u.update,self.root)
+        self.fetch.assert_not_called()
+
+    def test_reject_changed_version_prerelease_modified_files_and_bad_hash(self):
+        u=self.u
+        self.assertRaises(ValueError,u.update,self.root,'v1.9.1')
+        self.info['prerelease']=True
+        self.assertRaises(ValueError,u.update,self.root)
+        self.info['prerelease']=False
+        (self.root/'native/test.cpp').write_text('local')
+        self.assertRaisesRegex(ValueError,'Local changes',u.update,self.root,self.tag)
+        self.asset['digest']='sha256:'+'0'*64
+        self.assertRaisesRegex(ValueError,'hash mismatch',u.update,self.root,self.tag)
+        self.assertEqual((self.root/u.PROGRAM).read_bytes(),self.before[u.PROGRAM])
+        self.assertFalse((self.root/'.triunit-update').exists())
+
+    def test_rollback_on_error_committing_marker(self):
+        u=self.u
+        rename=Path.rename
+        def locked(source,target):
+            if target==self.root/u.MARKER:raise PermissionError('locked')
+            return rename(source,target)
+        with mock.patch.object(Path,'rename',locked):
+            self.assertRaises(PermissionError,u.update,self.root,self.tag)
+        for name,body in self.before.items():self.assertEqual((self.root/name).read_bytes(),body)
+        self.assertFalse((self.root/'tools/new.py').exists())
+        self.assertFalse((self.root/'.triunit-update').exists())
+
+    def test_cleanup_failure_still_requires_restart(self):
+        u=self.u
+        with mock.patch.object(u.shutil,'rmtree',side_effect=PermissionError('busy')),contextlib.redirect_stderr(io.StringIO()):
+            message=u.update(self.root,self.tag)['message']
+        self.assertIn('Restart',message)
+        self.assertIn('Cleanup incomplete',message)
+        self.assertEqual(u.manifest(self.root)[0],self.tag)
+
+    def test_unsafe_paths(self):
+        for name in ('../escape','a//b','C:/file','a\\b','a/CON','a/..','x:stream','x.'):
+            self.assertRaises(ValueError,self.u.checked,self.root,name)
+
+
 class RequirementsTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform=='win32','Windows PowerShell')
     def test_portable_install_offline(self):

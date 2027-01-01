@@ -38,11 +38,15 @@ try {
 using System;
 class Stub {
     static int Main(string[] args) {
+        if (args[0] == "-I") args = new System.Collections.Generic.List<string>(args).GetRange(1,args.Length-1).ToArray();
         if (args.Length == 2 && args[0].EndsWith("tools\\setup\\setup.py") && args[1] == "--requirements") {
             Console.WriteLine(System.IO.File.ReadAllText(args[0]));
             return 1;
         }
-        if (args[0] == "-c") return 0;
+        if (args[0] == "-c") {
+            if (args[1].Contains("sys.executable")) Console.WriteLine(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            return 0;
+        }
         Console.WriteLine(args[0] == "-dumpmachine" ? "x86_64-w64-mingw32" : "16.1.0");
         return 0;
     }
@@ -99,6 +103,39 @@ class Stub {
     if (($requests -join ',') -ne 'www.python.org,github.com' -or
         !(Test-Path -LiteralPath "$dest\mingw64\bin\g++.exe") -or
         @(Get-ChildItem -LiteralPath $dest -Force).Count -ne 2) { throw 'Unexpected tools or downloads' }
+    function Get-Command { return }
+    function Get-RegisteredPythons { return "$dest\python\python.exe" }
+    if ((Find-SetupPython) -ne "$dest\python\python.exe") { throw 'Python registered without PATH was missed' }
+    function Get-RegisteredPythons { return }
+    if ([IO.Path]::GetFullPath((Find-SetupPython)) -ne "$dest\python\python.exe") { throw 'Portable Python missed' }
+    function Read-Host { return 'n' }
+    try {
+        Build-SetupLauncher
+        throw 'Ignored decline'
+    } catch { if ($_.Exception.Message -ne 'Installation cancelled') { throw } }
+    Set-Content -LiteralPath "$scripts\setup.py" -Value '{"compiler":{"version":"16.1.0"}}'
+    Build-SetupLauncher
+    function Find-SetupPython { return $null }
+    try {
+        Build-SetupLauncher
+        throw 'Ignored missing Python'
+    } catch { if ($_.Exception.Message -ne 'Installation cancelled') { throw } }
+    $approved = [Collections.Generic.List[string]]::new()
+    function Read-Host { return 'y' }
+    function Find-SetupPython {
+        if ($approved.Contains('python')) { return "$dest\python\python.exe" }
+    }
+    function Install-PortableTools([switch]$PythonTool, [switch]$CompilerTool) {
+        if ($PythonTool) { $approved.Add('python') }
+        if ($CompilerTool) {
+            $approved.Add('compiler')
+            Set-Content -LiteralPath "$scripts\setup.py" -Value '{"compiler":{"version":"16.1.0"}}'
+        }
+    }
+    Set-Content -LiteralPath "$scripts\setup.py" -Value '{"compiler":{"version":null}}'
+    Build-SetupLauncher
+    if (($approved -join ',') -ne 'python,compiler') { throw 'Missing or repeated installation' }
+    if ($requests.Count -ne 2) { throw 'Unexpected download during bootstrap' }
     Write-Output 'Portable tools OK'
 } finally {
     if ((Split-Path $work -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and

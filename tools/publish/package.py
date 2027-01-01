@@ -2,8 +2,9 @@
 tree (not from the working tree) and, off Windows, what the setup and the launcher read that Git does not hold.
 
     python tools/publish/package.py <version> <out_dir> [--ref HEAD]   # prints the asset path and its SHA-256
+    python tools/publish/package.py --verify <trusted-tag> <download>   # rebuild locally, never run or unpack the download
 
-Windows:  TriUnit-Recomp-<version>-Windows-x64.zip, the git archive zip with triunit.exe (as every release so far).
+Windows:  TriUnit-Recomp-<version>-Windows-x64.zip, the source tree with triunit.exe.
 Linux:    TriUnit-Recomp-<version>-Linux-x64.tar.gz.
 macOS:    TriUnit-Recomp-<version>-macOS-arm64.zip, the launcher universal (arm64 + x86_64: the Intel CI runs it).
 Linux and macOS add generated/tools/sdl3-<ver>-<system>/ (the static SDL3 the games are compiled against on the player's
@@ -12,7 +13,7 @@ games' window, found above each game's executable). File modes are kept (triunit
 every date is the commit's, so the same inputs give the same bytes.
 """
 from pathlib import Path
-import gzip,hashlib,io,subprocess,sys,tarfile,time,zipfile
+import gzip,hashlib,io,json,subprocess,sys,tarfile,time,zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.quality import run as q
 from tools.launcher import build as lb
@@ -80,16 +81,40 @@ def package(version,out_dir,ref='HEAD'):
         resource=scratch/'source/native/launcher/launcher.rc'   # absent up to v0.48.0; the CI packages each push as dev-<commit>, which is no release
         if not version.startswith('dev-') and resource.is_file() and f'"ProductVersion", "{version.removeprefix("v")}"' not in resource.read_text():
             raise SystemExit(f'launcher.rc does not say {version}: set its version in the release commit')
-        if q.SYSTEM=='windows':git('archive','--format=zip',f'--add-file={launcher}','-o',str(asset.resolve()),ref)
+        updatable=version.startswith('v') and (scratch/'source/tools/setup/release_update.py').is_file()
+        if q.SYSTEM=='windows' and not updatable:
+            # Preserve byte-for-byte reproduction of the old Windows archives.
+            git('archive','--format=zip',f'--add-file={launcher}','-o',str(asset.resolve()),ref)
         else:
             mtime=int(git('log','-1','--format=%ct',ref))
-            (write_tar_gz if q.SYSTEM=='linux' else write_zip)(asset,files(ref,launcher),mtime)
+            members=([*tree(ref),('triunit.exe',0o755,Path(launcher).read_bytes())] if q.SYSTEM=='windows' else files(ref,launcher))
+            if updatable:
+                manifest=dict(version=version,platform=SUFFIX,files={name:hashlib.sha256(data).hexdigest() for name,_,data in members})
+                members.append(('triunit-release.json',0o644,json.dumps(manifest,sort_keys=True).encode()))
+            (write_tar_gz if q.SYSTEM=='linux' else write_zip)(asset,members,mtime)
     if cleanup.get('exists_after'):raise RuntimeError('package scratch retained')
     return asset,hashlib.sha256(asset.read_bytes()).hexdigest()
 
 
+def verify(tag,download):
+    """Use only a trusted local release tag: the build executes that tag's build scripts."""
+    if '/' in tag or '\\' in tag:raise SystemExit('expected a release tag without a path')
+    git('check-ref-format','refs/tags/'+tag)
+    actual=q.sha(download)
+    ref=git('rev-parse','--verify','refs/tags/'+tag+'^{commit}').decode().strip()
+    with q.scratch_tree() as (scratch,cleanup):
+        _,expected=package(tag,scratch,ref)
+    if cleanup.get('exists_after'):raise RuntimeError('verification scratch retained')
+    if actual!=expected:raise SystemExit(f'SHA-256 mismatch for {ref}: rebuilt {expected}, downloaded {actual}')
+    print('Reproduced',ref,actual,download.name)
+
+
 if __name__=='__main__':
     args=sys.argv[1:]
+    if args[:1]==['--verify']:
+        if len(args)!=3:raise SystemExit('usage: package.py --verify <trusted-tag> <download>')
+        verify(args[1],Path(args[2]))
+        sys.exit(0)
     ref=args[args.index('--ref')+1] if '--ref' in args else 'HEAD'
     asset,digest=package(args[0],args[1],ref)
     print(asset);print(digest,asset.name)

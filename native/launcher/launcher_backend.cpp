@@ -39,6 +39,7 @@ const fs::path mk3Stage=L"build/native/mk3-native";
 // Launcher profile folder of each game: MK1 package, native MK2, MK3 native package.
 const fs::path& profileStage(int game){return game==2?mk3Stage:game?mk2NativeStage:stage;}
 const fs::path menuAudioFile=L"build/native/launcher-profile/menu-audio.cfg";
+const fs::path updatePreference=L"build/native/launcher-profile/updates.cfg";
 const fs::path launcherPreferencesFile=L"build/native/launcher-profile/launcher.cfg";
 const fs::path controlsFile=L"build/native/launcher-profile/controls.cfg";
 fs::path publicNativeManifest(const fs::path& root){return root/mk2NativeStage/L"product/native-package.ini";}
@@ -513,6 +514,18 @@ HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,
 }
 namespace mklauncher {
 Backend::Backend(const fs::path& root):root_(mk5path::Absolute(root)),status_(L"Choose the folder with your ROM files to prepare the games."){
+ try{
+  const char* managed=getenv("RECOMPLAUNCHER");
+  updatesEnabled_=(!managed||std::string(managed)!="1")&&!fs::exists(root_/L".git")&&ordinary(root_/L"triunit-release.json");
+  if(updatesEnabled_){
+   if(!fs::exists(root_/updatePreference))updateMode_=Updates::Ask;
+   else if(ordinary(root_/updatePreference)){
+    const auto mode=smallFile(root_/updatePreference,8);
+    if(mode=="auto")updateMode_=Updates::Auto;
+    else if(mode=="on")updateMode_=Updates::Notify; // earlier preference authorized checks only
+   }
+  }
+ }catch(...){updateMode_=Updates::Off;}
  try{loadSetupFolders();}catch(...){/* unreadable setup.cfg: folders are chosen again */}
  for(int i=0;i<supportedGames;++i)refreshSetupEstimate(i);
  std::error_code error;fightersHeld_=fs::exists(fightersFolder(root_)/L"paused",error);
@@ -561,6 +574,7 @@ Backend::FightersProgress Backend::fightersProgress(int only)const{
 // A run that failed is tried again; without the files or a Python none starts.
 // shortcut: a game whose option was turned off still has its leftover poses drawn, read each game's settings if that bothers.
 void Backend::drawFighters(){
+ if(installingRelease()||restartRequired_)return;
  try{
   if(fightersProcess_||process_)return;
   countFighters(true);
@@ -692,6 +706,7 @@ bool Backend::setRomFolder(int index,const fs::path& folder){
  }catch(const std::exception& error){status_=L"Folder refused: "+nativeError(error.what());return false;}
 }
 bool Backend::queueSetup(int index,bool verifyOnly){
+ if(installingRelease()||restartRequired_)return false;
  if(installingTools()){status_=L"Wait for the tools to finish installing.";return false;}
  static_assert(artJob==gameCount);
  if(index!=artJob&&(index<0||index>=supportedGames))return false;
@@ -711,6 +726,38 @@ bool Backend::prepareArt(){
 }
 bool Backend::artReady()const{
  try{return fighterNetworksPresent(root_)&&ordinary(ownPython(root_));}catch(...){return false;}
+}
+bool Backend::setUpdateMode(Updates mode){
+ if(!updatesEnabled_||mode==Updates::Ask)return false;
+ try{
+  writePreferences(root_/updatePreference,mode==Updates::Auto?"auto":mode==Updates::Notify?"on":"off");
+  updateMode_=mode;return true;
+ }catch(...){return false;}
+}
+fs::path Backend::verifiedRestartPath()const{
+ if(!restartRequired_||!hex64(updatedHash_))return {};
+#ifdef _WIN32
+ const auto program=root_/L"triunit.exe";
+#else
+ const auto program=root_/"triunit";
+#endif
+ forgetFileHashes();
+ if(fileHash(program,128*1024*1024)!=updatedHash_)return {};
+ return program;
+}
+void Backend::updateRelease(bool install){
+ if(!updatesEnabled_||restartRequired_||running()||setupRunning()||!requirements_.usablePython()||interpreter_.empty())return;
+ if(install&&(releaseVersion_.empty()||drawingFighters()))return;
+ try{
+  const auto script=root_/L"tools/setup/release_update.py";
+  if(!ordinary(script))throw std::runtime_error("missing updater");
+  std::wstring command=interpreter_+L" -I "+quote(script.wstring());
+  if(install)command+=L" --install "+quote(nativeError(releaseVersion_.c_str()));
+  else command+=L" --check";
+  setupProcess_=spawnSetup(root_,command,root_/L"logs/release.json",root_/L"logs/release.log",setupJob_);
+  activeSetup_={releaseJob,install};setupCancelled_=false;releaseVersion_.clear();
+  status_=install?L"Downloading and verifying the update. Keep TriUnit open.":L"Checking GitHub for updates...";
+ }catch(...){status_=L"Could not start the updater.";}
 }
 #ifdef _WIN32
 bool Backend::installTools(){
@@ -741,6 +788,7 @@ void Backend::checkRequirements(){
  requirements_={};candidate_={};candidateInterpreter_.clear();interpreter_.clear();interpreterTry_=0;setupQueue_.push_front({-1,false});pollSetup();
 }
 void Backend::cancelSetup(){
+ if(installingRelease())return;
  for(const auto& job:setupQueue_)if(job.game>=0){auto& game=setupGames_[size_t(job.game)];game.queued=false;game.state="cancelled";}
  setupQueue_.clear();
  if(setupJob_){setupCancelled_=true;TerminateJobObject(setupJob_,ERROR_CANCELLED);}
@@ -797,6 +845,16 @@ void Backend::startSetupJob(SetupJob job){
 }
 void Backend::finishSetup(DWORD code){
  const auto job=activeSetup_;activeSetup_={-1,false};
+ if(job.game==releaseJob){
+  tinyjson::Value report;
+  if(code||!readObject(root_/L"logs/release.json",report)){
+   status_=job.verify?L"Installation failed. See logs/release.log.":L"Could not check GitHub. You can keep playing or retry on Build.";return;
+  }
+  status_=nativeError(text(report,"message").c_str());
+  releaseVersion_=text(report,"version");restartRequired_=job.verify;
+  if(restartRequired_)updatedHash_=text(report,"program_sha256");
+  return;
+ }
  if(job.game==portableJob){
   checkRequirements();
   status_=code?L"Tool installation failed. See logs/portable.log.":L"Portable tools installed. Check the detected versions on Build.";
@@ -1150,7 +1208,10 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
 bool Backend::launch(unsigned frames){
  forgetFileHashes();
  poll();if(process_){status_=L"A game is still running.";return false;}
- if(setupRunning()){status_=L"Wait for the build to finish before playing.";return false;}
+ const bool busy=setupRunning();
+ if(restartRequired_||(busy&&(!updating()||installingRelease()||!setupQueue_.empty()))){
+  status_=L"Wait for the build or update to finish before playing.";return false;
+ }
  gameExecutable_.clear();nativeExperiment_=false;nativeLiveExperiment_=false;nativePlayable_=false;mk3Native_=false;fighters_.clear();
  stopFighters();   // the game has the GPU to itself
  if(frames>500000){status_=L"Invalid diagnostic frame limit.";return false;}
