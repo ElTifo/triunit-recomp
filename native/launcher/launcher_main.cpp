@@ -1734,7 +1734,13 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
         const int n=WideCharToMultiByte(CP_UTF8,0,text.data(),int(text.size()),nullptr,0,nullptr,nullptr);std::string utf8(size_t(std::max(n,0)),'\0');
         if(n>0)WideCharToMultiByte(CP_UTF8,0,text.data(),int(text.size()),utf8.data(),n,nullptr,nullptr);
         utf8+="\n";
-        DWORD written=0;if(err&&err!=INVALID_HANDLE_VALUE)WriteFile(err,utf8.data(),DWORD(utf8.size()),&written,nullptr);return code;};
+        DWORD written=0;
+        if(code==2&&out&&out!=INVALID_HANDLE_VALUE){
+            const auto line="wrong-input game "+utf8;
+            WriteFile(out,line.data(),DWORD(line.size()),&written,nullptr);
+        }
+        if(err&&err!=INVALID_HANDLE_VALUE)WriteFile(err,utf8.data(),DWORD(utf8.size()),&written,nullptr);
+        return code;};
     const HANDLE singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");
     const bool open=GetLastError()==ERROR_ALREADY_EXISTS;struct MutexGuard{HANDLE h;bool owned;~MutexGuard(){if(owned)ReleaseMutex(h);CloseHandle(h);}} guard{singleton,!open};
     if(open)return fail(6,0,L"Close the TriUnit Recomp window first, then run the setup again.");
@@ -1742,6 +1748,7 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
     if(confirm&&!backend.romsAcknowledged()&&!backend.acknowledgeRoms(true))throw std::runtime_error("ROM ownership confirmation not saved");
     if(!backend.romsAcknowledged())return fail(3,0,L"Confirm that you own the original ROM files.");
     const auto wait=[&](const auto& report){while(backend.setupRunning()){report();Sleep(250);}report();};
+    if(!backend.setPrepareComplete(false))return fail(1,0,L"Could not clear the previous setup receipt in generated.");
     say(0,L"Checking Python and the compiler");backend.checkRequirements();wait([]{});
     const auto& r=backend.setupRequirements();
     // One sentence per cause: what was found, what is missing and what to install (issues #9 and #13).
@@ -1779,6 +1786,7 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
         if(backend.setupGame(i).state!="done"){const auto why=title+L": "+backend.failureText(i);if(failed.empty())failed=why+L" "+backend.failureHint(i);say(.05+.95*double(k+1)/double(found.size()),why);}
     }
     if(!failed.empty())return fail(1,1,failed);
+    if(!backend.setPrepareComplete(true))return fail(1,1,L"Could not save the setup receipt in generated.");
     say(1,L"Ready to play");return 0;
 }
 }

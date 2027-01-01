@@ -68,11 +68,12 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.51.1](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1), the latest release**
+**[v0.52.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.52.0), the latest release**
 
-In **MK1 Remastered**, both playable secret characters now keep their
-correct costume colors in all three **Test Your Might** challenges.
-Original Arcade is unchanged.
+In **MK1 Remastered**, the palace has new lighting and guards across the
+widescreen view. The secret fighters now face a darker version of themselves
+in mirror matches. RecompLauncher can flag an unsupported ROM folder during
+setup and detect when all the games in that folder have finished building.
 
 Choose **Update** on the Build page for each game you already have installed.
 
@@ -80,6 +81,7 @@ Choose **Update** on the Build page for each game you already have installed.
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.51.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1) | Both playable secret characters keep their costume colors in all three Test Your Might challenges. |
 | [**v0.51.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0) | Two playable secret characters in MK1 Remastered, portable Windows setup, direct launch, widescreen with arcade arenas and custom music tools. |
 | [**v0.50.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0) | Improved facial detail and arena lighting in all three Remastered games, with thunder timed to lightning. |
 | [**v0.49.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1) | Fixed a rare crash in Mortal Kombat II when the screen cleared just after a sound command. |

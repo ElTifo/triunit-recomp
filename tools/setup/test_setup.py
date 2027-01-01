@@ -348,8 +348,14 @@ class VersionTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[2]
         header=(root/'native/launcher/launcher_setup.hpp').read_text(encoding='utf-8')
         launcher=re.search(r'kSetupVersion="([^"]+)"',header).group(1)
-        manifest=json.loads((root/'recomplauncher.json').read_text(encoding='utf-8'))['prepare']['version']
-        self.assertEqual((setup.SETUP_VERSION,launcher),(manifest,manifest))
+        manifest=json.loads((root/'recomplauncher.json').read_text(encoding='utf-8'))
+        prepare=manifest['prepare']
+        self.assertEqual(setup.SETUP_VERSION,launcher)
+        self.assertEqual(prepare['done'],['{install}/generated/triunit-'+launcher+'.ready'])
+        self.assertFalse({'timeout','version'} & prepare.keys())
+        game,=manifest['inputs']
+        self.assertEqual((game['id'],game['formats']),('game',[{'type':'folder'}]))
+        self.assertEqual(prepare['args'],['--prepare','--roms','{input:game}'])
 
 
 class FightersTests(unittest.TestCase):

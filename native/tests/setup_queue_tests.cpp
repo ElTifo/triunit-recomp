@@ -1,6 +1,7 @@
 // Setup queue of the launcher against a stub tools/setup/setup.py (no ROM): Python lookup through --requirements,
 // per-game progress, verify report, failure, Cancel of the whole process tree and the saved ROM folders.
 #include "launcher_backend.hpp"
+#include "launcher_setup.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -57,6 +58,10 @@ int wmain(int argc,wchar_t** argv){
   {std::ofstream f(root/L"tools/setup/setup.py",std::ios::binary);f<<stub;}
   {
    mklauncher::Backend b(root);
+   const auto receipt=root/L"generated"/(std::string("triunit-")+mklauncher::kSetupVersion+".ready");
+   check(b.setPrepareComplete(false)&&!fs::exists(receipt),"no previous preparation");
+   check(b.setPrepareComplete(true)&&fs::is_regular_file(receipt),"preparation receipt saved");
+   check(b.setPrepareComplete(false)&&!fs::exists(receipt),"new preparation clears the old receipt");
    check(!b.queueSetup(0,true),"no folder: setup refused");
    check(!b.setRomFolder(0,root/L"absent"),"missing folder refused");
    for(int i=0;i<3;++i)check(b.setRomFolder(i,root/L"roms"),"folder accepted");

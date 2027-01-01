@@ -139,7 +139,7 @@ void writePreferences(const fs::path& path,const std::string& bytes){
    created=true;
    DWORD written=0;
    if(!WriteFile(file.h,bytes.data(),DWORD(bytes.size()),&written,nullptr)||written!=bytes.size()||!FlushFileBuffers(file.h))throw std::runtime_error("write config");}
-  for(unsigned attempt=0;;++attempt){
+  for([[maybe_unused]] unsigned attempt=0;;++attempt){
    unlinked(path);unlinked(temporary);
    if(MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))break;
    const auto error=GetLastError();
@@ -669,6 +669,16 @@ bool Backend::saveSetupFolders()const{
  std::string bytes=acknowledged_?"acknowledged=1\n":"";
  for(size_t i=0;i<size_t(supportedGames);++i)if(!setupGames_[i].folder.empty())bytes+=setupId(i)+"="+setupGames_[i].folder.u8string()+"\n";
  try{writePreferences(root_/setupFoldersFile,bytes);return true;}catch(...){return false;}
+}
+// One receipt for --prepare, whichever subset of the three games the folder holds.
+bool Backend::setPrepareComplete(bool ready)const{
+ try{
+  const auto path=root_/L"generated"/(std::string("triunit-")+kSetupVersion+".ready");
+  unlinked(path);
+  if(ready)writePreferences(path,std::string(kSetupVersion)+"\n");
+  else if(fs::exists(path))return fs::is_regular_file(path)&&fs::remove(path);
+  return true;
+ }catch(...){return false;}
 }
 bool Backend::setRomFolder(int index,const fs::path& folder){
  if(index<0||index>=supportedGames)return false;

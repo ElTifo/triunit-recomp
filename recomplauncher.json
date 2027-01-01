@@ -3,19 +3,24 @@
   "format": 1,
   "name": "TriUnit Recomp",
   "repo": "macielrecomp/triunit-recomp",
-  "game": {
-    "kind": "folder",
-    "label": "The folder with your own ROM files of a supported board revision (see Compatibility in the README). One folder can hold every game, directly, in mk1, mk2 and mk3 subfolders or as mk.zip, mk2.zip and mk3.zip; a file is used when its content matches the setup's manifests exactly, whatever its name."
-  },
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Folder with your own arcade ROMs",
+      "help": "Pick a folder with one or more supported board revisions (see Compatibility in the README). Use loose files, mk1, mk2 and mk3 subfolders, or mk.zip, mk2.zip and mk3.zip.",
+      "formats": [{"type": "folder"}]
+    }
+  ],
   "start": {
+    "opens": "launcher",
     "program": ["triunit.exe", "triunit"]
   },
   "prepare": {
     "program": ["triunit.exe", "triunit"],
-    "args": ["--prepare", "--roms", "{game}"],
+    "args": ["--prepare", "--roms", "{input:game}"],
     "label": "Checking your ROM files, then generating and compiling each game on this PC",
-    "timeout": 3600,
-    "version": "60",
+    "done": ["{install}/generated/triunit-61.ready"],
     "options": [
       {
         "id": "own_roms",

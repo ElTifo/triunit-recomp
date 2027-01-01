@@ -118,6 +118,7 @@ public:
  const SetupGame& setupGame(int index)const{return setupGames_.at(size_t(index));}
  const SetupRequirements& setupRequirements()const{return requirements_;}
  bool setRomFolder(int index,const std::filesystem::path& folder);
+ bool setPrepareComplete(bool ready)const;
  // The user confirms owning the original board/ROM files before any verify or build (saved in setup.cfg).
  bool romsAcknowledged()const{return acknowledged_;}
  bool acknowledgeRoms(bool value);
