@@ -32,6 +32,7 @@ void Mk5Scanout::ReadLook(unsigned page){
     look_read=true;
     using namespace mk5widescreen;
     const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes; a chosen screen's text off one
+    fight_mode=Shifting(mode)||(mode<16&&(kAfterModes>>mode&1));
     const auto pointer=[&](unsigned s){
         if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;};
@@ -46,9 +47,10 @@ void Mk5Scanout::ReadLook(unsigned page){
     const auto last_hud=hud;const auto last_emit=emit;const mk5art::Frame last_art=art;hud={};art={};
     emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,pointer);
     if(!presentation)return;
-    if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,pointer,rom,ram);
+    if(fight_mode)hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,pointer,rom,ram);
     else if(const auto* k=mk5look23::Screen(mk5look23::kScreens1,mode,pointer)){hud=mk5look23::ReadHud(k->rules,k->count,256,1,pointer,rom,ram,mk5look23::kScreenFade);hud.low=k->low;}
     const auto arena=mk5look::Read(pointer);const uint16_t sky=memory.palette[0x003f];
+    arena_shown=arena!=mk5look::Arena::none || look_arena;
     if(uint8_t(arena)!=look_arena || mk5look::Sum(sky)>mk5look::Sum(look_sky)){look_arena=uint8_t(arena);look_sky=sky;}
     const auto stage=stages?mk5art::Stage(arena,pointer):mk5look::Arena::none;const bool on=stage!=mk5look::Arena::none && (stages>>(unsigned(stage)-1)&1);   // off: the arcade's stage
     const auto view=presentation->page_views[page].known?presentation->page_views[page]:presentation->ReadView();
@@ -117,19 +119,55 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                         covered && !fighter_complete.backdrop.empty()?fighter_complete.backdrop.data():nullptr,art_complete.data(),width_,height_,art_done.cam+int(kWideWidth-width_)/2,covered?fighter_complete.covered.data():nullptr},art_cache);
                     Bleed(0);fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
+            auto& f=fighter_complete;
+            const auto put=[&](int x,int y,int from){   // a pixel of the arcade's frame takes another's of its row
+                const size_t line=size_t(y)*width_,to=line+size_t(x),a=line+size_t(from);
+                complete[to]=complete[a];
+                if(!backdrop_complete.empty())backdrop_complete[to]=backdrop_complete[a];
+                if(f.serial){f.underlay[to]=f.underlay[a];if(!f.backdrop.empty())f.backdrop[to]=f.backdrop[a];}
+                if(!wide_video || wide_work.size()!=size_t(kWideWidth)*height_)return;
+                const size_t wide=size_t(y)*kWideWidth+(kWideWidth-width_)/2;
+                wide_work[wide+size_t(x)]=wide_work[wide+size_t(from)];
+                if(wide_present){wide_source_work[wide+size_t(x)]=int16_t(from);wide_blood_work[wide+size_t(x)]=0;}
+                if(draw_sampler.valid)draw_sampler.Generated(wide+size_t(x));
+            };
             if(panels && art_work.size()==complete.size()){
-                auto& f=fighter_complete;
                 mk5panels::Finish(panels,art_work,width_,height_,complete,f.serial?f.underlay.data():nullptr,
                     backdrop_complete.empty()?nullptr:backdrop_complete.data(),f.serial && !f.backdrop.empty()?f.backdrop.data():nullptr);
+                mk5finish::Patch(int(width_),int(height_),[&](int x,int y){const auto k=art_work[size_t(y)*width_+size_t(x)];return k==mk5panels::Hole?1:k==mk5panels::Wall?2:0;},put);
+                if(!wide_video && panels.story){   // the portraits of the credits page end short on the right: the stone on their other side frames them there too
+                    const int w=int(width_),h=int(height_);int gap=0;
+                    const auto hole=[&](int x){for(int y=0;y<h;++y)if(art_work[size_t(y)*width_+size_t(x)]!=mk5panels::Hole)return false;return true;};
+                    while(gap<=mk5wide::kFlatShort && hole(w-1-gap))++gap;
+                    for(int y=0;gap && gap<=mk5wide::kFlatShort && y<h;++y){
+                        const auto* kind=art_work.data()+size_t(y)*width_;int wall=w-1-gap;
+                        if(kind[wall]==mk5panels::Wall)continue;
+                        while(wall>=gap && kind[wall]!=mk5panels::Wall)--wall;
+                        if(wall>=gap)for(int k=0;k<gap;++k)put(w-gap+k,y,wall-k);
+                    }
+                }
+            }else if(presentation && !wide_video && !art_done && width_==unsigned(mk5wide::kVisible)){
+                const auto grown=[&](size_t i,int column){put(int(i%width_),int(i/width_),column);};
+                if(!mk5wide::FlatMargins(complete.data(),height_,grown,0,title_field) && !fight_mode && !arena_shown && !select.now)mk5wide::CloseEnds(complete.data(),height_,grown,0);
             }
             if(!select.now)select_done={};
             else{const auto cell=select_done.cell;select_done=select.now;std::copy_n(cell.begin(),mk5select::kMedal,select_done.cell.begin());if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
             if(wide_video){
-                if(wide_soft_work&&!art_done.gpu&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins); a painted stage has its own
-                    mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){
+                // A picture the game writes text on counts as one that fills its margins, and leaves them black.
+                const auto black=[&]{for(size_t i=0;i<wide_work.size();++i)if(!mk5wide::ArcadeColumn(int(i%kWideWidth)) && (wide_work[i]&0xffffff))return false;return true;};
+                const bool soft=wide_soft_work || (presentation && !panels && !fight_mode && !arena_shown && !select.now && black());
+                if((soft||title_field)&&!art_done.gpu&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins); a painted stage has its own
+                    const auto grown=[&](size_t i,int column){
+                        if(wide_present){wide_source_work[i]=int16_t(column);wide_blood_work[i]=0;}
+                        if(!wide_emit_work.empty())wide_emit_work[i]=0;
+                        if(draw_sampler.valid)draw_sampler.Generated(i);};
+                    const bool flat=presentation && !panels.tower && mk5wide::FlatMargins(wide_work.data(),height_,grown,mk5wide::kWideMargin,title_field);
+                    if(!flat && presentation && !panels && !fight_mode && !arena_shown && !select.now)mk5wide::CloseEnds(wide_work.data(),height_,grown,mk5wide::kWideMargin);
+                    if(!flat && soft)mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){
                         if(panels && panels.tower && width_==mk5wide::kVisible){
-                            const unsigned x=unsigned(i%kWideWidth),left=mk5wide::kWideMargin;
-                            const size_t from=(i/kWideWidth)*width_+(x<left?left-1-x:width_-1-(x-left-width_));
+                            constexpr unsigned kStone=48;   // at the right the tower's frame stands 55 columns from the edge: the stone turns back before it
+                            const unsigned x=unsigned(i%kWideWidth),left=mk5wide::kWideMargin,past=x<left?0:x-left-width_;
+                            const size_t from=(i/kWideWidth)*width_+(x<left?left-1-x:width_-1-(past<kStone?past:2*kStone-1-past));
                             if((x<left || x>=left+width_) && art_work[from]==mk5panels::Wall)wide_work[i]=complete[from];
                         }
                         if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
@@ -209,8 +247,13 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                 under_kind=art.Of(b&0x7fff);shown_kind=mk5art::kAir;}}
         art_work[rows_*width_+x]=uint8_t(shown_kind|under_kind<<4);
     }
-    if(panels)for(unsigned x=0;x<width_;++x)
-        art_work[rows_*width_+x]=enabled?panels.Of(memory.vram[row+((col+x)&511)]):mk5panels::Keep;
+    if(rows_==height_/2)title_field=enabled && finish.active && finish.slot[memory.vram[row+(col&511)]>>8&127]==mk5finish::Title;
+    if(panels)for(unsigned x=0;x<width_;++x){
+        const size_t i=rows_*width_+x;
+        const uint16_t pen=memory.vram[row+((col+x)&511)];
+        const auto k=enabled?panels.Of(pen):mk5panels::Keep;
+        art_work[i]=k==mk5panels::Keep && enabled && !(pen&0x7f00) && !(work[i]&0xffffff)?mk5panels::Hole:k;   // bank 0: the page's own black, never a portrait's
+    }
     if(presentation && presentation->FighterVideo().enabled()){
         const auto start=rows_*width_;
         fighter_work.Line(presentation->FighterVideo(),rows_,row,col,work.data()+start,

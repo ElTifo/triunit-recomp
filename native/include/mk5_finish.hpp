@@ -7,14 +7,41 @@
 // Presentation only. Palette identities from the local attract and campaign captures.
 // All light comes from the live pen, so a fade to black never leaves a glowing rim.
 namespace mk5finish {
-enum Material : uint8_t { Keep, Title, Brass, Plate, Rays, Meter, Ink, Cobalt, Scarlet, Silver, Gold,
+// The arcade draws some of its walls short of the screen: a notch at a side, a piece missing at the top or the bottom,
+// black. The row's own stone goes on there, mirrored. kind(x,y): 0 other, 1 black, 2 wall; put(x,y,from column).
+template<class Kind,class Put> void Patch(int w,int h,Kind kind,Put put) {
+    constexpr int kAcross=20,kDeep=16;
+    for(int y=0;y<h;++y)for(const bool right:{false,true}){
+        const auto at=[&](int k){return right?w-1-k:k;};
+        int gap=0;
+        while(gap<=kAcross && kind(at(gap),y)==1)++gap;
+        if(!gap || gap>kAcross || kind(at(gap),y)!=2)continue;
+        for(int k=0;k<gap;++k){const int from=2*gap-1-k;put(at(k),y,at(kind(at(from),y)==2?from:gap));}
+    }
+    for(const bool low:{false,true})for(int x=0;x<w;++x){
+        const auto row=[&](int k){return low?h-1-k:k;};
+        int deep=0;
+        while(deep<=kDeep && kind(x,row(deep))==1)++deep;
+        if(deep>kDeep)continue;
+        for(int k=0;k<deep;++k){
+            const int y=row(k);
+            int a=x,b=x;
+            while(a>=0 && kind(a,y)==1)--a;
+            while(b<w && kind(b,y)==1)++b;
+            int nearest=2*a+1-x,beyond=2*b-1-x;
+            if(x-a>b-x)std::swap(nearest,beyond);
+            for(const int from:{nearest,beyond})if(from>=0 && from<w && kind(from,y)==2){put(x,y,from);break;}
+        }
+    }
+}
+enum Material : uint8_t { Keep, Title, Brass, Rays, Meter, Ink, Cobalt, Scarlet, Silver, Gold,
                           Basalt, Pewter, Violet, Rim, Door, Type2, Caption, Moon, Shadow, Slate,
                           Steel, Graphite, Ember, Flash, BlueBand, RedBand, Type3, Marble, Brush,
                           Stone, Photo, Bio };
 struct Frame {
     std::array<Material,128> slot{};
     unsigned mode=0;
-    bool active=false,ranking=false;
+    bool active=false;
     // A framed ending page. Use the picture's own light, never a fighter id or a
     // guessed palette address. Require a continuous recess in the violet wall.
     int left=0,right=0,top=0,bottom=0,warmth=0;
@@ -49,6 +76,12 @@ struct Frame {
         active=true;slot[wall]=Graphite;
     }
 
+    bool walled() const {return std::any_of(slot.begin(),slot.end(),[](Material m){return m==Stone || m==Graphite;});}
+    uint8_t Kind(uint16_t pen,uint32_t colour) const {   // Patch's
+        const auto m=slot[pen>>8&127];
+        return m==Stone || m==Graphite?2:colour&0xffffff?0:1;   // the black may be a picture's (MK2's endings)
+    }
+
     Material Of(uint16_t pen,unsigned y) const {
         const auto m=slot[pen>>8&127];
         const unsigned p=pen&255;
@@ -59,15 +92,12 @@ struct Frame {
         if(mode==14)return y>=52 && y<=119?(p==13?Scarlet:p==12?Gold:Keep):Keep;
         if(mode==11)return p==15?Shadow:p==12?Gold:Keep;
         if(mode==9)return p==10||p==12?Ink:Keep;
-        return p==14 && !ranking?Ink:Keep;
+        return p==14?Ink:Keep;
     }
 
     template<class Pen,class Match> void Row(unsigned w,unsigned y,Pen pen,uint32_t* shown,uint32_t* behind,Match same) const {
         // Sample the unmodified neighbours only within the same surface. In particular
         // a scrolling portrait or a glyph can never bleed into the stone beside it.
-        bool firstRow=false;
-        if(ranking && y>=32 && y<45)for(unsigned x=0;x<w;++x)
-            if((pen(x)&255)==14 && slot[pen(x)>>8&127]==Ink){firstRow=true;break;}
         uint32_t previous=0;
         for(unsigned x=0;x<w;++x){
             const uint32_t old=shown[x],c=old&0xffffff,prev=previous;
@@ -97,13 +127,12 @@ struct Frame {
                 else out=scale(272+light);
                 break;
             case Brass:out=rgb(r*(309+light)/256,g*(248+light)/256,b*(177+light)/256);break;
-            case Slate:case Plate:{
+            case Slate:{
                 const bool a=x && Of(pen(x-1),y)==k,d=x+1<w && Of(pen(x+1),y)==k;
                 const auto luma=[](uint32_t v){return int((v>>16&255)+2*(v>>8&255)+(v&255))/4;};
                 int v=(2*luma(c)+luma(a?prev:c)+luma(d?shown[x+1]:c))/4;
-                // The first line of the score table starts below the heading.
-                v=v*(224+light+(firstRow?52:0))/256;
-                out=k==Plate?rgb(v+v/16,v,v-v/22):rgb(v-v/10,v,v+v/6);
+                v=v*(224+light)/256;
+                out=rgb(v-v/10,v,v+v/6);
                 break;}
             case Rays:if(b>r && b>g)out=scale(187);break;
             case Moon:if(y<=57)out=scale(165+5*std::max(0,int(y)-40));break;
@@ -177,10 +206,6 @@ template<class Pointer> Frame Read1(unsigned mode,Pointer pointer) {
         if(p==0xffe9f870)k=Ink;
         if(mode==1)switch(p){
         case 0xffb3e020:case 0xffb3e430:case 0xffb3e840:case 0xffb3ec50:k=Title;break;
-        case 0xffe95e50:case 0xffe96520:k=Brass;break;
-        case 0xffe96ea0:f.ranking=true;k=Plate;break;
-        case 0xffe95fb0:k=Plate;break;
-        case 0xffe969f0:k=Plate;break;
         case 0xffae2ed0:case 0xffae32e0:case 0xffae36f0:case 0xffae3b00:k=Rays;break;
         }
         if(mode==9 && p==0xffea6350)k=Meter;
@@ -233,7 +258,8 @@ template<class Pointer> Frame Read2(unsigned mode,Pointer pointer) {
 template<class Pointer> Frame Read3(unsigned mode,Pointer pointer,const uint32_t* hud=nullptr,unsigned count=0) {
     Frame f;
     if(mode!=1 && mode!=3 && mode!=9 && mode!=10 && mode!=11 && mode!=12 && mode!=19)return f;
-    // The endings menu stays in service mode. Both the skyline and the blue panel cross the top band.
+    // The endings menu stays in service mode. Both the skyline and the blue panel cross the top band;
+    // so does the wall of an ending's picture, which is then the same page as in an ending reached by playing (mode 11).
     bool skyline=false,panel=false;
     f.mode=mode;
     for(unsigned i=0;i<90;++i){
@@ -241,6 +267,8 @@ template<class Pointer> Frame Read3(unsigned mode,Pointer pointer,const uint32_t
         // The attract keeps a HUD palette booked on the warning and prologue.
         if(mode==1 && p==0xffcd4980)
             for(unsigned j=0;j<count;++j)if((hud[j]>>8&127)==i)return {};
+        if(mode==12 && (p==0xffc53470 || p==0xffc53ab0))
+            for(unsigned j=0;j<count;++j)if((hud[j]>>8)==i)return Read3(11,pointer,hud,count);
         auto& k=f.slot[i];
         if(mode==12 && (p==0xfff9c630 || p==0xffc53e00)){
             for(unsigned j=0;j<count;++j)if((hud[j]>>8)==i){

@@ -36,6 +36,10 @@ int main() {
               menu.Of(0x0202,180)==mk5finish::Ink,"the endings menu shows the campaign epilogue");
         negative(!mk5finish::Read3(12,epilogue,skyline,1).active && !mk5finish::Read3(12,epilogue,skyline+1,1).active,
                  "booked palettes alone never recolour service screens");
+        const auto picture=[](unsigned i){return i==3?0xffc53470u:0u;};
+        const auto shown=mk5finish::Read3(12,picture,skyline,1);
+        check(shown.active && shown.mode==11 && shown.walled(),"the endings menu shows an ending's picture as in the campaign");
+        negative(!mk5finish::Read3(12,picture,skyline+1,1).active,"a wall only booked leaves the service screens alone");
         check(mk5finish::Read2(1,[](unsigned i){return i==1?0xffaf3130u:i==25?0xffaca7e0u:0u;}).active,
               "the HUD bank stays booked on biographies");
         const auto portrait=mk5finish::Read2(1,[](unsigned i){return i==2?0x05966f70u:i==25?0xffaca7e0u:0u;});
@@ -77,6 +81,22 @@ int main() {
             page.Picture(400,254,pens.data(),[](uint32_t p){return p==0x0301?0x403850u:0x206090u;});
             check(page.left==69 && page.right==319 && page.top==15 && page.bottom==143 &&
                   page.slot[3]==mk5finish::Graphite && page.warmth<0,"ending: keep the off-centre frame");
+        }
+        {   // MK2's ending: the page's black over the wall's first rows and MK3's short last ones take the row's own stone.
+            constexpr int W=400,H=254;
+            const auto stone=mk5finish::Read2(11,[](unsigned i){return i==3?0xffaca7e0u:0u;});
+            const auto at=[](int x,int y){return size_t(y)*W+size_t(x);};
+            std::vector<uint16_t> pens(size_t(W)*H,0x0301);std::vector<uint32_t> row(size_t(W)*H,0x506070);
+            const auto hole=[&](int x,int y){pens[at(x,y)]=0;row[at(x,y)]=0;};
+            for(int y=0;y<8;++y)for(int x=340;x<382;++x)hole(x,y);
+            for(int y=200;y<H;++y)for(int x=389;x<W;++x)hole(x,y);
+            for(int y=100;y<120;++y)for(int x=150;x<200;++x)hole(x,y);   // a picture not drawn yet
+            check(stone.walled() && !climb.walled(),"wall: only a page of stone");
+            const auto shown=row;bool own=true;
+            mk5finish::Patch(W,H,[&](int x,int y){return stone.Kind(pens[at(x,y)],shown[at(x,y)]);},
+                             [&](int x,int y,int from){own&=pens[at(from,y)]==0x0301;row[at(x,y)]=row[at(from,y)];});
+            size_t black=0;for(const uint32_t c:row)black+=!c;
+            check(own && black==1000,"wall: its stone fills the notches at the edges and no black inside");
         }
         for(const auto& f:{climb,vs}){
             check(f.active,"tablets: frame found");

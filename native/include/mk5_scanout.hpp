@@ -37,7 +37,8 @@ class Mk5Scanout {
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look23::HudFrame hud;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
     mk5panels::Frame panels;   // uses art_work while no stage is shown
-    mk5finish::Frame finish;
+    mk5finish::Frame finish;bool title_field=false;   // the frame is the title, its dithered red out to the left edge
+    bool fight_mode=false,arena_shown=false;   // arena_shown: in any mode (the attract's demo fights), and one frame after its palettes went
     bool look_read=false,look_kept=false;uint64_t look_seen=UINT64_MAX;   // look_seen: the frame whose blood and people were read, at its first line: an undone one (F6) reads its look again halfway down
    
     uint8_t look_arena=0;uint16_t look_sky=0;
@@ -88,7 +89,7 @@ class Mk5Scanout {
     void line(const Mk5ScanlineEvent&,const std::array<uint16_t,32>&);
     template<class A> friend void Fields(A& a,Mk5Scanout& s){   // save states, the partial frame included
         if(a.snapshot)a(s.storm.arena,s.storm.next,s.storm.last);
-        else if constexpr(A::reading)s.storm={};
+        else if constexpr(A::reading){s.storm={};s.title_field=false;}
         if(s.thunder)s.thunder->Snapshot(a);
         a(s.width_,s.height_,s.rows_,s.frames_,s.last_frame_quanta_,s.collecting,s.scenery_visible,s.work,s.complete,
           s.backdrop_work,s.backdrop_complete,s.blood_cover,s.fighter_work,s.fighter_complete,s.blood_shade,s.frame_shade,

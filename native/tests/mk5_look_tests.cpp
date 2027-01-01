@@ -135,7 +135,21 @@ int main(int argc, char** argv) try {
         const unsigned width=wide?534:kWidth,offset=wide?67:0;
         check((shown[offset+10]&0xffffff)!=expand(v.memory.palette[0x1a09]) &&
               shown[offset+10]>shown[width*30+offset+10],"tablets: live ranking has directional light in both views");
-        v.memory.palette[0x1a09]=0;v.Present();
+        // The user's pick (01/01/2027): grey stone on every one of these pages, in every mode that shows them.
+        const auto before=shown;
+        for(unsigned mode:{1u,3u,11u}){
+            v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=uint16_t(mode);
+            std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);v.Present();
+            const auto& page=wide?v.screen->wide_presentation():v.screen->pixels();
+            const uint32_t c=page[offset+10];const int r=c>>16&255,b=c&255;
+            check(std::abs(r-b)<=8 && r>0,"tablets: grey stone, no bronze");
+            std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1a09);v.Present();
+            check((wide?v.screen->wide_presentation():v.screen->pixels())==before,"tablets: the same page in every mode");
+        }
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=mk5select::kChoosing;v.Present();
+        negative(!v.screen->panels,"panels: the select screen keeps its own look");
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        std::fill(v.memory.palette.begin(),v.memory.palette.end(),0);v.Present();
         check(((wide?v.screen->wide_presentation():v.screen->pixels())[offset+10]&0xffffff)==0,"tablets: black fade");
     }
     {
@@ -143,7 +157,7 @@ int main(int argc, char** argv) try {
         page.Hold(25,mk5select::kStone); page.Hold(26,0xffe96ea0);
         page.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
         page.Present();
-        negative(!page.screen->panels,"panels: ranking stone alone is not a profile");
+        check(page.screen->panels && page.screen->panels.story,"panels: the ranking shares the profiles' stone");
         for(bool ending:{false,true})for(unsigned i=0;i<(ending?14u:7u);++i){
             const uint32_t entry=(ending?0xffde9080:0xffdeac10)+32*i;
             const uint32_t photo=page.Rom(entry) | uint32_t(page.Rom(entry+16))<<16;
@@ -161,7 +175,7 @@ int main(int argc, char** argv) try {
             row[12]=14; row[13]=15;
             page.Present();
             const auto& f=page.screen->panels;
-            check(f && f.story && !f.tower && page.At(3,10)==(ending?mk5panels::kReflections[i/2]:mk5panels::kBronze),"panels: reflection follows the page");
+            check(f && f.story && !f.tower && page.At(3,10)==mk5panels::kSteel,"panels: a steel lip on every page");
             for(unsigned j:{4,5,6,7,12,13})check(page.At(j,10)==expand(page.memory.palette[row[j]]),"panels: keep every photo bank, letter and shadow");
         }
     }
@@ -178,9 +192,60 @@ int main(int argc, char** argv) try {
         for(unsigned y=0;y<kRows;++y){
             const auto* row=wide.data()+y*mk5wide::kLayerWidth;
             const auto* src=center.data()+y*mk5wide::kVisible;
-            same &= std::equal(src,src+400,row+67) && row[0]==src[66] && row[533]==src[333];
+            same &= std::equal(src,src+400,row+67) && row[0]==src[66] && row[514]==src[352] && row[515]==src[352] && row[533]==src[370];   // never past column 345, the tower's frame
         }
         check(same,"panels: wide tower extends stone without moving the arcade columns");
+    }
+    {   // the wall ends 7 columns short at the right, and a piece of its first rows is missing (an ending's page): its stone goes on
+        Rig v(program,graphics,true,0);
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=11;
+        v.Hold(25,mk5select::kStone);v.Hold(26,0xffe96ea0);v.memory.palette[0]=0;
+        std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<7;++x)v.memory.vram[(kTop+y)*512+kLeft+kWidth-1-x]=0;
+        for(unsigned y=0;y<6;++y)for(unsigned x=20;x<40;++x)v.memory.vram[(kTop+y)*512+kLeft+x]=0;
+        for(unsigned x=20;x<40;++x)v.memory.vram[(kTop+20)*512+kLeft+x]=0;
+        v.Present();
+        bool whole=true;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<kWidth;++x)whole&=(v.At(x,y)!=0)==!(y==20 && x>=20 && x<40);
+        check(whole,"panels: the wall reaches the screen's edges, black inside it stays");
+    }
+    {   // the credits page: stone, then portraits that end 11 columns short at the right, in 4:3 framed by that stone
+        Rig v(program,graphics,true,0,true);constexpr unsigned X=mk5wide::kVisible,L=mk5wide::kMargin;
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        v.Hold(25,mk5select::kStone);v.Hold(26,0xffe96ea0);v.Hold(5,0xffea08e0);v.memory.palette[0]=v.memory.palette[0x0501]=0;
+        const auto pen=[&](unsigned x,unsigned y)->uint16_t&{return v.memory.vram[(kTop+y)*512+L+x];};
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<X;++x)pen(x,y)=x<X-71?0x1900+x%40+1:x>=X-11?0:y<8 && x<X-60?0x0501:0x0503;
+        v.Present();
+        const auto at=[&](unsigned x,unsigned y){return v.screen->pixels()[y*X+x]&0xffffff;};
+        bool framed=true,own=true;unsigned lit=0;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=X-71;x<X;++x)
+            if(x>=X-11){framed&=at(x,y)==at(X-72-(x-(X-11)),y);lit+=at(x,y)!=0;}
+            else own&=at(x,y)==expand(v.memory.palette[pen(x,y)]);
+        check(framed && lit>kRows*8,"panels: the credits' portraits end on stone in 4:3, not on black");
+        check(own,"panels: a portrait's own black takes no stone");
+    }
+    for(bool wide:{false,true})for(bool title:{true,false}){   // the title: a dithered red, 4 columns short at the right, over margins the page left black
+        Rig v(program,graphics,true,0,true);constexpr unsigned X=mk5wide::kVisible,L=mk5wide::kMargin;
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        v.Hold(4,title?0xffb3ec50:0xffae2ed0);v.memory.palette[0]=0;v.memory.palette[0x0423]=0x3000;v.memory.palette[0x0417]=0x2c00;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<512;++x)v.memory.vram[(kTop+y)*512+x]=x<L || x>=L+X-4?0:(x*7+y*3)%5<2?0x0423:0x0417;
+        if(wide){v.video->EnableWide(program.bytes);v.video->wide.page_soft.fill(false);v.screen->EnableWidePresentation(*v.video);}
+        v.Present();
+        const auto& shown=wide?v.screen->wide_presentation():v.screen->pixels();
+        const unsigned width=wide?534:X;
+        bool full=true;for(unsigned y=0;y<kRows;++y)full&=(shown[y*width]&0xffffff) && (shown[(y+1)*width-1]&0xffffff);
+        check(full,title?"title: the red reaches both edges":"another page's short end is closed, and its black margins are soft sides");
+        if(title)continue;
+        // What only the closing does: the columns beside the short end are stretched (a soft side fills the end alone).
+        const auto closed=[&]{const auto& p=wide?v.screen->wide_presentation():v.screen->pixels();bool same=true;
+            for(unsigned y=0;y<kRows;++y)same&=(p[y*width+(wide?mk5wide::kWideMargin:0)+X-20]&0xffffff)==expand(v.memory.palette[v.memory.vram[(kTop+y)*512+L+X-20]]);
+            return !same;};
+        check(closed(),"a page's short end is closed");
+        if(wide)v.video->wide.page_soft.fill(true);
+        v.screen->stages=0;v.Hold(5,0xffe854c0);v.Present();   // the attract's demo fight on the arcade's Courtyard: the same mode
+        negative(!closed(),"a demo fight's short end stays as the arcade's");
+        v.memory.ram[(mk5widescreen::kPaletteTable+5*mk5widescreen::kPaletteEntry+0x20-0x01000000)/16]=0;v.Present();negative(!closed(),"also in the frame after its palettes went");
+        v.Present();check(closed(),"and the next page is closed again");
     }
     for(bool tower:{true,false}){
         Rig v(program,graphics,true,0),original(program,graphics,false,0);
@@ -195,7 +260,7 @@ int main(int argc, char** argv) try {
             a->Present();
         }
         check(v.At(4,10)==original.At(4,10) && v.At(9,10)==original.At(9,10),"panels: photo and red emblem untouched");
-        check(v.At(3,10)!=v.At(2,10) && v.At(5,10)!=v.At(3,10) && original.At(2,10)==original.At(3,10),"panels: bronze outside only, light from left");
+        check(v.At(3,10)!=v.At(2,10) && v.At(5,10)!=v.At(3,10) && original.At(2,10)==original.At(3,10),"panels: steel outside only, light from left");
         if(tower){   // the font's pen 2 starts red, then the tower uses blue (fcr 450)
             check(v.At(15,10)==original.At(15,10) && (v.At(15,10)>>16)>0,"panels: keep red on the same pen");
             for(auto* a:{&v,&original}){a->memory.palette[2]=31; a->Present();}

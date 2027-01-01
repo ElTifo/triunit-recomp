@@ -130,6 +130,43 @@ void straight(){
     SoftMargins(picture.data(),H,true,[](size_t){});
     for(unsigned y=0;y<H;++y)for(int x=kWideMargin+kVisible-kShortBy;x<W;++x)
         need(picture[size_t(y)*W+size_t(x)]&0xffffffu,"no black column between a short picture and its soft side");
+    // Plain bands, 17 columns short on the right (MK2's sound logo): they go on to both edges, each line in its own colour.
+    std::vector<uint32_t> bands(size_t(W)*H,0xff000000u);
+    for(unsigned y=0;y<H;++y)if(y<90||y>=160)for(int x=kWideMargin;x<kWideMargin+kVisible-17;++x)bands[size_t(y)*W+size_t(x)]=0xff000000u|(255-y/2);
+    std::vector<uint32_t> narrow;for(unsigned y=0;y<H;++y){const auto line=bands.begin()+y*W+kWideMargin;narrow.insert(narrow.end(),line,line+kVisible);}
+    need(FlatMargins(narrow.data(),H,[](size_t,int){},0),"plain bands in 4:3");
+    for(unsigned y=0;y<H;++y)need(narrow[size_t(y+1)*kVisible-1]==narrow[size_t(y)*kVisible],"plain bands reach the arcade's right edge in 4:3");
+    auto textured=bands;for(unsigned y=0;y<H;++y)textured[size_t(y)*W+size_t(kWideMargin+y%9)]^=0x10;
+    bool right=true;
+    need(FlatMargins(bands.data(),H,[&](size_t i,int column){right&=column==(int(i%W)<kWideMargin?0:kVisible-18);})&&right,"plain bands name the arcade column they go on from");
+    for(unsigned y=0;y<H;++y)for(int x:{0,kWideMargin-1,kWideMargin+kVisible-17,W-1})
+        need(bands[size_t(y)*W+size_t(x)]==bands[size_t(y)*W+size_t(kWideMargin+5)],"plain bands reach the screen's edges without a seam");
+    const auto kept=textured;
+    need(!FlatMargins(textured.data(),H,[](size_t,int){})&&textured==kept,"a picture with texture keeps its soft sides");
+    std::fill(bands.begin(),bands.end(),0xff000000u);
+    need(!FlatMargins(bands.data(),H,[](size_t,int){}),"a black screen has no bands");
+    std::vector<uint32_t> fight(size_t(kVisible)*H,0xffffffffu);const auto flash=fight;
+    FlatMargins(fight.data(),H,[](size_t,int){},0);need(fight==flash,"a fight's white flash in 4:3 stays as it is");
+    for(unsigned y=0;y<H;++y)for(int x=0;x<kVisible;++x)fight[size_t(y)*kVisible+size_t(x)]=(x*31+int(y)*17)%7?0xff305070u:0xff000000u;
+    const auto scene=fight;need(!FlatMargins(fight.data(),H,[](size_t,int){},0)&&fight==scene,"scenery in 4:3 stays as it is");
+    std::vector<uint32_t> art2(size_t(kVisible)*H,0xff000000u);   // 30 lines end 4 columns short, 10 lines 6, the rest out to the edge
+    for(unsigned y=0;y<H;++y)for(int x=0;x<kVisible-(y<30?4:y<40?6:0);++x)art2[size_t(y)*kVisible+size_t(x)]=0xff000001u+uint32_t(x);
+    CloseEnds(art2.data(),H,[](size_t,int){},0);
+    const auto last=[&](unsigned y,int k){return art2[size_t(y+1)*kVisible-1-size_t(k)]&0xffffffu;};
+    bool stretched=true;for(int k=0;k<kEndStretch+4;++k)stretched&=last(0,k)==uint32_t(kVisible-(k<kEndStretch?4+k*(kEndStretch-4)/kEndStretch:k));
+    need(stretched,"a straight short end goes on to the edge, its last columns stretched over the gap");
+    need(!last(35,0)&&last(50,0)==unsigned(kVisible),"a few ragged lines and whole lines stay as they are");
+    std::vector<uint32_t> left(size_t(W)*H,0xff000000u);   // 16:9, the left side: 100 lines end 5 columns short
+    for(unsigned y=50;y<150;++y)for(int x=5;x<kVisible;++x)left[size_t(y)*W+size_t(kWideMargin+x)]=0xff000001u+uint32_t(x);
+    bool named=true;CloseEnds(left.data(),H,[&](size_t i,int column){named&=(left[i]&0xffffffu)==uint32_t(column+1);},kWideMargin);
+    need(named&&(left[size_t(60)*W+kWideMargin]&0xffffffu)==6&&!(left[size_t(60)*W+kWideMargin-1]&0xffffffu),"the left end is closed up to the arcade's edge, each pixel with the column it came from");
+    std::vector<uint32_t> grid(size_t(kVisible)*H,0xff000000u);   // a test grid's thin lines; then slanted lines that mostly reach the edge
+    for(int thick:{1,2})for(int inset:{2,4,8}){
+        for(unsigned y=0;y<H;++y)for(int x=0;x<kVisible;++x)grid[size_t(y)*kVisible+size_t(x)]=x>=inset&&x<kVisible-inset&&((x-inset)%16<thick||int(y%16)<thick)?0xffffffffu:0xff000000u;
+        const auto thin=grid;CloseEnds(grid.data(),H,[](size_t,int){},0);need(grid==thin,"a test grid stays as it is");
+    }
+    for(unsigned y=0;y<H;++y)for(int x=0;x<kVisible;++x)grid[size_t(y)*kVisible+size_t(x)]=x<int(y%5)||x>=kVisible-int(y%5)?0xff000000u:0xff305070u;
+    const auto slanted=grid;CloseEnds(grid.data(),H,[](size_t,int){},0);need(grid==slanted,"a picture that reaches the edge stays as it is");
 }
 void backdrop(){
     constexpr unsigned H=40;constexpr uint32_t kGrey=0xff808080u,kArt=0xffffffffu;
