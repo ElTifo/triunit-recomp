@@ -7,6 +7,7 @@
 #include "../include/mk5_stage_bicubic.hpp"
 #include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_hud_pens.hpp"
+#include "../include/mk5_finish.hpp"
 #include <bitset>
 #include <climits>
 #include <optional>
@@ -76,6 +77,7 @@ class Scanout {
         if(stage==S::forest)art_.shift=mk2art::Moor(art_.cam,(wide_present_?video.wide_stands:video.stands)[page&1],!wide_present_,[&](const mk2art::Stand& b){return wide_present_?int(b.left):((int(b.left)-int(column)+100)&511)-100;});
         return art_on_=true;
     }
+    mk5finish::Frame finish_;
     mk2select::Follow select_;   // the select screen, painted by the window (mk2_select.hpp)
     void ShowSelect(mk5presentation::FighterFrame& f,const std::vector<uint32_t>& shown,unsigned width){
         if(!select_.See(shown.data(),width,height_))return;
@@ -96,6 +98,7 @@ class Scanout {
     }
     void ReadFrame(const BootVideo& video,unsigned page,unsigned column){
         look_read_=true;art_on_=false;mode_=0;door_slot_=-1;doors_work_={};emit_={};hud_={};screen_={};wet_={};
+        finish_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -104,6 +107,7 @@ class Scanout {
         // Kahn's death included): there the palettes alone name the stage (ReadScene).
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;mode_=mode;
+        if(remastered_)finish_=mk5finish::Read2(mode,slot);
         if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2::wide::kDoorTrim)door_slot_=int(s);
         const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
         if(remastered_&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
@@ -469,6 +473,11 @@ public:
                     scenery_seen|=scenery;
                 }
             }
+            if(enabled && shown && finish_.active)
+                finish_.Row(width_,rows_,[&](unsigned x,int dy=0){
+                                const auto i=((row+dy*512)&0x3fe00)+((column+x)&511);
+                                return video.BloodPixel(i)?0x7fff:video.vram[i];},
+                            shown,behind,[&](unsigned x){const auto i=(column+x)&511;return (video.BackdropPixel(row+i)&0x7fff)==pens[i];});
             scenery_visible_|=scenery_seen;
             if(door_slot_>=0&&!wide_present_&&rows_==mk2doors::kLine)for(unsigned x=0;x<width_&&!doors_work_;++x)
                 if(int(pens[(column+x)&511]>>8&0x7f)==door_slot_)doors_work_=mk2doors::At(int(x));

@@ -32,6 +32,8 @@
 #include "../include/mk5_projectiles.hpp"
 #include "../mk2/mk2_doors.hpp"
 #include "../include/mk5_hud_pens.hpp"
+#include "../include/mk5_finish.hpp"
+#include "mk3_widescreen.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
@@ -528,6 +530,11 @@ struct Scanout {
             presentation.resize(frame.size());
             backdrop.resize(frame.size());
             const uint32_t* const shown_pens = presentation_pens.data(); uint32_t* const shown = presentation.data();
+            auto finish = look_mode && look_ram ? mk5finish::Read3(look_mode(), [&](unsigned slot) {
+                const uint32_t at = mk3::wide::kPaletteTable + slot * mk3::wide::kPaletteEntry;
+                return uint32_t(look_ram(at)) | uint32_t(look_ram(at + 16)) << 16;
+            },shown_pens,kFrameWidth*mk5look23::kHudBand3) : mk5finish::Frame{};
+            finish.Picture(kFrameWidth, kFrameHeight, shown_pens, rgb);
             // A row of what is behind the pixels shown (`pens_`, `flag` a mark of theirs kept as kSceneryRgb): most show their own, the
             // same pen at the same place, so 16 at a time are taken as such and only a block with another pen looks at each. (The
             // observer's other marks name no colour: they are not compared.)
@@ -547,6 +554,9 @@ struct Scanout {
                 const uint32_t *const row_pens_ = shown_pens + y * kFrameWidth, *const behind = &backdrop_pens[(y + kTop) * kWidth + kLeft];
                 uint32_t *const row = shown + y * kFrameWidth, *const back = &backdrop[y * kFrameWidth];
                 for (size_t x = 0; x < size_t(kFrameWidth); ++x) row[x] = rgb(row_pens_[x]);
+                if (finish.active) finish.Row(kFrameWidth, line, [&](unsigned x, int = 0) {
+                    return uint16_t(row_pens_[x] & FloorBlood::kMark ? kBlackPen : row_pens_[x]);
+                }, row, nullptr, [](unsigned) { return false; });
                 under(back, behind, DmaLayers::kScenery, y);
             });
             fighter_work.Complete(frames + 1, fighters);

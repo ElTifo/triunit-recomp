@@ -61,6 +61,7 @@ void Mk5Scanout::ReadLook(unsigned page){
     look_kept=!look_kept&&last_art&&!art;
     if(look_kept){hud=last_hud;emit=last_emit;art=last_art;}
     panels=art?mk5panels::Frame{}:mk5panels::Read(mode,pointer,rom,ram);
+    finish=panels || (mode==1 && art)?mk5finish::Frame{}:mk5finish::Read1(mode,pointer);
     if(thunder){
         storm.Frame(frames_,unsigned(art.arena),mode==2 && art.arena==mk5look::Arena::pit && art.gpu);
         if(art.arena==mk5look::Arena::pit)art.pit_flash=uint32_t(storm.last);
@@ -186,6 +187,13 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             if(scenery)backdrop_work[pixel]|=mk5stage::scenery;
             scenery_visible|=scenery;
         }
+    }
+    if(finish.active && enabled){
+        const size_t first=size_t(rows_)*width_;
+        const auto at=[&](unsigned x){return row+((col+x)&511);};
+        finish.Row(width_,rows_,[&](unsigned x,int=0){return presentation->BloodPixel(at(x))?0x7fff:memory.vram[at(x)];},
+                   work.data()+first,backdrop_work.empty()?nullptr:backdrop_work.data()+first,
+                   [&](unsigned x){return (presentation->BackdropPixel(at(x))&0x7fff)==memory.vram[at(x)];});
     }
     // The looks by place's kinds, in a loop of their own: in the one above they cost every arena's scanout ~0.35 ms a frame.
     if(art)for(unsigned x=0;x<width_;++x){

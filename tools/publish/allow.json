@@ -596,6 +596,12 @@
     },
     {
       "rule": "pc-density",
+      "path": "native/include/mk5_finish.hpp",
+      "sha256": "989bde1652a7dfd96eb522fb4d437e74867f874231e0a08f7d918ca4ad445ac2",
+      "reason": "Remastered screen detection matches palette pointers (17 for MK1, 38 for MK2 and 18 for MK3). These are address identifiers only."
+    },
+    {
+      "rule": "pc-density",
       "path": "native/include/mk5_widescreen.hpp",
       "reason": "hardware-observation fact table: the MK1 widescreen shadow pass's builder, walk, streamer and RAM addresses (addresses only; no routine text)"
     },
