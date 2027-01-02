@@ -696,6 +696,33 @@ medição a frio. Em 50,94 s a varredura encontrou 161.255, 848.893 e
 de 1.667 no lote. A contagem inclui evidência de dados fora das oito
 palavras e preserva sobreposições entre dados e código.
 
+### Menu interno do MK1
+
+O menu interno nunca tinha sido traduzido. O motor parava em FFDD0D40,
+no quadro 858, quando o último toque do código abria o menu na demonstração.
+A parte `secret_menu` de `tools/mk1/partitions.json` tem 485 PCs, todos
+executados pelo Original. A volta do menu reinicia o jogo a quente e
+regrava os registradores 0 a 27. Os de vídeo, do host e de pixel recebem o
+valor que já tinham, e CONVSP e CONVDP voltam a zero.
+`Mk5IrqController::WriteIo16` aceita isso e ainda recusa valor novo nos
+registradores de vídeo, do host e de pixel.
+
+`python tools/oracle/mk1_secret_menu.py` compara 22 rotas com o Original:
+CPU e relógio na primeira execução de cada endereço. Memória, vídeo e som não entram
+na comparação. A rota `secret-menu` de `tools/mk1/routes.py` abre o menu,
+entra em HELLO, de onde o jogo reinicia, e volta à demonstração. Sem a partição, ela para em FFDD0D40.
+
+Na contabilidade, o jogo escreve ERROR ao lado de um contador do CMOS com
+soma de verificação inválida, e o motor parava ali, em FFDFFAE0. A rota
+`bookkeeping` parte desse caso: o Original grava o contador de moedas, e a
+imagem do CMOS é tirada antes da gravação da soma, como numa queda de energia.
+
+O Original não executou estes trechos nas 22 rotas, e eles seguem fora do
+laço principal: FFDFCEB0 a FFDFCF50 (erro da placa de som), FFE0ADC0 a
+FFE0ADF0 (volta do final),
+FFE28250, FFE227B0 a FFE227E0 e FFE22AB0 a FFE22B10. Dos dois últimos, seis PCs
+existem só no grafo de boot.
+
 ### Custo da geração
 
 Faixas de tempo de duas rodadas com a lógica anterior e três com a atual,

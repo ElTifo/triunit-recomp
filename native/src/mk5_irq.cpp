@@ -188,7 +188,9 @@ bool Mk5IrqController::WriteIo16(uint32_t pc,uint32_t address,uint16_t value){
     if(address<0xc0000000 || address>0xc00001f0 || (address&15))throw std::runtime_error("MK 5.0 IRQ: invalid IO word address");
     unsigned index=(address-0xc0000000)/16;
     if(!started_){io_[index]=value;requested_|=1u<<index;cpu_.writes.push_back({pc,address,value});return false;}
-    if(index!=8 && index!=9 && index!=10 && index!=11 && index!=17 && index!=18 && index!=20 && index!=30)throw std::runtime_error("MK 5.0 IRQ: unsupported IO mutation");
+    // The restart after the secret menu rewrites registers 0..27 (ffc98460). The raster, host and pixel ones keep their
+    // value there, which has no effect on the chip; a new value stays unsupported. CONVSP (19) is stored alone, as CONVDP.
+    if(index!=8 && index!=9 && index!=10 && index!=11 && index!=17 && index!=18 && index!=19 && index!=20 && index!=30 && (index>27 || value!=io_[index]))throw std::runtime_error("MK 5.0 IRQ: unsupported IO mutation");
     if(index==8 && (value&0x6000)!=0x6000)throw std::runtime_error("MK 5.0 IRQ: unsupported raster mode change");
     bool taken=false;
     if(index==17)taken=WriteEnable(pc,value);

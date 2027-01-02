@@ -50,7 +50,7 @@ def reader_digest(readers):
 
 def service_only():
     """New MK1 sites, excluding instructions already in the boot or task graph."""
-    return set(g1.table('service'))-set(g1.table('boot'))-set(g1.table('task_body'))
+    return (set(g1.table('service'))|set(g1.table('secret_menu')))-set(g1.table('boot'))-set(g1.table('task_body'))
 
 
 def candidate_data(game,proof,rows,sites):

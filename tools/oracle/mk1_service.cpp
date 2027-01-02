@@ -69,17 +69,19 @@ int wmain(int argc,wchar_t** argv)try{
     boot.ports=released;
     boot.pending=0x400;
     boot.raster_from_reset=true;
+    boot.stop_at_main=true;
     auto result=runner.Boot(boot);
-    if(result.stop!=TaskBodyStop::MainLoop || s.reference_cycles>=tape.front().first)
-        throw std::runtime_error("Unexpected service boot boundary");
-    auto graphics=LoadMk5GlyphBank(root);
-    runner.AttachVideo(graphics,false);
     TaskBodyInputs in;
     in.dsw=dsw;in.main_dsw=dsw;in.sound_status=0x80;in.quiet_di=released;in.active_di=released;
+    if(result.stop!=TaskBodyStop::MainLoop || s.reference_cycles>=tape.front().first)
+        throw std::runtime_error("Unexpected service boot boundary: stop "+std::to_string(int(result.stop))+" PC "+std::to_string(result.pc)+" cycle "+std::to_string(s.reference_cycles));
+    auto graphics=LoadMk5GlyphBank(root);
+    runner.AttachVideo(graphics,false);
     size_t pos=0;
     while(s.reference_cycles<horizon){
         while(pos<tape.size() && tape[pos].first<=s.reference_cycles){
-            in.active_di->in01=0xffff0000u|tape[pos++].second;
+            const auto v=tape[pos++].second;
+            in.active_di->in01=v>0xffff?v:0xffff0000u|v;   // IN0 alone, or IN0 and IN1
         }
         const auto next=pos<tape.size()?tape[pos].first:horizon;
         in.instruction_budget=uint32_t(std::min<uint64_t>(10000,1+(next-s.reference_cycles-1)/64));

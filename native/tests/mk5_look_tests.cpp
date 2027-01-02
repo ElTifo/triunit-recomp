@@ -288,6 +288,25 @@ int main(int argc, char** argv) try {
         cpu.status|=0x00200000;
         check(rejects([&]{irq.AdvanceCycles(1);}),"A15 link requires interrupts masked");
     }
+    {   // the restart after the secret menu rewrites registers 0..27; the raster, host and pixel ones keep their value
+        Mk5MemoryBuffers memory; ResetTrace cpu{};
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0);
+        const auto kept=irq.io();
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,irq.io()[i]);
+        check(irq.io()==kept,"the same register values change nothing");
+        for(unsigned i:{0u,1u,2u,3u,4u,5u,6u,7u,12u,13u,14u,15u,16u,21u,22u,23u,24u,25u,26u,27u}){
+            const auto before=irq.io();bool refused=false;
+            try{irq.WriteIo16(0,0xc0000000+i*16,uint16_t(before[i]^1));}catch(const std::runtime_error&){refused=true;}
+            check(refused && irq.io()==before,"a new raster, host or pixel register value is refused after the reset");
+        }
+        irq.WriteIo16(0,0xc0000000+19*16,1);
+        check(irq.io()[19]==1,"CONVSP is stored");
+    }
     {
         Mk5MemoryBuffers memory; ResetTrace cpu{}; BootDiState di;
         cpu.a[15]=0x01000200;

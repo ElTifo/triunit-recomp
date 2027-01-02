@@ -201,10 +201,10 @@ def factory_image(game):
     return image
 
 
-def cabinet_files(game, driver, scratch, cabinet):
+def cabinet_files(game, driver, scratch, cabinet, dsw=None, image=None):
     if cabinet == 'blank':
         return
-    image = factory_image(game)
+    image = image or factory_image(game)
     folder = scratch/'nvram'/driver
     folder.mkdir(parents=True)
     (folder/'nvram').write_bytes(image)
@@ -216,10 +216,17 @@ def cabinet_files(game, driver, scratch, cabinet):
             '</input></system></mameconfig>', encoding='ascii')
     elif cabinet not in (*CABINETS,'dcs-play'):
         raise ValueError('Unknown cabinet scenario')
+    if dsw is not None:   # MK1: the switches of a product cabinet, instead of the reference's defaults
+        from tools.oracle import mk1_oracle as mk
+        fields = ''.join(f'<port tag=":DSW" type="DIPSWITCH" mask="{m}" defvalue="{mk.MAME_DSW_DEFAULT&m}" value="{dsw&m}" />'
+                         for m in mk.DSW_FIELDS if (dsw^mk.MAME_DSW_DEFAULT)&m)
+        (scratch/'cfg').mkdir(exist_ok=True)
+        (scratch/'cfg'/(driver+'.cfg')).write_text(f'<mameconfig version="10"><system name="{driver}"><input>{fields}'
+                                                   '</input></system></mameconfig>', encoding='ascii')
 
 
 def run_original(game, seconds=0, cabinet='blank', *, audio=False, audio_evidence=None, combined=False, trace_bus=False,
-                 watch=None, match=None):
+                 watch=None, match=None, dsw=None, image=None):
     if watch is not None and (audio or not 1<=seconds<=36 or cabinet not in CABINETS):
         raise ValueError('Expected a bounded TMS-only route')
     if combined and not audio:
@@ -245,7 +252,7 @@ def run_original(game, seconds=0, cabinet='blank', *, audio=False, audio_evidenc
     driver = 'mk' if game == 'mk1' else game
     lines, expected = [LUA], []
     with q.scratch_tree() as (scratch, cleanup):
-        cabinet_files(game,driver,scratch,cabinet)
+        cabinet_files(game,driver,scratch,cabinet,dsw,image)
         directory = scratch/driver
         directory.mkdir()
         for chip in chips:

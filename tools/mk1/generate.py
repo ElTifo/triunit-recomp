@@ -2,7 +2,7 @@
 
 One aligned scan of the authenticated image (tools/mk2/offline_decode.scan_aligned, the decoder compiled from the pinned
 MAME sources by tools/setup/decoder.py) gives size and assembler text of every instruction. The generator emits:
-  mk5_main_loop_graph.inc   fixed labels of the main-loop graph ("main_loop" and "service" in partitions.json)
+  mk5_main_loop_graph.inc   fixed labels of the main-loop graph ("main_loop", "service" and "secret_menu" in partitions.json)
   mk5_task_body_graph.inc   fixed labels of the first task-body graph (PCs: partitions.json "task_body")
   mk5_boot_graph.inc        fixed labels of the power-on graph: reset, boot, interrupt handler and the CMOS/DSW
                             routines the task and main graphs call (PCs: partitions.json "boot")
@@ -30,7 +30,7 @@ def table(name):
     if data.get('program_sha256')!=PROGRAM['sha256']:raise ValueError('partitions.json names another program image')
     pcs=[int(x,16) for x in data[name].split()]
     if name=='main_loop':
-        pcs.extend(int(x,16) for x in data['service'].split())
+        pcs.extend(int(x,16) for part in ('service','secret_menu') for x in data[part].split())
         if len(pcs)!=len(set(pcs)):raise ValueError('Overlapping MK1 main-loop partitions')
     return pcs
 

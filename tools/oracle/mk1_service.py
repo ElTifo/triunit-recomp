@@ -126,10 +126,10 @@ def compare(points,actual,pcs):
     return hashlib.sha256(json.dumps(points).encode()).hexdigest()
 
 
-def replay(d,exe,name,r,seed=None,dsw=DSW):
+def replay(d,exe,name,r,seed=None,dsw=DSW,seconds=SECONDS):
     pcs = r['sites']
     tape = r['tape']
-    horizon = SECONDS*6250000
+    horizon = seconds*6250000
     spec = d/(name+'.txt')
     spec.write_text(f'{horizon} {len(pcs)} '+' '.join(map(str,sorted(pcs)))+'\n'
                     +''.join(f'{t} {v}\n' for t,_,v in tape),encoding='ascii')
@@ -165,8 +165,8 @@ def replay(d,exe,name,r,seed=None,dsw=DSW):
                 seconds=result['wall_seconds'])
 
 
-def observe(game,service):
-    watch = vc.Watch(game,seconds=SECONDS,all_readers=True,irq=True)
+def observe(game,service,**watched):
+    watch = vc.Watch(game,seconds=SECONDS,**(watched or dict(all_readers=True,irq=True)))
     observer = OBSERVER.replace('SERVICE',','.join(f'[{p}]=true' for p in sorted(service)))
     if game=='mk2':
         observer = observer.replace('local running=false','local running=true')
