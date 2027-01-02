@@ -303,6 +303,22 @@ void Liquid() {
     Check((d.kinds[foot] & mk5stage::kStageFront) && f.opaque_order[foot] == 7 && (d.kinds[out] & mk5stage::kStageFront) && !(d.colours[out] >> 24), "liquid: a foot over it and the floor beside it stay");
 }
 // Run-ahead (F6): a frame run from a snapshot and undone leaves the painted stage and the blood on its floor as they were.
+// A page whose picture stops 6 columns short is closed (mk5wide::CloseEnds); a fight's never, nor the attract's demo fight's, nor the frames
+// right after its palettes went. An arena's limits alone, which the attract's pages keep, hold nothing back.
+void Ends() {
+    Rig r; Book k; auto pens = Clear(0x5294); pens[0] = 0; k.Palette(r, 0, 0xffc00000, pens);
+    for (size_t i = 0; i < r.gfx.size(); ++i) r.gfx[i] = i % 3 ? kDot : uint8_t(1);
+    r.Slot(0, kFighter); r.Queued(0x0105db70, kPlaneScroll); r.Draw(0, 0, Scanout::kFrameWidth - 6, Scanout::kFrameHeight, 0x0000, 0);
+    Scanout s; s.layers = &r.layers; k.Attach(s); s.look_mode = [] { return 1u; }; s.look_camera = [] { return std::array<int, 2>{400, 0}; };
+    bool stage = false, fight = false; s.look_stage = [&] { return stage; }; s.look_fight = [&] { return fight; };
+    const auto closed = [&] { r.Render(s); return (s.presentation[At(Scanout::kFrameWidth - 1, 100)] & 0xffffff) != 0; };
+    Check(closed(), "ends: a page's short end is closed");
+    stage = true; Check(closed(), "ends: also under an arena's limits");
+    k.slots[9] = mk3art::kKeys[1].palette; Negative(!closed(), "ends: the demo fight's stays");
+    k.slots[9] = 0; Negative(!closed(), "ends: also in the frame after its palettes went");
+    closed(); Check(closed(), "ends: the next page is closed again");
+    stage = false; fight = true; Negative(!closed(), "ends: a fight's stays");
+}
 void Storm() {
     constexpr unsigned arena = mk5storm::Storm::soul;
     for (bool wide : {false, true}) {
@@ -358,7 +374,7 @@ void Undone() {
 }
 }
 int main() {
-    Storm(); Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Doors(); Unpainted(); Moonglow(); Wide(); Dusk();
+    Ends(); Storm(); Undone(); Hanging(); PlanesApart(); Liquid(); Painted(); Passage(); Doors(); Unpainted(); Moonglow(); Wide(); Dusk();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

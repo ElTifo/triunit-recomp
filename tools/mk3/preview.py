@@ -34,6 +34,9 @@ LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3
 
 class Preview:
     """Context manager: builds mk3.exe once into a scratch tree; run() executes it there."""
+    def __init__(self, *, build_timeout=1800):
+        self.build_timeout=build_timeout
+
     def __enter__(self):
         self._tree=q.scratch_tree();self.temp,self.cleanup=self._tree.__enter__()
         try:
@@ -48,7 +51,7 @@ class Preview:
             from tools.setup import mk3 as setup_mk3
             flags=[*generate.FLAGS,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),setup_mk3.include(),*q.SDL_FLAGS]
             sources=[ROOT/p for p in SOURCES]+[ROOT/'native/mk3'/n for n in generate.RUNTIME]+list(units)
-            self.build=cpp_build.build(cc,flags,sources,LIBRARIES,self.exe,self.temp,env=self.env,timeout=1800,compile_from_scratch=True)
+            self.build=cpp_build.build(cc,flags,sources,LIBRARIES,self.exe,self.temp,env=self.env,timeout=self.build_timeout,compile_from_scratch=True)
             if not self.build['passed']:raise RuntimeError('preview build failed: '+json.dumps(q.compact(self.build))[:3000])
             (self.temp/'gfx.txt').write_text(''.join(f'{o} {s} {p}\n' for p,o,s in reference_dma.graphics_rows()),encoding='utf-8')
         except BaseException:

@@ -1,6 +1,22 @@
 // mk5_shader_cache.hpp: a hit, a miss, damaged entries, a folder that cannot be written, two writers and the size limit.
 // On Windows also D3DCompile through it, with a small shader and no GPU.
+#ifdef _WIN32
+#include <windows.h>
+namespace {
+// Hold a real reader until a specific retry, independent of scheduler timing.
+thread_local HANDLE reader=INVALID_HANDLE_VALUE;
+thread_local unsigned waits=0,releaseAfter=0;
+[[maybe_unused]] void cacheWait(DWORD ms){
+    if(reader==INVALID_HANDLE_VALUE){Sleep(ms);return;}
+    if(++waits==releaseAfter){CloseHandle(reader);reader=INVALID_HANDLE_VALUE;}
+}
+}
+#define Sleep cacheWait
+#endif
 #include "mk5_shader_cache.hpp"
+#ifdef _WIN32
+#undef Sleep
+#endif
 #include <iostream>
 #include <iterator>
 #include <set>
@@ -65,7 +81,25 @@ void compiler(const fs::path& folder){
     ID3DBlob *code=nullptr,*errors=nullptr;
     verify(compile(source,strlen(source),nullptr,two,"a","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,&code,&errors)==S_OK&&code->GetBufferSize()==8,"a hit compiled again");code->Release();
     write(path,"damaged");
-    verify(through(source,two,"a","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3)==first&&load(folder,name)==first,"a damaged entry was not compiled and kept again");
+    const auto rebuild=[&](){return through(source,two,"a","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3);};
+    verify(rebuild()==first,"recompiling a damaged entry changed the shader");
+    verify(load(folder,name)==first,"the recompiled shader was not saved");
+    for(unsigned release:{2u,0u}){
+        write(path,"damaged");
+        verify(read(path)=="damaged","could not damage the test entry");
+        waits=0;releaseAfter=release;
+        reader=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+                           OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        verify(reader!=INVALID_HANDLE_VALUE,"could not hold the cache entry open");
+        const auto compiled=rebuild();
+        if(reader!=INVALID_HANDLE_VALUE){CloseHandle(reader);reader=INVALID_HANDLE_VALUE;}
+        verify(compiled==first&&files(folder)==1,"contention changed the shader or left a temporary file");
+        if(release)verify(waits==release&&load(folder,name)==first,"short contention prevented cache repair");
+        else{
+            verify(waits==4&&read(path)=="damaged","persistent contention exceeded the budget or modified the file");
+            verify(rebuild()==first&&load(folder,name)==first,"the entry did not recover after unlocking");
+        }
+    }
     verify(through(source,two,"a","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3)==first&&files(folder)==1,"the hit is not the compiled shader");
     through(source,three,"a","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3);through(source,two,"b","ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3);
     through(source,two,"a","ps_4_0",D3DCOMPILE_OPTIMIZATION_LEVEL3);through(source,two,"a","ps_5_0",D3DCOMPILE_SKIP_OPTIMIZATION);

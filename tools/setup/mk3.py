@@ -103,7 +103,7 @@ def seed():
 
 
 def self_check_digests(stdout,frames=SELF_FRAMES):
-    """{logical name: sha256} of a headless --hashes --state-hash run: the per-frame picture (RGB and palette), host PCM
+    """{logical name: sha256} of a headless self-check: picture, transfer PCM (original gate), clocked speaker PCM
     and machine-state hashes, taken from the parsed values (line ends differ by system). Raises when the run did not
     reach `frames` frames or stopped at the translation frontier."""
     lines=stdout.splitlines()
@@ -112,7 +112,8 @@ def self_check_digests(stdout,frames=SELF_FRAMES):
     if not summary or summary.get('frontier')!='none' or summary.get('frames')!=frames or [r['frame'] for r in rows]!=list(range(1,frames+1)):
         raise RuntimeError('MK3 self-check run failed: '+stdout[-1500:])
     digest=lambda *keys:hashlib.sha256(''.join(' '.join(str(r[k]) for k in keys)+'\n' for r in rows).encode()).hexdigest()
-    return {'mk3/self-check/picture':digest('frame','rgb','palette'),'mk3/self-check/pcm':digest('frame','pcm'),
+    return {'mk3/self-check/picture':digest('frame','rgb','palette'),'mk3/self-check/pcm':digest('frame','transfer_pcm'),
+            'mk3/self-check/speaker':digest('frame','pcm'),
             'mk3/self-check/state':digest('frame','cycle','state')}
 
 
@@ -126,7 +127,7 @@ def self_check(exe,roms=ROMS):
     with q.scratch_tree() as (temp,cleanup):
         (temp/'gfx.txt').write_text(''.join(f'{o} {s} {p}\n' for p,o,s in reference_dma.graphics_rows()),encoding='utf-8')
         env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']}
-        run=q.command([exe,Path(roms),seed(),temp/'gfx.txt','--frames',str(SELF_FRAMES),'--hashes','--state-hash'],temp,cwd=ROOT,
+        run=q.command([exe,Path(roms),seed(),temp/'gfx.txt','--frames',str(SELF_FRAMES),'--hashes','--state-hash','--transfer-hash'],temp,cwd=ROOT,
                       env=env,timeout=600,output_limit=1<<23,unset_env=SELF_UNSET)
     if cleanup.get('exists_after'):raise RuntimeError('MK3 self-check scratch retained')
     if not run['passed']:raise RuntimeError('MK3 self-check run failed: '+run['stdout'][-1500:])

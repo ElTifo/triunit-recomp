@@ -101,11 +101,16 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  // The YM2151 takes a write to its timer control 8 of its clocks later: the sound program's timer restarts that much later
  // each time, which is the music's tempo (issue 51).
  static constexpr uint32_t kModeClocks=8;
+ // MAME 0.280 ymfm_mame.h synchronizes the mode write at the current time.
+ // The reference reset clock has a separate save identity from the cabinet.
+ bool reference_scheduler=false;
  void ymfm_sync_mode_write(uint8_t data)override{
   if(mode_pending)throw std::logic_error("YM mode callback already pending");
   mode_pending=true;mode_data=data;
   if(!shared){mode_due=YmTime{chip_cycle,0}.AfterClocks(kModeClocks);return;}
-  mode_asked=true;mode_time=clock_time(chip_cycle)+kModeClocks*ScheduleTime(ym_attoseconds_per_clock);mode_sequence=++event_sequence;
+  mode_asked=true;mode_time=clock_time(chip_cycle);
+  if(!reference_scheduler)mode_time+=kModeClocks*ScheduleTime(ym_attoseconds_per_clock);
+  mode_sequence=++event_sequence;
  }
  // A direct history's timers and late mode write, in the order of their times: all due by the chips' cycle, or (edge) those
  // between this cycle and the next.
@@ -336,7 +341,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   requested=chip_cycle*50;
   return true;
  }
- void shared_advance(uint64_t q,bool has_command=false,uint16_t value=0){
+ uint32_t shared_advance(uint64_t q,bool has_command=false,uint16_t value=0,bool graphics=false){
   if(direct_history)throw std::logic_error("shared scheduler requires a fresh board history");
   if(q<main_requested)throw std::invalid_argument("main audio time reversed");
   if(q>UINT64_MAX-6325)throw std::overflow_error("main audio clock");
@@ -347,8 +352,11 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
    const auto timer=next_timer();
    ScheduleTime budget=timer;
    if(base_time<boost_end)budget=std::min(budget,base_time+ScheduleTime(50)*schedule_unit);
+   // A restartable TMS instruction yields at the scheduler's next timer.
+   // Dispatch sub-cycle deadlines before granting another whole CPU cycle.
+   if(graphics && budget>=until+16*schedule_unit)return uint32_t((budget-until)/(16*schedule_unit));
    bool main_ran=false;
-   if(!queued && budget>until){
+   if(!graphics && !queued && budget>until){
     if(!has_command)break;
     queued=true;main_ran=true;command_pending=true;pending_value=value;
     pending_quanta=q;command_time=until;command_sequence=++event_sequence;
@@ -370,6 +378,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
    dispatch();
    if(queued && !command_pending)break;
   }
+  return 0;
  }
 };
 WilliamsAudio::WilliamsAudio(std::vector<uint8_t>a,std::vector<uint8_t>b,std::vector<uint8_t>d){
@@ -379,7 +388,15 @@ WilliamsAudio::WilliamsAudio(std::vector<uint8_t>a,std::vector<uint8_t>b,std::ve
 WilliamsAudio::~WilliamsAudio()=default;
 void WilliamsAudio::AdvanceTo(uint64_t q){if(impl->shared)throw std::logic_error("direct advance in shared history");impl->direct_history=true;impl->advance(q);}
 void WilliamsAudio::TmsWrite(uint64_t q,uint16_t v){impl->command(q,v);}
+void WilliamsAudio::UseReferenceScheduler(){
+ if(impl->shared || impl->direct_history)throw std::logic_error("reference clock requires a new sound board");
+ impl->reference_scheduler=true;
+}
 void WilliamsAudio::AdvanceMainTo(uint64_t q){impl->shared_advance(q);}
+uint32_t WilliamsAudio::MainSliceCycles(uint64_t cycles){
+ if(cycles>UINT64_MAX/16)throw std::overflow_error("TMS audio time");
+ return impl->shared_advance(cycles*16,false,0,true);
+}
 void WilliamsAudio::TmsInstructionWrite(uint64_t q,uint16_t v){impl->shared_advance(q,true,v);}
 const Cpu6809State& WilliamsAudio::Cpu()const{return impl->c;}
 const std::array<uint8_t,8192>& WilliamsAudio::Ram()const{return impl->ram;}

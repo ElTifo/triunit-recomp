@@ -10,6 +10,39 @@ from tools.mk2 import test_coin_pair
 class ContinuationObservationTests(unittest.TestCase):
     compile_and_run = test_coin_pair.CoinPairPrimitiveTests.compile_and_run
 
+    def test_replay_checks_boot_reads_and_carries_only_the_pending_request(self):
+        self.compile_and_run(r'''
+    auto& b=s.board;b.io[7]=288;
+    out->replay_reads.emplace();
+    b.AdvanceScanlines(563);
+    o.Read16(0x01600010); // Just before the second latch.
+    b.AdvanceScanlines(564);
+    o.Read16(0x01600000);
+    o.Read16(0x01600010);
+    o.Read16(0x01600030); // DIP is not a host port.
+    b.AdvanceScanlines(853);
+    if(out->replay_reads->size()!=3)return 1;
+    constexpr uint64_t frame=1827925;
+    constexpr uint32_t coin=0xfffeffffu;
+    for(unsigned press:{1u,2u,3u}) {
+        auto board=b;
+        std::vector<uint64_t> ticks;
+        board.SetHostInputProvider([&](uint64_t tick){
+            ticks.push_back(tick);return tick==press*frame?coin:0xffffffffu;
+        },3*frame);
+        try { board.ReplayBootInputs(*out->replay_reads); }
+        catch(const std::runtime_error& e) {
+            if(press==3 || std::string(e.what()).find(press==1?"boot input read":"first draw input latch")==std::string::npos)return 2;
+            continue;
+        }
+        if(press!=3 || ticks!=std::vector<uint64_t>{frame,2*frame,3*frame} || board.input1!=0xffff)return 3;
+        board.AdvanceScanlines(1142);
+        if(board.input1!=0xfffe || ticks.back()!=4*frame || ticks.size()!=4)return 4;
+        board.AdvanceScanlines(1431);
+        if(board.input1!=0xffff)return 5;
+    }
+''')
+
     def test_shared_host_controls_use_mk2_ports_without_phantom_service_or_volume(self):
         self.compile_and_run(r'''
     // Independent wiring table: host bit -> MK2 port/mask, from the pinned input table.

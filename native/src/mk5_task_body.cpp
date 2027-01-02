@@ -1,4 +1,5 @@
 #include "mk5_task_body.hpp"
+#include "mk5_pixel.hpp"
 #include "mk5_select.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_read_map.hpp"
@@ -28,7 +29,8 @@ void Mk5TaskBodyRunner::video_update(){if(video)video->Update();}
 void Mk5TaskBodyRunner::guard()const{
     if(!irq.IsBoundTo(s,m) || m.ram.size()!=262144 || m.vram.size()!=524288 || m.palette.size()!=32768 || f.cmos.size()!=8192 || s.next_original_pc!=expected_pc || s.a[15]!=expected_sp || s.reference_cycles!=expected_cycles)
         throw std::runtime_error("MK5 task-body: exclusive continuation/buffers were changed");
-    if(!boot_mode && ((s.a[15]&15) || s.a[15]<0x010958b0 || s.a[15]>0x013fffe0))
+    if(!boot_mode && ((s.a[15]&15) || s.a[15]<0x010958b0 ||
+       (s.a[15]>0x013fffe0 && !(main_mode && !(boot_inputs.ports.in2_dsw&0x10000u) && irq.ProgramLink()))))
         throw std::runtime_error("MK5 task-body: task stack outside guest RAM");
 }
 void Mk5TaskBodyRunner::pre(uint32_t pc){if(pre_interrupt(pc))throw TaskBodyStop::IrqHandler;}
@@ -46,6 +48,9 @@ bool Mk5TaskBodyRunner::pre_interrupt(uint32_t pc){
         // The declared raster epoch begins at the first EINT of the reset path.
         if(pc==kFirstEint && !irq.Started())throw TaskBodyStop::Epoch;
         if(pc==kTaskEntry)throw TaskBodyStop::TaskEntry;
+        // From reset the first task already needs active display interrupts.
+        // Service mode (Test Switch low) never enters that task.
+        if(pc==kMainLoop && (boot_inputs.stop_at_main || !(boot_inputs.ports.in2_dsw&0x10000u)))throw TaskBodyStop::MainLoop;
     }
     if(main_mode && inputs.stop_after_decompression && pc==0xffc8d4b0)throw TaskBodyStop::DecompressorComplete;
     if(main_mode && di.completed_handlers>=main_di_target)throw TaskBodyStop::DiLimit;
@@ -247,7 +252,7 @@ unsigned Mk5TaskBodyRunner::secret_actor() const {
     if(!secret_match())return 0;
     for(unsigned n=0;n<2;++n){
         const unsigned at=((n?0x01051510u:0x01051230u)-0x01000000u)/16;
-        if(s.a[8] && s.a[8]==(uint32_t(m.ram[at])|(uint32_t(m.ram[at+1])<<16)))return secrets->side[n].picked;
+        if(s.a[8] && s.a[8]==(uint32_t(m.ram[at])|(uint32_t(m.ram[at+1])<<16)))return secrets->contestant(n,m.ram);
     }
     return 0;
 }
@@ -274,6 +279,13 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
     if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
         const auto field=ram_field(a,width);v=uint32_t((ram_bits(m.ram,field)&field.mask)>>field.shift);
     }else if(a>=0x01400000 && a<0x01420000 && !(a&15) && width==8){v=uint8_t(f.cmos.at((a-0x01400000)/16));
+    }else if(main_mode && !(boot_inputs.ports.in2_dsw&0x10000u) && (width==16 || width==32) &&
+             ((a>=0x0187fff0 && a<0x01880000 && a+width>0x01880000) ||
+              (video && a>=0x003fffe0 && a<0x00400000 && a+width>0x00400000))){
+        // The next bus word is unmapped (read high) past either RAM window.
+        const unsigned bits=(a<0x00400000?0x00400000:0x01880000)-a;
+        const uint32_t lo=a<0x00400000?video->CpuRead(a,bits):m.palette.back()>>(a&15);
+        v=(lo|(0xffffffffu<<bits))&(width==16?0xffffu:0xffffffffu);
     }else if(main_mode && ((a>=0x01400000 && uint64_t(a)+width<=0x01420000) || (a>=0x01800000 && uint64_t(a)+width<=0x01880000))){
         // Pinned main_map: cmos_r returns the nvram word and the palette is .ram(); neither read has side effects. The CPU
         // reads every 16-bit word a field spans. The joystick read at ffce9400 goes through a process field that is not
@@ -363,7 +375,7 @@ void Mk5TaskBodyRunner::ram_store(uint32_t a,unsigned width,uint32_t v){
     const auto field=ram_field(a,width);const uint64_t bits=(ram_bits(m.ram,field)&~field.mask)|((uint64_t(v)<<field.shift)&field.mask);
     for(unsigned k=0;k<field.count;++k)m.ram[field.word+k]=uint16_t(bits>>(16*k));
 }
-void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
+void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v,unsigned bus_cycle){
     if(width<1 || width>32)throw TaskBodyStop::Untranslated;
     if(shadow){   // RAM through the journal; the DMA registers draw the wide layer only; nothing else
         if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
@@ -392,6 +404,32 @@ void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
         bool touched=std::any_of(f.byte_writes.begin(),f.byte_writes.end(),[&](const auto& w){return w.applied_to_cmos && w.address_bit==a;});
         if(!touched)++f.unique_words_written;
         f.byte_writes.push_back({pc,a,uint8_t(v),true,before,cell,s.writes.size()});++f.memory_write_count;s.writes.push_back({pc,a,cell});
+    }else if(main_mode && (width==16 || width==32) &&
+             ((a>=0x01800000 && a<0x01880000 && (a&15)) ||
+              (video && a<0x00400000 && ((a&15) || a+width>0x00400000)))){
+        // TMS34010 wfield_16 and WFIELDMAC_32 issue two or four whole words.
+        // Preserve the adjacent pixels and the write order, including the bus hole.
+        const bool palette=a>=0x01800000;
+        const unsigned end=palette?0x01880000:0x00400000;
+        const unsigned first=a&~15u,shift=a&15;
+        const unsigned words=shift?width/8:width/16;
+        uint64_t old=0;
+        for(unsigned k=0;k<words;++k){
+            const auto at=first+16*k;
+            const uint32_t word=at>=end?0xffffu:palette?m.palette[(at-0x01800000)/16]:video->CpuRead(at,16);
+            old|=uint64_t(word)<<(16*k);
+        }
+        const uint64_t mask=((1ull<<width)-1)<<shift;
+        const uint64_t merged=(old&~mask)|((uint64_t(v)<<shift)&mask);
+        for(unsigned k=0;k<words;++k){
+            const auto at=first+16*k;
+            const auto word=uint16_t(merged>>(16*k));
+            if(at<end && !palette)video->CpuWrite(at,16,word,true);
+            else{
+                if(at<end)m.palette[(at-0x01800000)/16]=word;
+                s.writes.push_back({pc,at,word});
+            }
+        }
     }else if(video && a<0x00400000){video->CpuWrite(a,width,v,!(pc==mk5widescreen::kNullWrite && !a));
     }else if(a<0x00400000 && uint64_t(a)+width<=0x00400000 && !(a&7) && (width==8 || width==16 || width==32)){
         // Pinned midtunit_v vram_w: in the data bank each CPU byte becomes a
@@ -409,7 +447,7 @@ void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
     }else if(a>=0x01800000 && uint64_t(a)+width<=0x01880000 && !(a&15) && (width==16 || width==32)){
         for(unsigned b=0;b<width;b+=16){m.palette.at((a+b-0x01800000)/16)=uint16_t(v>>b);s.writes.push_back({pc,a+b,uint16_t(v>>b)});}
     }else if(video && a>=0x01a80000 && a<0x01a80100 && !(a&15) && (width==16 || width==32)){
-        for(unsigned b=0;b<width;b+=16){video->Write(pc,(a+b-0x01a80000)/16,uint16_t(v>>b));s.writes.push_back({pc,a+b,uint16_t(v>>b)});}
+        for(unsigned b=0;b<width;b+=16){video->Write(pc,(a+b-0x01a80000)/16,uint16_t(v>>b),bus_cycle);s.writes.push_back({pc,a+b,uint16_t(v>>b)});}
     }else if(a>=0x01a80000 && a<0x01a80100 && !(a&15) && (width==16 || width==32)){
         // DMA registers without the live engine: requests are recorded and
         // adopted at attach; a stop command lowers the DMA interrupt line.
@@ -421,21 +459,82 @@ void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
         }
     }else if(main_mode && a>=0x01b00000 && uint64_t(a)+width<=0x01b70000 && !(a&15) && width==16){protection.Write(uint16_t(v));s.writes.push_back({pc,a,uint16_t(v)});}
     else if((a==0x01d01020 || a==0x01d01030 || a==0x01f00000 || a==0x01d81070) && width==16){if(a==0x01d01030){sound_status.Command();mk5audio::GameAudioWrite(s.reference_cycles,uint16_t(v));}if(a==0x01f00000){data_bank=(v&32)!=0;if(video)video->Control(uint16_t(v));}s.writes.push_back({pc,a,uint16_t(v)});}
+    // WFIELDMAC_8 merges the low byte with the unmapped read of the watchdog.
+    else if(a==0x01d81070 && width==8)s.writes.push_back({pc,a,uint16_t(0xff00|(v&255))});
+    // main_adpcm_map leaves this word unmapped on the T-Unit. The bus write still occurs.
+    else if(a==0x01e00000 && width==16)s.writes.push_back({pc,a,uint16_t(v)});
     else throw TaskBodyStop::Untranslated;
 }
-void Mk5TaskBodyRunner::push(uint32_t pc,uint32_t v){if(s.a[15]<0x010958d0)throw std::runtime_error("MK5 task stack exhausted");s.a[15]-=32;write(pc,s.a[15],32,v);f.check.lowest_sp=std::min(f.check.lowest_sp,s.a[15]);}
-uint32_t Mk5TaskBodyRunner::pop(){uint32_t v=read(s.next_original_pc,s.a[15],32);s.a[15]+=32;++f.check.stack_read_count;return v;}
-uint32_t Mk5TaskBodyRunner::shift_load(uint32_t bit){
+void Mk5TaskBodyRunner::push(uint32_t pc,uint32_t v){if(s.a[15]<0x010958d0 || s.a[15]>0x01400000)throw std::runtime_error("MK5 task stack exhausted");s.a[15]-=32;write(pc,s.a[15],32,v);f.check.lowest_sp=std::min(f.check.lowest_sp,s.a[15]);}
+uint32_t Mk5TaskBodyRunner::pop(){if(s.a[15]>0x013fffe0)throw std::runtime_error("MK5 pop outside RAM");uint32_t v=read(s.next_original_pc,s.a[15],32);s.a[15]+=32;++f.check.stack_read_count;return v;}
+uint32_t Mk5TaskBodyRunner::read_pixel(uint32_t pc,uint32_t bit){
     if(shadow)throw TaskBodyStop::Untranslated;
+    if(!(irq.io()[8]&0x800))
+        return mk5pixel::load(bit,irq.io()[21],[this,pc](uint32_t at){return read(pc,at,16,false);});
     if(video)return video->ShiftLoad(bit);
     // VRAM-to-shift-register transfer (DPYCTL SRT): one 1024-pixel row.
     size_t index=bit>>3;if(index+1024>m.vram.size())throw std::runtime_error("MK5 shiftreg range");
     std::copy_n(m.vram.begin()+index,1024,di.shiftreg.begin());return di.shiftreg[0];
 }
+void Mk5TaskBodyRunner::shift_store(uint32_t bit,bool page_clear){
+    if(video){
+        if(page_clear)return video->FillShiftRow(bit);
+        return video->ShiftStore(bit);
+    }
+    const size_t index=bit>>3;
+    if(index+di.shiftreg.size()>m.vram.size())throw std::runtime_error("MK5 shiftreg range");
+    std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
+}
+uint32_t Mk5TaskBodyRunner::graphics_xy(uint32_t pc,bool binary){
+    if(shadow)throw TaskBodyStop::Untranslated;
+    if(!graphics_remaining && binary){
+        graphics_remaining=pixblt_b_xy(pc);
+        s.status|=0x02000000;
+    }else if(!graphics_remaining){
+        const auto& io=irq.io();
+        const bool shift=io[8]&0x800;
+        // Only a whole-page clear transfers ownership of the backdrop.
+        const uint32_t base=s.b[4]&~7u;
+        const bool page=shift && io[21]==8 && !(io[11]&0xc0) && !s.b[2] && s.b[3]==0x2000 &&
+                        s.b[7]==0x007f0001 && (base==0 || base==0x100000);
+        graphics_remaining=mk5pixel::fill_xy(s,io,
+            [this,shift,pc](uint32_t at){return shift?di.shiftreg[0]:uint16_t(read(pc,at,16,false));},
+            [this,shift,pc,page](uint32_t at,uint16_t value){
+                if(shift)shift_store(at,page);
+                else write(pc,at,16,value);
+            },
+            [this](){irq.LatchInternal(0x800);});
+        if(!graphics_remaining)return 0;
+    }
+    uint32_t budget=graphics_remaining;
+    if(irq.FromReset()){
+        budget=uint32_t(std::min<uint64_t>(budget,irq.quanta_to_next_scanline()/16));
+        if(video)budget=video->FillBudget(budget);
+        budget=std::min(budget,mk5audio::GameAudioSlice(s.reference_cycles));
+        if(!budget)throw std::logic_error("MK5 graphics instruction has no CPU budget");
+    }
+    return mk5pixel::consume_graphics(s,graphics_remaining,budget,binary);
+}
+uint32_t Mk5TaskBodyRunner::destination_xy(uint32_t xy) const{
+    const auto& io=irq.io();
+    const uint32_t pitch=irq.Started() || irq.Requested(20)?1u<<(~unsigned(io[20])&31):0;
+    return mk5pixel::linear(xy,s.b[4],pitch,io[21]);
+}
+void Mk5TaskBodyRunner::write_xy(uint32_t pc,uint32_t xy,uint32_t color){
+    if(shadow)throw TaskBodyStop::Untranslated;
+    const auto& io=irq.io();
+    if(!irq.Started() && !irq.Requested(8) && !irq.Requested(11) && !irq.Requested(21))throw TaskBodyStop::Untranslated;
+    if(mk5pixel::skip(xy,s.b[5],s.b[6],(io[11]>>6)&3,s.status))return;
+    const uint32_t bit=destination_xy(xy);
+    if(io[8]&0x800)return shift_store(bit,false);
+    mk5pixel::store(bit,color,io[21],io[11],
+        [this,pc](uint32_t a,unsigned w){return read(pc,a,w,false);},
+        [this,pc](uint32_t a,unsigned w,uint32_t v){write(pc,a,w,v);});
+}
 uint32_t Mk5TaskBodyRunner::pixblt_b_xy(uint32_t pc){
     // TMS34010 PIXBLT B,XY (pinned 34010gfx.hxx pixblt_b, non-linear
     // destination): binary source expanded to COLOR1/COLOR0, replace or
-    // transparent replace, no window, executed in one step with its cycles.
+    // transparent replace, no window. graphics_xy handles the cycle debt.
     if(shadow)throw TaskBodyStop::Untranslated;
     const auto& io=irq.io();
     for(unsigned r:{8u,11u,20u,21u})if(!irq.Started() && !irq.Requested(r))throw TaskBodyStop::Untranslated;
@@ -444,16 +543,17 @@ uint32_t Mk5TaskBodyRunner::pixblt_b_xy(uint32_t pc){
     if((psize!=1 && psize!=2 && psize!=4 && psize!=8 && psize!=16) || rop || window || (io[8]&0x800) || (s.status&0x02000000))throw TaskBodyStop::Untranslated;
     const int dx=int16_t(s.b[7]),dy=int16_t(s.b[7]>>16);
     if(dx<=0 || dy<=0)throw TaskBodyStop::Untranslated;
-    const unsigned pixelshift=psize==1?0:psize==2?1:psize==4?2:psize==8?3:4,ppw=16/psize;
+    const unsigned ppw=16/psize;
     const uint32_t convdp=1u<<(~unsigned(io[20])&31),pixel_mask=(1u<<psize)-1;
     uint32_t saddr=s.b[0];
-    uint32_t daddr=uint32_t(int32_t(int16_t(s.b[2]>>16))*int32_t(convdp)+(int32_t(int16_t(s.b[2]))<<pixelshift))+s.b[4];
+    uint32_t daddr=mk5pixel::linear(s.b[2],s.b[4],convdp,psize);
     daddr&=~(psize-1);
     int left=int((ppw-((daddr&15)/psize))&(ppw-1)),right=int(((daddr+uint32_t(dx)*psize)&15)/psize),full=dx-left-right;
     if(full<0){left=dx;right=0;full=0;}else full/=int(ppw);
     const int op_timing=transparent?4:2;
     int words=full+(left?1:0)+(right?1:0);
-    const uint32_t cycles=6+uint32_t((words*op_timing+words*int(psize)/16*2)*dy+2);
+    const uint64_t cycles=8+uint64_t(words*op_timing+words*int(psize)/16*2)*dy;
+    if(cycles>0x7fffffff)throw std::overflow_error("MK5 PIXBLT cycle count");
     const uint16_t color0=uint16_t(s.b[8]),color1=uint16_t(s.b[9]);
     for(int y=0;y<dy;++y){
         uint32_t sword=saddr>>4,dword=daddr>>4;
@@ -472,10 +572,7 @@ uint32_t Mk5TaskBodyRunner::pixblt_b_xy(uint32_t pc){
         if(right){uint16_t w=vram_word(dword<<4);write(pc,dword<<4,16,pixels(w,uint16_t(pixel_mask),right));++dword;}
         saddr+=s.b[1];daddr+=s.b[3];
     }
-    s.b[0]+=uint32_t(dy)*s.b[1];
-    s.b[2]=(s.b[2]&0xffff)|(uint32_t(uint16_t((s.b[2]>>16)+uint32_t(dy)))<<16);
-    s.status&=~uint32_t(0x02000000);
-    return cycles;
+    return uint32_t(cycles);
 }
 void Mk5TaskBodyRunner::native_block(uint32_t pc){
     // The task and main graphs reach these routines (DSW decode, coinage and
@@ -484,7 +581,7 @@ void Mk5TaskBodyRunner::native_block(uint32_t pc){
     // before. Budget and instruction counts see one call, as the graphs expect.
     if(shadow || (main_mode && (s.status&0x0fffffff)!=0x00200030))throw TaskBodyStop::Untranslated;
     if(pc==0xffe2a930 && !inputs.dsw && !boot_mode)throw TaskBodyStop::DswInput;
-    uint64_t max=pc==0xffe2a930?311:10000;
+    const auto max=block_cycles(pc);
     if(!irq.CanRunIrqFree(max))throw TaskBodyStop::TemporalBarrier;
     if(subroutine)throw std::runtime_error("MK5 nested power-on subroutine");
     uint64_t before=s.reference_cycles;uint32_t sp=s.a[15];
@@ -526,13 +623,19 @@ TaskBodyResult Mk5TaskBodyRunner::Boot(const Mk5BootInputs& in){
     while(true){
         try{dispatch();}
         catch(TaskBodyStop stop){
-            if(stop==TaskBodyStop::Epoch){irq.Start(in.pending,in.next_line,in.quanta_to_next);continue;}
+            if(stop==TaskBodyStop::Epoch){
+                if(in.raster_from_reset)irq.StartFromReset(in.pending,uint16_t(in.ports.in2_dsw>>16));
+                else irq.Start(in.pending,in.next_line,in.quanta_to_next);
+                continue;
+            }
             if(stop==TaskBodyStop::IrqHandler && s.next_original_pc==kDiHandler && !active_handler){
                 const auto& e=irq.entries().back();
                 if(e.target_pc!=kDiHandler || e.source_mask!=0x400 || !e.stacked || s.status!=0x10)throw std::runtime_error("MK5 power-on DI requires real entry");
                 active_handler=true;continue;
             }
-            if(stop==TaskBodyStop::TaskEntry){boot_mode=false;booted=true;}
+            if(stop==TaskBodyStop::TaskEntry || stop==TaskBodyStop::MainLoop){
+                boot_mode=false;booted=true;completed=stop==TaskBodyStop::MainLoop;
+            }
             result.stop=stop;break;
         }
     }

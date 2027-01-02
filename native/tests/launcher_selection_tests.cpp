@@ -199,6 +199,63 @@ int wmain(int argc,wchar_t** argv){
 #ifdef _WIN32
   playCommand(root/"cli",fs::absolute(argv[0]));
 #endif
+  {
+   const auto release=root/"updates";fs::create_directories(release);
+   verify(!Backend(release).updatesEnabled(),"no update for a source tree");
+   std::ofstream(release/"triunit-release.json")<<"{}";
+   const auto* env=getenv("RECOMPLAUNCHER");const std::string saved=env?env:"";
+   const auto managedFlag=[](const char* value){
+#ifdef _WIN32
+    _putenv_s("RECOMPLAUNCHER",value);
+#else
+    if(*value)setenv("RECOMPLAUNCHER",value,1);else unsetenv("RECOMPLAUNCHER");
+#endif
+   };
+   managedFlag("");
+   App app(release);app.act(42);
+   verify(app.backend.updatesEnabled()&&app.backend.updateMode()==Updates::Ask,"check by default and ask before installation");
+   const auto buttons=app.pageButtons();
+   verify(std::count_if(buttons.begin(),buttons.end(),[](const auto& b){return b.id>=127&&b.id<=129;})==3,"update controls on Build");
+   app.act(127);verify(Backend(release).updateMode()==Updates::Auto,"remember automatic installation");
+   app.act(127);verify(Backend(release).updateMode()==Updates::Notify,"legacy on means notify only");
+   app.act(127);verify(Backend(release).updateMode()==Updates::Off,"remember opt-out");
+   app.act(127);verify(Backend(release).updateMode()==Updates::Auto,"reenable auto-update");
+   // Offline setup and updater exercise the process queue, including the digest at restart.
+   fs::create_directories(release/"tools/setup");
+   std::ofstream(release/"tools/setup/setup.py")<<R"(print('{"windows_64bit":true,"system_64bit":true,"python":"3.13","python_supported":true}')
+)";
+   std::ofstream(release/"tools/setup/release_update.py")<<R"(import sys,json,hashlib
+if sys.argv[1:]==['--check']:
+    print(json.dumps(dict(version='v1.1.0',message='Available')))
+elif sys.argv[1:]==['--install','v1.1.0']:
+    print(json.dumps(dict(message='Restarting',program_sha256=hashlib.sha256(b'new').hexdigest())))
+else:
+    sys.exit(1)
+)";
+   const auto finish=[&]{
+    const auto deadline=GetTickCount64()+8000;
+    while(app.backend.setupRunning()&&GetTickCount64()<deadline)Sleep(10);
+    verify(!app.backend.setupRunning(),"updater job finished in time");
+    app.setupBusy=false;
+   };
+   app.requirementsAsked=true;app.autoChecked=false;
+   app.backend.checkRequirements();finish();
+   app.pollUpdates();verify(app.backend.updating()&&!app.backend.installingRelease(),"check before install");finish();
+   app.pollUpdates();verify(app.backend.installingRelease(),"install checked version on startup");finish();
+   verify(app.backend.restartRequired(),"completed update requests restart");
+#ifdef _WIN32
+   const auto program=release/"triunit.exe";
+#else
+   const auto program=release/"triunit";
+#endif
+   std::ofstream(program)<<"new";
+   verify(app.backend.verifiedRestartPath()==program,"only the verified launcher restarts");
+   std::ofstream(program)<<"bad";
+   verify(app.backend.verifiedRestartPath().empty(),"reject changed executable even of equal size");
+   managedFlag("1");
+   Backend managed(release);verify(!managed.updatesEnabled()&&managed.updateMode()==Updates::Off,"managed launcher blocks persisted checks");
+   managedFlag(saved.c_str());
+  }
   arenaProfiles(root/"arenas");
   const auto stage=root/L"build/native/manual-temporary-8-20261025";
   {

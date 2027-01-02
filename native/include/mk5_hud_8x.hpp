@@ -448,12 +448,21 @@ inline std::shared_ptr<const LargeFighter> ScreenGlyph(const std::vector<uint32_
     for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
         const size_t i=size_t(y)*W+x;const uint32_t v=k8[i];auto& p=art->pixels[i];
         if(text[i]){const uint32_t span=in[n+(v>>24)-1];const int top=int16_t(span>>16)*int(s),rows=int(span&0xffff)*int(s);
-            uint32_t c=ScreenRamp(v&0xffffff,std::clamp((float(y)-float(top))/float(std::max(rows-1,1)),0.f,1.f));
+            const float t=std::clamp((float(y)-float(top))/float(std::max(rows-1,1)),0.f,1.f);
+            uint32_t c=ScreenRamp(v&0xffffff,t);
+            // The white ramp otherwise discards the cool reflection on silver captions.
+            if(game==2 && (v&255)>(v>>16&255) && (v>>16&255)>130){
+                const uint32_t shine=uint32_t(22*(1.f-t));
+                c-=shine*0x10000+(shine/2)*0x100;
+            }
             if(game==3&&own[i]){const float lit=std::clamp(float(std::max({v>>16&255,v>>8&255,v&255}))/255.f,.35f,1.f);
                 uint32_t d=0;for(unsigned b=0;b<24;b+=8)d|=uint32_t(float(c>>b&255)*lit)<<b;c=d;}
             p=0xff000000u|c;}
         else if(ring[i])p=0xff000000u|kScreenOutline;
-        else if(v==1)p=0xff000000u|kScreenShadow;
+        else if(v==1){
+            const bool contact=x>=4 && y>=4 && text[i-4*W-4];
+            p=0xff000000u|(contact?0x050409:kScreenShadow);
+        }
     }
     return art;
 }

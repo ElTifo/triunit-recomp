@@ -112,7 +112,10 @@ struct Frame {
     explicit operator bool() const { return arena != mk5look::Arena::none; }
     uint8_t Of(uint16_t pen) const { return (pen & 0x7fff) == 0x003f ? uint8_t(kAir) : (pen & 0x8000) ? uint8_t(kNone) : kind[pen >> 8 & 0x7f]; }
     // The throne's statues: one kind for the CPU's passes, three for the GPU's (the dragons' gold, the disc behind the throne, the block).
-    uint8_t Named(uint32_t palette) const { return gpu && arena == mk5look::Arena::throne ? palette == 0xffe92810 ? kCloud : palette == 0xffe93030 ? kMoon : OfPalette(arena, palette) : OfPalette(arena, palette); }
+    uint8_t Named(uint32_t palette) const {
+        if (gpu && arena == mk5look::Arena::palace && palette == 0xffe860f0) return kFront; // the original guards
+        return gpu && arena == mk5look::Arena::throne ? palette == 0xffe92810 ? kCloud : palette == 0xffe93030 ? kMoon : OfPalette(arena, palette) : OfPalette(arena, palette);
+    }
     uint8_t Booked(uint32_t palette, unsigned index) const { return uint8_t(index == 0x3f && palette == 0xffe9f870u ? uint8_t(kAir) : Named(palette)); }   // a pen the wide layer booked
     // A slot the game has given back still colours what the page shows of it: a piece past the arcade's edge, in the wide margin,
     // for a frame after its palette went (it flashed in the arcade's colours, before the scenery).

@@ -2,7 +2,7 @@
 
 One aligned scan of the authenticated image (tools/mk2/offline_decode.scan_aligned, the decoder compiled from the pinned
 MAME sources by tools/setup/decoder.py) gives size and assembler text of every instruction. The generator emits:
-  mk5_main_loop_graph.inc   fixed labels of the main-loop graph (PCs: tools/mk1/partitions.json "main_loop")
+  mk5_main_loop_graph.inc   fixed labels of the main-loop graph ("main_loop", "service" and "secret_menu" in partitions.json)
   mk5_task_body_graph.inc   fixed labels of the first task-body graph (PCs: partitions.json "task_body")
   mk5_boot_graph.inc        fixed labels of the power-on graph: reset, boot, interrupt handler and the CMOS/DSW
                             routines the task and main graphs call (PCs: partitions.json "boot")
@@ -28,7 +28,11 @@ def scan(rom):
 def table(name):
     data=json.loads(PARTITIONS.read_text('utf-8'))
     if data.get('program_sha256')!=PROGRAM['sha256']:raise ValueError('partitions.json names another program image')
-    return [int(x,16) for x in data[name].split()]
+    pcs=[int(x,16) for x in data[name].split()]
+    if name=='main_loop':
+        pcs.extend(int(x,16) for part in ('service','secret_menu') for x in data[part].split())
+        if len(pcs)!=len(set(pcs)):raise ValueError('Overlapping MK1 main-loop partitions')
+    return pcs
 
 
 def graph_rows(rows,pcs):
@@ -44,8 +48,8 @@ def graph_rows(rows,pcs):
 def emit_graph(rows,M,boot=False):
     """Labels of one TMS34010 graph: rows {pc: (size bits, assembler text)}; M selects the main-loop forms (every
     main-graph extension) or the task-body forms. boot (with M) emits the power-on graph run by Mk5TaskBodyRunner::
-    execute_boot(): a PC outside the graph returns to the runner's dispatcher instead of stopping, SETF costs 1+F
-    (34010ops.hxx), PIXT and PIXBLT B,XY use the runner's TMS34010 graphics semantics, and RETS ends a subroutine
+    execute_boot(): a PC outside the graph returns to the runner's dispatcher instead of stopping,
+    PIXT and PIXBLT B,XY use the runner's TMS34010 graphics semantics, and RETS ends a subroutine
     run (native_block) when it pops the caller's frame. Returns (text, unsupported)."""
     def imm(a):
         assert re.fullmatch('[0-9A-F]+h',a),a
@@ -135,7 +139,7 @@ def emit_graph(rows,M,boot=False):
             elif op in ['SLL','SRL','SLA','RL']:
                 # 34010ops.hxx SRL(R,K): count is (-K)&31; the K operand is already decoded, a register Rs is not.
                 r=reg(a[1]);v=value(a[0]) if op!='SRL' or a[0].endswith('h') else f'0u-{reg(a[0])}';fn='sla' if op=='SLA' else ('rotate' if op=='RL' else 'shift');extra='' if op in ['SLA','RL'] else (',true' if op=='SLL' else ',false');code=[f'{fn}({r},{v}{extra});'];cost=3 if op=='SLA' else 1
-            elif op=='SRA' and M:
+            elif op=='SRA':
                 r=reg(a[1]);code=[f'unsigned k={value(a[0]) if a[0].endswith("h") else "(0u-"+reg(a[0])+")"}&31; uint32_t old={r}; s.status&=~uint32_t(0xe0000000); if(k){{s.status|=((old>>(k-1))&1)<<30; {r}=uint32_t(int32_t(old)>>k);}} s.status|={r}&0x80000000; z({r});']
             elif op=='LMO' and M:
                 code=[f'uint32_t v={reg(a[0])},count=0; z(v); if(v)while(!(v&0x80000000)){{++count;v<<=1;}} {reg(a[1])}=count;']
@@ -154,18 +158,31 @@ def emit_graph(rows,M,boot=False):
                 code.append('}');cost=37
             elif op=='MPYS' and M:
                 r=reg(a[1]);i=int(a[1][1:]);code=[f'uint32_t src={reg(a[0])}; unsigned w=fw(1); if(w<32){{src&=(1u<<w)-1; if(src&(1u<<(w-1)))src|=~((1u<<w)-1);}} int64_t product=int64_t(int32_t(src))*int32_t({r}); s.status&=~uint32_t(0xa0000000); s.status|=uint32_t(uint64_t(product)>>32)&0x80000000; z(product?1:0); {r}=uint32_t(uint64_t(product)>>32); {reg(a[1][0]+str(i|1))}=uint32_t(product);'];cost=20
-            elif op=='PIXT' and M and a[0].startswith('*') and not a[1].startswith('*'):
-                if boot:code=[f'if(!(irq.io()[8]&0x800)){{throw TaskBodyStop::Untranslated;}} {reg(a[1])}=shift_load({reg(a[0][1:])}); s.status=(s.status&~uint32_t(0x10000000))|({reg(a[1])}?0x10000000:0);']
-                else:code=[f'if(!video || !(irq.io()[8]&0x800)){{throw TaskBodyStop::Untranslated;}} {reg(a[1])}=video->ShiftLoad({reg(a[0][1:])}); s.status=(s.status&~uint32_t(0x10000000))|({reg(a[1])}?0x10000000:0);']
+            elif op=='EXGF' and size==16 and a[1] in ('0','1'):
+                r=reg(a[0]);shift=6*int(a[1])
+                code=[f'uint32_t field=(s.status>>{shift})&63u; s.status=(s.status&~(63u<<{shift}))|(({r}&63u)<<{shift}); {r}=field;']
+            elif op=='CVXYL' and size==16:
+                code=[f'{reg(a[1])}=destination_xy({reg(a[0])});'];cost=3
+            elif op=='PIXT' and size==16 and len(a)==3 and a[1].startswith('*') and a[2]=='XY':
+                code=[f'write_xy(0x{pc:08x},{reg(a[1][1:])},{reg(a[0])});'];cost=4
+            elif op=='DRAV' and size==16:
+                dst=reg(a[1]);src=reg(a[0])
+                code=[f'write_xy(0x{pc:08x},{dst},s.b[9]); {dst}=uint16_t({dst}+{src})|((({dst}>>16)+({src}>>16))<<16);'];cost=4
+            elif op=='PIXT' and M and len(a)==2 and a[0].startswith('*') and not a[1].startswith('*'):
+                dst=reg(a[1])
+                code=[f'{dst}=read_pixel(0x{pc:08x},{reg(a[0][1:])}); s.status=(s.status&~uint32_t(0x10000000))|({dst}?0x10000000:0);']
                 cost=4
-            elif op=='PIXBLT' and boot and arg=='B,XY':
-                code=[f'uint32_t cycles=pixblt_b_xy(0x{pc:08x}); step(0x{pc:08x},0x{n:08x},cycles);',jump(n)];terminal=True
-            elif op=='FILL' and M and arg=='XY':
-                code=[f'if(!video){{throw TaskBodyStop::Untranslated;}} uint32_t cycles=video->FillXY(s); step(0x{pc:08x},0x{n:08x},cycles);',jump(n)];terminal=True
+            elif M and (op,arg) in (('FILL','XY'),('PIXBLT','B,XY')):
+                # Interruptible graphics need the reset clock's event boundaries.
+                binary='true' if op=='PIXBLT' else 'false'
+                code=['if(((s.status&0x00200000) && !irq.FromReset()) || bool(s.status&0x02000000)!=bool(graphics_remaining)){throw TaskBodyStop::Untranslated;}',
+                      f'uint32_t cycles=graphics_xy(0x{pc:08x},{binary}); step(0x{pc:08x},graphics_remaining?0x{pc:08x}:0x{n:08x},cycles);',
+                      'if(graphics_remaining)goto continuation;',jump(n)]
+                terminal=True
             elif op=='EINT' and M:
                 code=[f'bool taken=irq.Eint(0x{pc:08x},0x{n:08x}); video_update(); result.instructions.push_back({{0x{pc:08x},0x{n:08x},3}}); if(taken || irq.CheckBoundary(0x{pc:08x}))throw TaskBodyStop::IrqHandler;',jump(n)];terminal=True
             elif op=='RETI' and M:
-                code=[f'if(!active_handler){{throw TaskBodyStop::Untranslated;}} f.check.stack_read_count+=2; bool taken=irq.Reti(0x{pc:08x}); ++di.completed_handlers;active_handler=false; video_update(); result.instructions.push_back({{0x{pc:08x},s.next_original_pc,11}}); if(taken || irq.CheckBoundary(0x{pc:08x}))throw TaskBodyStop::IrqHandler; goto continuation;'];terminal=True
+                code=[f'if(!active_handler || irq.entries().empty()){{throw TaskBodyStop::Untranslated;}} bool display=irq.entries().back().source_mask==0x400; f.check.stack_read_count+=2; bool taken=irq.Reti(0x{pc:08x}); if(display)++di.completed_handlers;active_handler=false; video_update(); result.instructions.push_back({{0x{pc:08x},s.next_original_pc,11}}); if(taken || irq.CheckBoundary(0x{pc:08x}))throw TaskBodyStop::IrqHandler; goto continuation;'];terminal=True
             elif op=='BTST':code=[f'z({reg(a[1])}&(1u<<({value(a[0])}&31)));'];cost=1 if a[0].endswith('h') else 2
             elif op in ['SETC','CLRC']:code=[f's.status{"|=" if op=="SETC" else "&=~"}uint32_t(0x40000000);']
             elif op in ['MOVX','MOVY']:
@@ -177,13 +194,9 @@ def emit_graph(rows,M,boot=False):
                 r=reg(a[0]);width=f'fw({a[1]})';code=[f'unsigned w={width}; if(w<32){r}&=(1u<<w)-1;'+(f' if(w<32 && ({r}&(1u<<(w-1)))){r}|=~((1u<<w)-1);' if op=='SEXT' else '')+f' z({r});']
                 # 34010ops.hxx SEXT: NZ from the result, 3 cycles in both graphs.
                 if op=='SEXT':code[0]+=f' s.status=(s.status&~uint32_t(0x80000000))|({r}&0x80000000);';cost=3
-            # Open (front D, 15/11): MAME 34010ops.hxx SETF encodes FS 32 as 0 and costs 1+F cycles. Emitting that clears
-            # FE1 and arms the post-picture native_block shortcut (status 0x00200030), which stops every MK1 route at
-            # ffe13c10 frame 135 (front-d-regress.json); kept as emitted until that host contract is decided.
             elif op=='SETF':
-                code=[f's.status=(s.status&~uint32_t(0x3fu<<({a[2]}*6)))|((({imm(a[0])}|({a[1]}<<5))&0x3f)<<({a[2]}*6));']
-                # Power-on graph: 34010ops.hxx SETF, FS is five bits (32 encodes as 0), cost 1+F.
-                if boot:code=[f's.status=(s.status&~uint32_t(0x3fu<<({a[2]}*6)))|((({imm(a[0])&31}|({a[1]}<<5))&0x3f)<<({a[2]}*6));'];cost=1+int(a[2])
+                # 34010ops.hxx SETF: FS=32 encodes as zero. FE is independent of the field width.
+                code=[f's.status=(s.status&~uint32_t(0x3fu<<({a[2]}*6)))|((({imm(a[0])&31}|({a[1]}<<5))&0x3f)<<({a[2]}*6));'];cost=1+int(a[2])
             elif op=='MPYU':
                 # 34010ops.hxx MPYU: Rs is zero-extended from FS1 first.
                 r=reg(a[1]);i=int(a[1][1:]);code=[f'uint32_t src={value(a[0])}; unsigned w=fw(1); if(w<32)src&=(1u<<w)-1; uint64_t v=uint64_t(src)*{r}; z(v?1:0);']
@@ -191,7 +204,9 @@ def emit_graph(rows,M,boot=False):
             elif op in ['MMTM','MMFM']:
                 ptr=reg(a[0]);rs=regs(','.join(a[1:]));cost=(2 if op=='MMTM' else 3)+4*len(rs)
                 if op=='MMTM':
-                    for r in rs:code +=[f'{ptr}-=32; write(0x{pc:08x},{ptr},32,{reg(r)});']
+                    # 34010ops.hxx charges two cycles before the first WLONG,
+                    # then four per register. The DMA timer starts at the write.
+                    for i,r in enumerate(rs):code +=[f'{ptr}-=32; write(0x{pc:08x},{ptr},32,{reg(r)},{2+4*i});']
                 else:
                     for r in reversed(rs):code +=[f'{reg(r)}=read(0x{pc:08x},{ptr},32); {ptr}+=32;'+(' ++f.check.stack_read_count;' if a[0] in ['SP','A15','B15'] else '')]
             elif op in ['PUSHST','POPST','DINT']:
@@ -209,7 +224,7 @@ def emit_graph(rows,M,boot=False):
                     # The two-page ending rejoins the credits at this original branch.
                     credits=imm(rows[secrets.CREDITS_BRANCH][1].split()[1])
                     if credits not in rows or op!='JA':raise ValueError('missing credits entry')
-                    code=[f'if(secret_match()){{step(0x{pc:08x},0x{credits:08x},{cost}); {jump(credits)}}}']
+                    code=[f'if(secret_match()){{secrets->credits(); step(0x{pc:08x},0x{credits:08x},{cost}); {jump(credits)}}}']
                 if op!='JA':code=[f'push(0x{pc:08x},0x{n:08x});']
                 if M and not boot and pc==secrets.SELECT_VOICE_TASK:
                     # A2 still points to the confirming player's slot. The delayed task loses it.
@@ -241,8 +256,11 @@ def emit_graph(rows,M,boot=False):
             else:raise ValueError(op)
         except (ValueError,AssertionError,IndexError):unsupported.append({'pc':hex(pc),'asm':asm});code=['throw TaskBodyStop::Untranslated;'];terminal=True
         out +=[f'pc_{pc:08x}: {{ // {asm}']
-        if M and not boot and pc in ([0xffe13c10,0xffe1a310]+([0xffe2a930] if M else [])):
-            out.append(f'if((s.status&0x0fffffff)==0x00200030){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
+        if M and not boot and pc in (0xffe13c10,0xffe1a310,0xffe2a930):
+            # A coin audit can cross a display IRQ in either edition. Fall through
+            # to individual pre/step boundaries if the atomic call cannot fit.
+            out.append(f'if((boot_inputs.ports.in2_dsw&0x10000u) && (s.status&0x0fffffff)==0x00200030 && '
+                       f'irq.CanRunIrqFree(block_cycles(0x{pc:08x}))){{pre(0x{pc:08x});native_block(0x{pc:08x});goto continuation;}}')
         out +=[f'pre(0x{pc:08x}); instruction_next=0x{n:08x};']+code
         if not terminal:out +=[f'step(0x{pc:08x},0x{n:08x},{cost});',jump(n)]
         out.append('}')
@@ -301,11 +319,14 @@ def layout(main,shards=MAIN_SHARDS):
 def texts(rom,rows=None):
     """{include name: text} of the main-CPU translation of `rom` (the authenticated rev 5.0 image)."""
     if hashlib.sha256(rom).hexdigest()!=PROGRAM['sha256']:raise ValueError('MK1 program image differs from rev 5.0')
-    if rows is None:rows,_=scan(rom)
+    parts={name:table(name) for name in ('main_loop','task_body','boot')}
+    if rows is None:
+        from tools.mk2.offline_decode import decode
+        rows,_=decode(rom,set().union(*parts.values()),program=PROGRAM,batch_instructions=8192)
     out={};report={}
     for name,main in (('mk5_main_loop_graph.inc',True),('mk5_task_body_graph.inc',False)):
-        text,unsupported=emit_graph(graph_rows(rows,table('main_loop' if main else 'task_body')),main)
+        text,unsupported=emit_graph(graph_rows(rows,parts['main_loop' if main else 'task_body']),main)
         out[name]=text;report[name]=dict(unsupported=len(unsupported))
-    text,unsupported=emit_graph(graph_rows(rows,table('boot')),True,boot=True)
+    text,unsupported=emit_graph(graph_rows(rows,parts['boot']),True,boot=True)
     out['mk5_boot_graph.inc']=text;report['mk5_boot_graph.inc']=dict(unsupported=len(unsupported),forms=sorted({u['asm'].split()[0] for u in unsupported}))
     return out,report

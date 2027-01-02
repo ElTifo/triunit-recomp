@@ -50,6 +50,30 @@ public:
     }
 
     std::array<uint64_t,4> HostLatchState() const { return {requested_ports_[0],requested_ports_[1],requested_ports_[2],uint64_t(host_inputs_)}; }
+    // Prove that every earlier port read and the physical latch still agree.
+    // A request at vcount 274 becomes physical only at the next frame.
+    template<class Reads> void ReplayBootInputs(const Reads& reads) {
+        if (live_host_domain_ || !host_input_provider_ || io[7]!=288 || !input_events.empty())
+            throw std::runtime_error("MK2 replay needs the first draw input handoff");
+        auto read=reads.begin();
+        auto physical=HostPorts(0xffffffffu);
+        uint32_t pending=0xffffffffu;
+        for (unsigned line=275;;line+=289) {
+            while (read!=reads.end() && read->scanlines<line) {
+                if (physical.at(read->port)!=read->value)
+                    throw std::runtime_error("MK2 replay changes a guarded boot input read at scanline "+std::to_string(read->scanlines));
+                ++read;
+            }
+            if (line>scanline_events) break;
+            physical=HostPorts(pending);
+            pending=host_input_provider_(94875+uint64_t(line-1)*6325);
+        }
+        if (read!=reads.end() || physical!=std::array<uint16_t,3>{input0,input1,input2})
+            throw std::runtime_error("MK2 replay changes the guarded first draw input latch");
+        // The provider records the original frame ticks. Carry its last request
+        // across attachment without issuing a second request at the draw cycle.
+        requested_ports_=HostPorts(pending);
+    }
     uint64_t LiveInputEventCount() const { return live_discarded_input_events_+input_events.size(); }
     uint64_t LiveLastInputTick() const { return live_last_input_tick_; }
     void DiscardLiveInputEvents() {
@@ -68,14 +92,17 @@ public:
         host_inputs_=true;
     }
 
+    static std::array<uint16_t,3> HostPorts(uint32_t shared_in01) {
+        // Shared keyboard/XInput layout; bit28 is P1LP, not MK2 volume up.
+        return {uint16_t((shared_in01 & 0x7f7f) | 0x8080),
+                            uint16_t(((shared_in01>>16) & 0x27) | 0xffd8),
+                            uint16_t(((shared_in01>>28) & 3) | ((shared_in01>>21) & 0x30) | 0xffcc)};
+    }
     void SetHostInputs(uint32_t shared_in01, uint64_t tick) {
         if ((!host_inputs_ && !input_events.empty()) ||
             (!input_events.empty() && tick < input_events.back()[0]))
             throw std::runtime_error("MK2 host input clock or scripted mode differs");
-        // Shared keyboard/XInput layout; bit28 is P1LP, not MK2 volume up.
-        requested_ports_ = {uint16_t((shared_in01 & 0x7f7f) | 0x8080),
-                            uint16_t(((shared_in01>>16) & 0x27) | 0xffd8),
-                            uint16_t(((shared_in01>>28) & 3) | ((shared_in01>>21) & 0x30) | 0xffcc)};
+        requested_ports_ = HostPorts(shared_in01);
         host_inputs_ = true;
         const uint64_t requested = uint64_t(requested_ports_[0]) |
             (uint64_t(requested_ports_[1])<<16) | (uint64_t(requested_ports_[2])<<32);

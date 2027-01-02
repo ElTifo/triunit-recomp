@@ -54,6 +54,13 @@ class VideoIrqGeneratorTests(unittest.TestCase):
         self.assertIn("int8_t(o.Read8(0x01d00000u))",code)
         self.assertIn("0x00000130u,5",code)
         self.assertNotIn("ReadField",code)
+        for op,dst in ((0x07ee,"A14"),(0x07f2,"B2"),(0x07ff,"SP")):
+            code=g.emit_instruction(0x100,48,"MOVE @100h,"+dst,(op,0x100,0),{0x130},{},batch_forms=True)
+            self.assertIn("o.Load("+g.register(dst)+",uint32_t(int32_t(int8_t(o.Read8(",code)
+            self.assertIn("0x00000130u,5",code)
+        for op in (0x07e1,0x07fe,0x07ce):
+            with self.assertRaises(ValueError):
+                g.emit_instruction(0x100,48,"MOVE @100h,A14",(op,0x100,0),{0x130},{},batch_forms=True)
 
     def test_unknown_syntax_and_unobserved_call_are_fatal(self):
         with self.assertRaises(ValueError):

@@ -298,8 +298,40 @@ void undone_frame() {
     }
     mk5stage::gpu_stages = was;
 }
+// The attract's cuts: black for the page half wiped, the one of a single colour and the one in the next fight's palettes; a fight's own
+// flash, the other modes, the arcade's raster and the arcade's edition stay.
+void attract_cuts() {
+    Window window;
+    for (const uint32_t ready : {0u, mk2art::kAll}) for (const bool wide : {false, true}) for (const bool ahead : {false, true}) {
+        window.Set(ready); Board b(wide ? 250 : 52); b.Mode(1);
+        const auto page = [&](uint16_t pen, uint16_t other) { for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = i % 2 ? pen : other; };
+        const auto clear = [&] { for (const unsigned slot : {0x21u, 0x22u}) { const size_t i = (mk2::wide::kPaletteTable + slot * mk2::wide::kPaletteEntry - 0x01000000) / 16; b.ram[i] = b.ram[i + 1] = 0; } };
+        const auto stage = [&] { b.Palette(0x21, 0xffaba3c0, {0, 0x2108, 0x4210}); b.Palette(0x22, 0xffab99d0, {0, 0x2108, 0x4210}); };
+        const auto other = [&] { b.Palette(0x21, 0xffafa000, {0, 0x2108, 0x4210}); b.Palette(0x22, 0xffafb000, {0, 0x2108, 0x4210}); };
+        mk2::Scanout s(true), arcade(false); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation();
+        mk2::state::Snapshot kept; const auto fields = [&](auto& a) { a(b.video, s); };
+        const auto black = [&] {
+            if (ahead) { kept.Save(fields); b.Frame(s); kept.Load(fields); }
+            b.Frame(s); b.Frame(arcade); const auto& p = wide ? s.wide_presentation() : s.presentation();
+            check(s.pixels() == arcade.pixels() && arcade.presentation() == arcade.pixels(), "the attract's cuts: the arcade's raster and its edition stay");
+            return std::all_of(p.begin(), p.end(), [](uint32_t c) { return !(c & 0xffffff); });
+        };
+        b.Palette(0, mk5look23::kClear2, {0}); stage(); page(0x2101, 0x2102); black();
+        check(!black(), "the attract's cuts: a fight is shown");
+        page(0x2102, 0x2102); check(!black(), "the attract's cuts: a fight's own flash is shown");
+        page(0x2101, 0x2102); black(); clear(); check(black(), "the attract's cuts: a page that lost its palettes is not shown"); check(!black(), "the attract's cuts: for one frame, however long it stays");
+        other(); page(0x2102, 0x2102); check(black(), "the attract's cuts: nor the next one's ground alone");
+        page(0x2100, 0x2102); check(black(), "the attract's cuts: nor that ground half drawn");
+        page(0x2101, 0x2102); check(!black(), "the attract's cuts: the next page is shown"); check(!black(), "the attract's cuts: and stays");
+        stage(); check(black(), "the attract's cuts: nor a page in the next fight's palettes"); check(!black(), "the attract's cuts: for one frame");
+        b.Mode(2); page(0x2102, 0x2102); check(!black(), "the attract's cuts: no other mode's page");
+        b.Mode(1); stage(); page(0x2101, 0x2102); black(); check(!black(), "the attract's cuts: a fight again");
+        mk2::state::Writer saved; saved(s); other(); black(); check(!black(), "the attract's cuts: a page after it");
+        mk2::state::Reader back{saved.bytes.data(), saved.bytes.data() + saved.bytes.size()}; back(s); stage(); check(!black(), "the attract's cuts: a state loaded is no cut");
+    }
+}
 int main() {
-    try { arcade_in_reserve(); art_floor_row(); art_pit_fall(); art_held_page(); art_named(); continue_doors(); between_rounds(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); forest_planes(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
+    try { arcade_in_reserve(); art_floor_row(); art_pit_fall(); art_held_page(); art_named(); continue_doors(); between_rounds(); attract_cuts(); undone_frame(); kahns_end_colour(); old_light_under_the_art(); forest_planes(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

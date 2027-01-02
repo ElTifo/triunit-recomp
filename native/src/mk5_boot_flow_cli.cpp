@@ -6,6 +6,7 @@
 #include "mk5_window.hpp"
 #include "mk5_hitbox.hpp"
 #include "mk5_audio_link.hpp"
+#include "mk5_audio.hpp"
 #include "mk5_save_state.hpp"
 #include "mk5_profile_presentation.hpp"
 #include <cstdlib>
@@ -46,6 +47,7 @@ struct FlowOptions {
     std::filesystem::path roms,cmos,cmos_output,scanout_ppm,live_status;
     uint16_t initial_dsw=0,boot_dsw=0,task_dsw=0,pending=0,next_line=0;
     uint32_t phase=0;
+    bool raster_from_reset=false;
     uint16_t in0=0xffff,in1=0xffff,in2=0xffff;uint8_t sound_status=0xff;
     BootDiInputs di_inputs{};
     bool execute_di=false;
@@ -80,6 +82,7 @@ FlowOptions parse(int argc,wchar_t** argv){
         else if(key==L"--task-dsw-word")o.task_dsw=uint16_t(number(v,65535));
         else if(key==L"--dsw-word")o.initial_dsw=uint16_t(number(v,65535));
         else if(key==L"--irq-pending")o.pending=uint16_t(number(v,65535));
+        else if(key==L"--raster-origin" && v==L"reset")o.raster_from_reset=true;
         else if(key==L"--raster-next-line")o.next_line=uint16_t(number(v,288));
         else if(key==L"--raster-quanta"){o.phase=number(v,6325);if(!o.phase)throw std::runtime_error("boot-flow: raster phase must be positive");}
         else if(key==L"--irq-in01")o.di_inputs.in01=number(v,0xffffffff);
@@ -100,7 +103,9 @@ FlowOptions parse(int argc,wchar_t** argv){
         else if(key==L"--sound-status-byte")o.sound_status=uint8_t(number(v,255));
         else throw std::runtime_error("boot-flow: unknown option");
     }
-    for(const auto* key:{L"--stage",L"--roms",L"--boot-dsw-word",L"--task-dsw-word",L"--irq-pending",L"--raster-next-line",L"--raster-quanta"})if(!seen.count(key))throw std::runtime_error("boot-flow: requires ROMs, boot/task DSW snapshots, pending IRQ and explicit raster epoch");
+    for(const auto* key:{L"--stage",L"--roms",L"--boot-dsw-word",L"--task-dsw-word",L"--irq-pending"})if(!seen.count(key))throw std::runtime_error("boot-flow: requires ROMs, boot/task DSW snapshots and pending IRQ");
+    if(bool(seen.count(L"--raster-next-line"))==o.raster_from_reset || bool(seen.count(L"--raster-quanta"))==o.raster_from_reset)
+        throw std::runtime_error("boot-flow: specify either reset raster origin or both EINT snapshot values");
     if(seen.count(L"--irq-in01")!=seen.count(L"--irq-in2-dsw"))throw std::runtime_error("boot-flow: DI requires both 32-bit input snapshots");
     o.execute_di=seen.count(L"--irq-in01")!=0;
     // The power-on path reads one cabinet: IN0..IN2 and the DSW switches hold
@@ -201,6 +206,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
     int error=2;
     try{
         auto o=parse(argc,argv);LiveStatus live_status(o.live_status);auto p=LoadMk5Program(o.roms);auto c=o.cmos.empty()?std::vector<uint16_t>(8192):LoadMk5CmosSnapshot(o.cmos);
+        if(o.raster_from_reset && host.audio)host.audio->UseReferenceScheduler();
         if(o.factory){
             // Blank CMOS (every word 0: an unprogrammed board, and MAME's NVRAM default for this driver). The game's own
             // power-on runs its factory restore and waits for input; that image, powered on again with the same cabinet,
@@ -209,6 +215,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                 Mk5MemoryBuffers m;Mk5BoardState f;f.cmos=std::move(cmos);BootDiState di;
                 Mk5IrqController irq(p,f.check.cpu,m);Mk5TaskBodyRunner runner(p,f,m,irq,di);
                 Mk5BootInputs in;in.ports=o.di_inputs;in.sound_status=o.sound_status;in.pending=o.pending;in.next_line=o.next_line;in.quanta_to_next=o.phase;in.instruction_budget=24000000;
+                in.raster_from_reset=o.raster_from_reset;
                 stop=runner.Boot(in).stop;return f.cmos;
             };
             TaskBodyStop restore,reboot;const auto image=power_on(c,restore);const auto again=power_on(image,reboot);
@@ -239,9 +246,12 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
         {
             Mk5IrqController irq(p,s,m);Mk5TaskBodyRunner runner(p,f,m,irq,di);
             Mk5BootInputs boot_inputs;boot_inputs.ports=o.di_inputs;boot_inputs.sound_status=o.sound_status;boot_inputs.pending=o.pending;boot_inputs.next_line=o.next_line;boot_inputs.quanta_to_next=o.phase;
+            boot_inputs.raster_from_reset=o.raster_from_reset;
+            boot_inputs.stop_at_main=o.raster_from_reset && o.main_loop;
             boot=runner.Boot(boot_inputs);
             switch(boot.stop){
                 case TaskBodyStop::TaskEntry:stop="task-body-untranslated";break;
+                case TaskBodyStop::MainLoop:stop="first-main-loop-complete";break;
                 case TaskBodyStop::IrqHandler:stop="irq-handler-frontier";break;
                 case TaskBodyStop::TemporalBarrier:stop="temporal-barrier";break;
                 case TaskBodyStop::Budget:stop="boot-input";break;
@@ -259,7 +269,8 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     case TaskBodyStop::MainLoop:stop="first-main-loop-complete";break;
                     default:stop="untranslated-frontier";
                 }
-                if(o.main_loop && body.stop==TaskBodyStop::MainLoop){
+            }
+            if(o.main_loop && (boot.stop==TaskBodyStop::MainLoop || body.stop==TaskBodyStop::MainLoop)){
                     const bool blood_decals=remastered && o.visual;
                     runner.AttachVideo(*glyph_bank,blood_decals);
                     std::unique_ptr<Mk5Scanout> screen;
@@ -271,8 +282,8 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     }
                     if(widescreen && screen){runner.EnableWide();screen->EnableWidePresentation(runner.Video());}
                     std::unique_ptr<Mk5Window> window;uint64_t shown_frame=0;auto active_base=o.body.active_di;
-                    // F5/F7: one slot per edition, in memory and in saves/mk1/<program sha>/, between two ContinueMain calls.
-                    const auto slot_path=std::filesystem::path(L"saves/mk1")/kMk5ProgramSha256/(remastered?L"slot1-remastered.state":L"slot1.state");
+                    // F5/F7: an incompatible clock must never overwrite the launcher's slot.
+                    const auto slot_path=std::filesystem::path(L"saves/mk1")/kMk5ProgramSha256/mk5state::SlotName(remastered,runner.RasterFromReset());
                     std::vector<uint8_t> slot;
                     const auto state_request=[&](Mk5Window::StateRequest request){
                         const Mk5LiveSession live{runner,*screen,*host.audio,*host.gain};
@@ -412,7 +423,6 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                         }catch(const std::exception& e){cmos_refused=e.what();}
                     }
                     if(screen){scanout_frames=screen->frames();scanout_quanta=screen->last_frame_quanta();scanout_width=screen->width();scanout_height=screen->height();if(!o.scanout_ppm.empty())screen->SavePpm(o.scanout_ppm);}
-                }
             }
             // new_cycles keeps its meaning: CPU cycles since the declared raster epoch (first EINT).
             if(irq.Started())before=s.reference_cycles-irq.elapsed_quanta()/16;
@@ -423,7 +433,9 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
         if(!cmos_refused.empty())std::cerr<<"MK1 CMOS not saved: "<<cmos_refused<<'\n';
         std::cout<<"{\"scope\":\""<<(o.visual?"mk5-visual":o.decompressor?"mk5-decompressor":o.main_loop?"mk5-main-loop":o.task_body?"mk5-task-body":"mk5-boot-flow")<<"\",\"program_sha256\":\""<<p.sha256<<"\",\"stop\":\""<<stop<<"\",\"next_original_pc\":"<<s.next_original_pc<<",\"a\":";array(s.a);
         std::cout<<",\"status\":"<<s.status<<",\"reference_model_cycles\":"<<s.reference_cycles<<",\"new_cycles\":"<<s.reference_cycles-before
-            <<",\"epoch\":{\"origin\":\"explicit-host-snapshot-at-first-eint\",\"initial_pending\":"<<o.pending<<",\"next_scanline\":"<<o.next_line<<",\"quanta_to_next\":"<<o.phase<<",\"quantum_ns\":10,\"initial_dpyadr\":\"prefix-DPYSTRT\"},\"elapsed_quanta\":"<<elapsed<<",\"scanline_events\":"<<scanlines<<",\"io\":[";
+            <<",\"epoch\":{\"origin\":\""<<(o.raster_from_reset?"reset-vblank":"explicit-host-snapshot-at-first-eint")<<"\",\"initial_pending\":"<<o.pending;
+        if(!o.raster_from_reset)std::cout<<",\"next_scanline\":"<<o.next_line<<",\"quanta_to_next\":"<<o.phase;
+        std::cout<<",\"quantum_ns\":10,\"initial_dpyadr\":\"prefix-DPYSTRT\"},\"elapsed_quanta\":"<<elapsed<<",\"scanline_events\":"<<scanlines<<",\"io\":[";
         for(size_t i=0;i<io.size();++i){if(i)std::cout<<',';std::cout<<io[i];}
         std::cout<<"],\"irq_entries\":[";
         for(size_t i=0;i<entries.size();++i){if(i)std::cout<<',';const auto& e=entries[i];std::cout<<"{\"vector\":"<<e.vector_bit<<",\"target\":"<<e.target_pc<<",\"return_pc\":"<<e.return_pc<<",\"saved_status\":"<<e.saved_status<<",\"at_quanta\":"<<e.at_quanta<<'}';}

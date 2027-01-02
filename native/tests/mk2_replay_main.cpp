@@ -115,6 +115,7 @@ public:
             if (scanout_->frames() != before && frames_.count(scanout_->frames())) heard_.rasters[scanout_->frames()] = Raster(*scanout_);
         });
         mk2::GeneratedBoot generated(game_.program, *machine_, &image, 0xfc7d);
+        generated.State().replay_reads.emplace();
         const auto draw = mk2::DeliverAs<mk2::ValidCmosContinuation>(generated);
         live_.emplace(mk2::RunValidLiveHost(game_.program, draw, *machine_, [this](uint64_t tick) {
             for (; row_ < rows_.size() && rows_[row_].tick <= tick; ++row_) if (!rows_[row_].mask) inputs_ = rows_[row_].value;
@@ -193,8 +194,12 @@ struct Tree {
     static uint64_t Left(const Node& n) { uint64_t c = 0; for (const Route* r : n.routes) c = std::max(c, r->end); return c - n.cycle; }
     void Follow(Cabinet& cabinet, Node n) {
         cabinet.Samples(n.routes);
-        if (!n.at || !cabinet.Booted()) { cabinet.Tape(*n.routes[0], 0); cabinet.Boot(n.routes[0]->cmos); }
+        if (!n.at || !cabinet.Booted()) {
+            cabinet.Tape(*n.routes[0], n.routes[0]->rows.size());
+            cabinet.Boot(n.routes[0]->cmos);
+        }
         if (n.at) cabinet.Load(*n.at);
+        const auto boot_tick = n.at ? 0 : cabinet.Cycle() * 16;
         while (!n.routes.empty()) {
             size_t k = 0;
             const Route& lead = *n.routes[0];
@@ -213,16 +218,21 @@ struct Tree {
                 continue;
             }
             if (parting / 16 > kNear) cabinet.RunTo(parting / 16 - kNear);
-            if (cabinet.Cycle() * 16 >= parting) throw std::runtime_error("a chunk ran past the input where the routes part");
+            // The first snapshot is already past the boot latches. A branch
+            // differing there must start from reset with its own tape.
+            const bool separate_boot = !n.at && parting <= boot_tick;
+            if (!separate_boot && cabinet.Cycle() * 16 >= parting) throw std::runtime_error("a chunk ran past the input where the routes part");
             Node other;
-            const Route* leads = *std::max_element(n.routes.begin(), n.routes.end(), [](const Route* x, const Route* y) { return x->end < y->end; });
+            const Route* leads = separate_boot ? &lead : *std::max_element(n.routes.begin(), n.routes.end(), [](const Route* x, const Route* y) { return x->end < y->end; });
             const auto with = [&](const Route* r) { return r == leads || (r->rows.size() > k && leads->rows.size() > k && r->rows[k] == leads->rows[k]); };
             const auto split = std::stable_partition(n.routes.begin(), n.routes.end(), with);
             other.routes.assign(split, n.routes.end());
             n.routes.erase(split, n.routes.end());
             cabinet.Samples(n.routes);
-            other.at = cabinet.Save();
-            other.cycle = cabinet.Cycle();
+            if (!separate_boot) {
+                other.at = cabinet.Save();
+                other.cycle = cabinet.Cycle();
+            }
             const std::lock_guard<std::mutex> hold(lock);
             waiting.push_back(std::move(other));
             change.notify_one();

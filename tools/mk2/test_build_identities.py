@@ -19,12 +19,10 @@ class BuildIdentityTests(unittest.TestCase):
             folder.mkdir(parents=True)
             texts = {'native/mk2/mk2_native_check.cpp': '#include "space header.hpp"\nint a(){return VALUE;}\n',
                      'native/mk2/other.cpp': '#include "space header.hpp"\nint b(){return VALUE+1;}\n',
-                     'native/mk2/space header.hpp': '#define VALUE 12\n'}
+                     'native/mk2/space header.hpp': '#include "nested.hpp"\n',
+                     'native/mk2/nested.hpp': '#define VALUE 12\n'}
             for name, value in texts.items():
                 (scratch / name).write_text(value, newline='\n')
-            bezel = scratch / package.BEZEL
-            bezel.parent.mkdir()
-            bezel.write_bytes(b'bezel fixture')
             calls = []
             real = q.command
             def counted(*args, **kwargs):
@@ -34,7 +32,6 @@ class BuildIdentityTests(unittest.TestCase):
                  patch.object(package, 'FLAGS', ['-std=c++17']), patch.object(q, 'command', side_effect=counted):
                 value = package.identities(scratch, {'PATH': str(q.DEFAULT_CC.parent) + os.pathsep + os.environ['PATH']})
             expected = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()}
-            expected[package.BEZEL] = q.sha(bezel)
             self.assertEqual(value['files'], expected)
             self.assertEqual(value['source_sha256'], expected['native/mk2/mk2_native_check.cpp'])
             self.assertEqual(len(calls), 1, 'dependency scan still launches one compiler per source')

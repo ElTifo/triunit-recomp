@@ -36,11 +36,16 @@ def pcs(text):
 #   page: internal PM, loaded by dcs_boot from U2 0x1000 (1024 words).
 #   init: external PM 0x800.., copied at run time by PC 0x3f1 from data bank 0 DM 0x2800 (U2 0x0800).
 #   main: external PM 0x800.., copied by the same routine from data bank 2 DM 0x2000 (U2 0x2000), over 'init'.
-# Fetch() checks the run-time word, so a different copy rejects.
+# Additional pairs from the Original, 29 s dcs-play in tools/oracle/rom_regions.py.
+# The combined (page, PC, word) set, including the earlier boots, has exactly
+# the digest of that read-only PM trace. Fetch still checks each run-time word.
+PLAY_FETCH_SHA256='fa5c052d1017acfba55f84e4324c44fcec07afba6016e0ecb9980c2d01377bac'
+PLAY_PAGE=pcs('22f-231 24d-254 2b9-2bd 2ce-2d7 2de-2ea 2f1-2fc 2ff-300 31c 31e 322 332-334')
+PLAY_MAIN=pcs('a89-a94 a97-a99 a9b')
 BANK1={'page':(0x1000,0x000,pcs('0 4 8-58 6a-19b 19e-1d0 1d5-22e 23e-24c 255-267 26b-270 2b3-2b8 2be-2cd 2d8-2dd 2eb-2f0 301-315 317 31a 321 '
-                                 '32b-331 335-35a 361-3b8 3c0-3e2 3eb-3fe')),
+                                 '32b-331 335-35a 361-3b8 3c0-3e2 3eb-3fe')+PLAY_PAGE),
        'init':(0x0800,0x800,pcs('800-8ad')),
-       'main':(0x2000,0x800,pcs('800-835 838-867 869-89c 89f-8a1 8a4-9ee 9f2-a25 a29-a62 a65-a88 a9c-aad ab0-ab2 ab4-aeb af3-afc'))}
+       'main':(0x2000,0x800,pcs('800-835 838-867 869-89c 89f-8a1 8a4-9ee 9f2-a25 a29-a62 a65-a88 a9c-aad ab0-ab2 ab4-aeb af3-afc')+PLAY_MAIN)}
 
 
 # PM images the DCS 8K loads (linear sweep). Extents: the boot pages as dcs_boot loads them ((U2[page + 3] + 1) * 8
@@ -153,7 +158,11 @@ def boot_pairs(u2):
 def bank1_pairs(u2):
     """Measured (pc, opcode, identity) of the bank-1 program, from the authenticated U2."""
     word=authenticated(u2)
-    return sorted((pc,word(offset+4*(pc-base)),name) for name,(offset,base,measured) in BANK1.items() for pc in measured)
+    pairs=sorted((pc,word(offset+4*(pc-base)),name) for name,(offset,base,measured) in BANK1.items() for pc in measured)
+    fetched=[(0,pc,op) for pc,op in boot_pairs(u2)]+[(1,pc,op) for pc,op,_ in pairs]
+    if hashlib.sha256(json.dumps(fetched).encode()).hexdigest()!=PLAY_FETCH_SHA256:
+        raise ValueError('DCS block identities differ from Original dcs-play PM trace')
+    return pairs
 
 
 def sweep(u2,page):

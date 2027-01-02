@@ -6,6 +6,26 @@ ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from tools.mk2 import generate_video_irq as g
 p=ROOT/'tools/mk2/offline_decode.py'
 class GuardTests(unittest.TestCase):
+ def test_binary_rows_check_pc_words_width_length_and_end(self):
+  import struct
+  from tools.mk2 import offline_decode as m
+  rom=b'\x01\x02\x03\x04'
+  first=struct.pack('<IIH',m.BASE,0x80000020,3)+rom+b'ABC'
+  tail=struct.pack('<IIH',m.BASE+16,16,1)+rom[2:]+b'B'
+  self.assertEqual(m.binary_rows(rom,first+tail),{
+   m.BASE:(32,0x80000000,(513,1027),'ABC'),m.BASE+16:(16,0,(1027,),'B')})
+  for bad in (tail+first,first,first+tail[:-1],first+tail+b'X',first[:10]+rom[::-1]+first[14:]+tail,
+              struct.pack('<IIH',m.BASE,64,3)+first[10:]+tail,struct.pack('<IIH',m.BASE,0,0)+rom[:2]+tail):
+   with self.assertRaises(ValueError):m.binary_rows(rom,bad)
+
+ def test_cache_hit_authenticates_without_opening_a_scratch_tree(self):
+  from tools.mk2 import offline_decode as m
+  image=bytes(0x100000)
+  cache={m.BASE:(16,0,(0,),'ABC')}
+  with patch.object(m.generated,'PROGRAM_SHA256',m.hashlib.sha256(image).hexdigest()),patch.object(m.quality,'scratch_tree',side_effect=AssertionError):
+   self.assertEqual(m.decode(image,cache,cache=cache)[0],cache)
+   with self.assertRaises(ValueError):m.decode(image[:-1],cache,cache=cache)
+
  def test_unauthenticated_images_reject_before_decoder_or_tool_access(self):
   from tools.mk2 import offline_decode as m
   with patch.object(m.quality,'sha',side_effect=AssertionError('tool reached')),patch.object(m.subprocess,'run',side_effect=AssertionError('process reached')):

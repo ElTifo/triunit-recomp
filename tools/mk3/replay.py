@@ -34,7 +34,8 @@ class Native:
     the scratch tree, so a closed stretch is checked against a fixed executor while other fronts edit the tree.
     profile 'game': every run uses mk3::Profile::Game (spec line `profile game`); its summary carries the first-execution log.
     Each run writes its spec into a scratch tree of its own (removed at once), so runs of one build may go in parallel."""
-    def __init__(self,revision=None,profile='strict'):self.revision,self.profile=revision,profile
+    def __init__(self,revision=None,profile='strict',*,build_timeout=1800):
+        self.revision,self.profile,self.build_timeout=revision,profile,build_timeout
     def __enter__(self):
         self._tree=q.scratch_tree();self.temp,self.cleanup=self._tree.__enter__()
         cc=q.DEFAULT_CC;self.env={'PATH':str(cc.parent)+os.pathsep+os.environ['PATH']}
@@ -51,7 +52,7 @@ class Native:
             before=executor_files()
             build=generate.build(self.temp,[ROOT/'native/tests/mk3_replay_main.cpp',ROOT/'native/mk3/mk3_adsp.cpp',
                                             *(ROOT/'native/mk3'/n for n in generate.RUNTIME),ROOT/'native/mk2/mk2_dcs.cpp',
-                                            ROOT/'native/src/mk5_program.cpp'],self.exe,unicode=False)
+                                            ROOT/'native/src/mk5_program.cpp'],self.exe,unicode=False,timeout=self.build_timeout)
             g=build.get('generation') or {}
             self.source_identity=dict(tree='working',candidate_pcs=g.get('candidate_pcs'),cases=g.get('cases'))
             if build['passed']:
@@ -168,10 +169,12 @@ class Explorer:
 
 def executor_files():
     """sha256 of every hand source the working-tree executor compiles or includes (native/mk3, native/include, native/mk2
-    headers and mk2_dcs.cpp, mk5_program.cpp, this runner) and the compiler binary; Native adds the generated units."""
+    headers and mk2_dcs.cpp, resamplers, legal header, mk5_program.cpp, this runner) and the compiler binary;
+    Native adds the generated units."""
     files=[p for d in ('native/mk3','native/include') for p in (ROOT/d).rglob('*') if p.is_file()]
     files+=[p for p in (ROOT/'native/mk2').glob('*') if p.suffix in ('.hpp','.h') or p.name=='mk2_dcs.cpp']
-    files+=[ROOT/'native/src/mk5_program.cpp',ROOT/'native/tests/mk3_replay_main.cpp']
+    files+=[ROOT/'native/src/mk5_program.cpp',ROOT/'native/tests/mk3_replay_main.cpp',ROOT/'native/launcher/launcher_legal.hpp']
+    files+=[ROOT/'native/audio/williams_resampler.hpp',ROOT/'native/audio/sinc_resampler.hpp']
     out={p.relative_to(ROOT).as_posix():q.sha(p) for p in files}
     out.update(setup_mk3.identity_files())   # generated ADSP includes, under their former source-tree names
     out['compiler:'+q.DEFAULT_CC.name]=q.sha(q.DEFAULT_CC)
@@ -182,7 +185,11 @@ def snapshot(revision,target):
     """Executor sources of a git revision (native/mk3, native/mk2 headers + mk2_dcs.cpp, native/include, mk5_program.cpp)."""
     import io,subprocess,tarfile
     commit=subprocess.run(['git','rev-parse',revision],cwd=ROOT,capture_output=True,text=True,check=True).stdout.strip()
-    data=subprocess.run(['git','archive','--format=tar',commit,'native/mk3','native/mk2','native/include','native/src/mk5_program.cpp'],
+    # mk5_secrets.hpp includes this header in revisions that have it.
+    legal=subprocess.run(['git','ls-tree','--name-only',commit,'native/launcher/launcher_legal.hpp'],
+                         cwd=ROOT,capture_output=True,text=True,check=True).stdout.splitlines()
+    data=subprocess.run(['git','archive','--format=tar',commit,'native/mk3','native/mk2','native/include',
+                         *legal,'native/src/mk5_program.cpp'],
                         cwd=ROOT,capture_output=True,check=True).stdout
     keep=lambda n:n.startswith(('native/mk3/','native/include/','native/src/')) or n.endswith(('.hpp','.h','/mk2_dcs.cpp'))
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:

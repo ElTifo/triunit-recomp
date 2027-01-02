@@ -102,6 +102,16 @@ void launcherFromHome(const fs::path& root){
  need(reopened.settings&&reopened.category==launcherTab&&reopened.launcher.fps==120&&!reopened.launcher.vsync&&
       reopened.launcher.reducedMotion&&!reopened.launcher.fullscreen&&reopened.launcher.musicMuted&&reopened.launcher.musicVolume==42,
       "all collection preferences saved without SAVE survive restart without a game");
+#ifdef _WIN32
+ const auto cfg=root/L"build/native/launcher-profile/launcher.cfg";
+ const auto previous=readImage(cfg);
+ const auto locked=CreateFileW(cfg.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+ need(locked!=INVALID_HANDLE_VALUE,"lock saved preferences");
+ auto changed=reopened.launcher;changed.musicVolume=17;
+ const bool replaced=reopened.backend.saveLauncherPreferences(changed);
+ CloseHandle(locked);
+ need(!replaced&&readImage(cfg)==previous,"a persistent lock preserves the last successful save");
+#endif
  reopened.act(211);need(reopened.pending==211,"RESTORE DEFAULTS asks first");
  reopened.act(273);need(reopened.menuMusicLevel()==0&&reopened.launcher.fps==120,"CANCEL keeps the launcher settings");
  reopened.act(211);reopened.act(272);

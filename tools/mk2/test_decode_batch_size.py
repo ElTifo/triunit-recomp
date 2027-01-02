@@ -35,6 +35,16 @@ class BatchSizeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.decode((0xff804110,), batch_instructions=value)
 
+    def test_sparse_overlapping_requests_decode_only_distinct_uncached_pcs(self):
+        pcs = [0xff804120, 0xff804110, 0xff804120, 0xffa54ea0, 0xfffffff0]
+        baseline, _ = decoder.scan_aligned(self.image)
+        rows, proof = self.decode(pcs, batch_instructions=2)
+        self.assertEqual(rows, {pc:baseline[pc] for pc in pcs})
+        self.assertEqual((proof['calls'],proof['decoded_rows']), (2,4))
+        cache = {}
+        self.decode([pcs[1]],batch_instructions=2,cache=cache)
+        self.assertEqual(cache,{pc:baseline[pc] for pc in (pcs[1],pcs[1]+baseline[pcs[1]][0])})
+
     def test_single_instruction_batch_and_cached_rows_preserve_values(self):
         baseline, _ = self.decode((0xff804110,), batch_instructions=512)
         cache = {}

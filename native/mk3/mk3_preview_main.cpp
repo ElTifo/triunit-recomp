@@ -14,6 +14,8 @@
 //   --dump F[,F]  the visible RGB of each frame F (both views) as hex; Remastered also the backdrop, the presented frame
 //                (with the floor blood of mk3_blood.hpp) and the 4x frame
 //   --linger S   with --window, keep the last frame (and the stop message) on screen S seconds (default: until Esc)
+//   --check-speaker F  compare an Original prefix of (mono float32, host PCM16) pairs before the sink
+//   --transfer-hash  setup only: also hash the unclocked transfer stream for the original PCM regression
 //   --tape F     legal input tape ("cycle port value" rows, tools/mk3/replay.py format; port 0 IN0, 1 IN1, 2 DSW, 3 IN2):
 //                from the first TMS instruction boundary >= cycle (and >= 1000, not a PIXBLT restart re-entry, the rule
 //                of mk3_replay_main.cpp) the port reads value, through the same Ops::ports the live inputs write.
@@ -59,6 +61,7 @@
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_draw_census.hpp"
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <cstdio>
 #include <fstream>
@@ -240,9 +243,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
     std::set<uint64_t> dump_frames;
     double linger = -1;
     bool window_on = false, audio_on = false, strict = false, hashes = false, remastered = false, census_on = false, run_ahead = false;
-    bool wide_on = false, state_hash = false, dump_4x = false;
+    bool wide_on = false, state_hash = false, dump_4x = false, transfer_hash = false;
     int watch_dcs = -1;
-    std::wstring tape_file, cmos_dir, cmos_out;
+    std::wstring tape_file, cmos_dir, cmos_out, speaker_file;
     enum class StateRequest { Save, Load, Hash };
     struct PlannedState { StateRequest request; uint64_t frame; };
     std::vector<PlannedState> state_plan;
@@ -254,11 +257,13 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         else if (a == "--linger" && n + 1 < argc) linger = std::stod(mk3host::Narrow(argv[++n]));
         else if (a == "--window") window_on = true;
         else if (a == "--audio") audio_on = true;
+        else if (a == "--check-speaker" && n + 1 < argc) speaker_file = argv[++n];
         else if (a == "--strict") strict = true;
         else if (a == "--hashes") hashes = true;
         else if (a == "--run-ahead") run_ahead = true;
         else if (a == "--wide") wide_on = true;
         else if (a == "--state-hash") state_hash = true;
+        else if (a == "--transfer-hash") transfer_hash = true;
         else if (a == "--dump-4x") dump_4x = true;
         else if (a == "--training") mk5hitbox::enabled = true;   // headless: the boxes in each --hashes frame line
         else if (a == "--dma-census") census_on = true;
@@ -323,7 +328,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         b.dcs.AttachSoundData(argv[1]);
         mk3::FirstExecution log;
         b.SetProfile(strict ? mk3::Profile::Strict : mk3::Profile::Game, &log);
-        b.dcs.observe_access = [](const mk3::Dcs8k&, const mk3::AdspAccess&) { return false; };   // no access history
+        mk3::DacTimeline dac;
+        b.dcs.observe_access = [&](const mk3::Dcs8k& d, const mk3::AdspAccess& a) { dac.Observe(d, a); return false; };
         mk3::Scanout scanout;
         b.AttachScanout(scanout);
         Census census;
@@ -392,6 +398,15 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         uint64_t pcm_hash = 0xcbf29ce484222325ull;   // --state-test: the host PCM since the last hashed frame
         // Remastered: the board's mix through the studio master, in stereo (the user's approval of 26/11/2026).
         mk5audio::StudioMaster studio(mk5audio::StudioSettings::Mk3());
+        std::ifstream reference;
+        uint64_t check_samples = 0;
+        if (!speaker_file.empty()) {
+            reference.open(std::filesystem::path(speaker_file), std::ios::binary | std::ios::ate);
+            const auto bytes = reference.tellg();
+            if (remastered || bytes <= 0 || bytes % 6) throw std::runtime_error("Invalid mono speaker reference");
+            check_samples = uint64_t(bytes) / 6;
+            reference.seekg(0);
+        }
         const auto play = [&](const float* f, size_t n) {
             int16_t s[2048];
             const size_t count = remastered ? 2 * n : n;
@@ -408,6 +423,14 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                     output_nonzero += s[k] != 0;
                 }
             }
+            if (output_samples < check_samples) {
+                const size_t take = std::min<uint64_t>(n, check_samples - output_samples);
+                char pairs[6 * 1024];
+                if (!reference.read(pairs, 6 * take)) throw std::runtime_error("Truncated speaker reference");
+                for (size_t k = 0; k < take; ++k)
+                    if (std::memcmp(pairs + 6*k, f + k, 4) || std::memcmp(pairs + 6*k + 4, s + k, 2))
+                        throw std::runtime_error("Speaker or host PCM differs at sample " + std::to_string(output_samples + k));
+            }
             for (size_t k = 0; k < count; ++k) pcm_hash = (pcm_hash ^ uint16_t(s[k])) * 0x100000001b3ull;
             output_samples += n;
             if (sink) sink->Push(s, count);
@@ -415,20 +438,24 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         // The Arcade Original keeps the reference kernel; Remastered plays the same DCS samples through the band-limited one.
         mk2::DcsFloatAudio audio(play);
         mk2::DcsCleanAudio clean(play);
-        // The game restarts the DCS 3 s into every session and its DAC is off for 41 ms: the emulation gives no sample then,
-        // which could drain the sink's queue (an underrun). The board is silent there, so the sink alone gets that silence;
-        // the samples of the game, their processing and their hash do not have it.
-        uint64_t dac_until = 0, dac_off_samples = 0;   // DCS time the sink is supplied up to (0: not known: power-on, a loaded state)
+        // The setup's original transfer digest stays independent of the clocked speaker and never reaches the sink.
+        uint64_t transfer_pcm = kFnvBasis;
+        mk5audio::HostGain transfer_gain(master_db);
+        mk2::DcsFloatAudio transfers([&](const float* p, size_t n) {
+            for (size_t k = 0; k < n; ++k)
+                transfer_pcm = (transfer_pcm ^ uint16_t(transfer_gain.Render<1>({double(p[k]) * 32768.0})[0])) * kFnvPrime;
+        });
+        // Keep the restart gap as a diagnostic. The speaker now clocks silence through the resampler itself.
+        uint64_t dac_until = 0, dac_off_samples = 0;
         const auto dac_off = [&](uint64_t ns) {
             if (!dac_until || ns < dac_until + 32000) return;   // under one DAC sample: running
             const uint64_t n = (ns - dac_until) * 48 / 1000000;
             dac_until = ns;
             dac_off_samples += n;
-            if (sink) sink->Push(std::vector<int16_t>(size_t(n) * (remastered ? 2 : 1)).data(), size_t(n) * (remastered ? 2 : 1));
         };
         std::set<uint32_t> sample_ns;
         size_t consumed = 0, blocks_seen = 0;
-        uint64_t source_nonzero = 0, trimmed_samples = 0, input_changes = 0, dcs_commands = 0, watch_cycle = 0;
+        uint64_t source_nonzero = 0, trimmed_samples = 0, first_trim_at = 0, input_changes = 0, dcs_commands = 0, watch_cycle = 0;
         size_t tape_next = 0;
         int dcs_high = -1;
         mk3host::Input input;
@@ -467,11 +494,11 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         if (census_on) run_ahead = false;
         int ahead = 0;
         mk2::state::Snapshot ahead_state; ahead_state.copy = mk5stage::CopyBlock;
-        const auto ahead_fields = [&](auto& a) { host_state([&](auto&... host) { mk3::state::Session(a, b, scanout, state_layers, state_wide, host...); return 0; }); };
+        const auto ahead_fields = [&](auto& a) { host_state([&](auto&... host) { mk3::state::Session(a, b, scanout, state_layers, state_wide, host..., dac); return 0; }); };
         const auto state_request = [&](StateRequest request) {
             if (census_on) { std::printf("{\"save_state\":\"refused\",\"error\":\"not with --dma-census\"}\n"); return; }
             if (request != StateRequest::Load) {
-                auto bytes = host_state([&](auto&... host) { return mk3::SaveLiveState(program, b, scanout, state_layers, state_wide, host...); });
+                auto bytes = host_state([&](auto&... host) { return mk3::SaveLiveState(program, b, scanout, state_layers, state_wide, dac, host...); });
                 bool written = false;
                 if (request == StateRequest::Save) {
                     std::error_code error;
@@ -497,7 +524,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 std::printf("{\"save_state\":\"refused\",\"error\":\"%s\"}\n", e.what());
                 return;
             }
-            host_state([&](auto&... host) { mk3::LoadLiveState(program, bytes, b, scanout, state_layers, state_wide, host...); return 0; });
+            host_state([&](auto&... host) { mk3::LoadLiveState(program, bytes, b, scanout, state_layers, state_wide, dac, host...); return 0; });
             dac_until = 0;   // another DCS time
             if (tape.empty()) b.o.ports[2] = dsw;   // the cabinet's switches, not the saved session's
             std::printf("{\"save_state\":\"loaded\",\"frame\":%llu,\"from\":\"%s\"}\n", (unsigned long long)scanout.frames,
@@ -575,33 +602,25 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             const bool unseen = scanout.unseen;   // held, and run without its picture
             ahead = 0; scanout.unseen = false;
             if (run_ahead && window && !window->RunAhead()) run_ahead = false;   // the window stops it when the frame does not fit
-            // Audio: every DAC sample delivered so far, through the shared DCS 31250 Hz -> 48 kHz resampler.
-            size_t next_block = blocks_seen;
-            for (; blocks_seen < b.dcs.dac_blocks.size(); ++blocks_seen) sample_ns.insert(b.dcs.dac_blocks[blocks_seen].sample_ns);
-            if (consumed < b.dcs.pcm.size() && (sample_ns.size() != 1 || *sample_ns.begin() != 32000))
-                throw std::runtime_error("MK3: DCS sample period is not 32000 ns (31250 Hz), which the shared resampler requires");
-            const auto feed = [&](size_t end) {
-                float block[512];
-                while (consumed < end) {
-                    size_t n = 0;
-                    for (; n < 512 && consumed + n < end; ++n) {
-                        const int16_t v = b.dcs.pcm[consumed + n];
-                        source_nonzero += v != 0;
-                        block[n] = float(v) * (1.0f / 32767.0f);
-                    }
-                    if (remastered) clean.Feed(clean.SourceSamples(), block, n);
-                    else audio.Feed(audio.SourceSamples(), block, n);
-                    consumed += n;
-                }
-            };
-            for (; next_block < blocks_seen; ++next_block) {
-                const auto& d = b.dcs.dac_blocks[next_block];
+            for (size_t k = blocks_seen; k < b.dcs.dac_blocks.size(); ++k) {
+                const auto& d = b.dcs.dac_blocks[k];
+                sample_ns.insert(d.sample_ns);
                 dac_off(d.ns);
-                feed(size_t(d.first) + d.count);
                 dac_until = d.ns + uint64_t(d.count) * d.sample_ns;
             }
-            feed(b.dcs.pcm.size());
             dac_off(b.dcs.local_ns);
+            const size_t first = consumed;
+            if (remastered) dac.Render(b.dcs, blocks_seen, consumed, clean);
+            else dac.Render(b.dcs, blocks_seen, consumed, audio);
+            for (size_t k = first; k < consumed; ++k) source_nonzero += b.dcs.pcm[k] != 0;
+            if (transfer_hash) {
+                for (size_t k = first; k < consumed; k += 512) {
+                    float block[512];
+                    const size_t count = std::min<size_t>(512, consumed - k);
+                    for (size_t j = 0; j < count; ++j) block[j] = float(b.dcs.pcm[k+j]) * (1.f / 32767.f);
+                    transfers.Feed(transfers.SourceSamples(), block, count);
+                }
+            }
             // Work sections (issue #28): the emulation and its audio up to here (the sink's Push is carved out as audio);
             // the frame's bookkeeping below is other; Present adds compose.
             if (window) window->Mark(Mk5Window::kGame);
@@ -610,7 +629,11 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (census_on) census.CpuWrites(b.s.writes);
             b.s.writes.clear(); b.s.reads.clear(); b.o.interrupts.clear(); b.host_events.clear(); b.dcs.host_reads.clear();
             // Run-ahead trims every frame: the consumed PCM would otherwise be copied twice per frame by its snapshot.
-            if (b.dcs.pcm.size() > (run_ahead ? 0u : 1u << 20)) { trimmed_samples += b.dcs.pcm.size(); b.dcs.pcm.clear(); b.dcs.dac_blocks.clear(); consumed = blocks_seen = 0; }
+            if (b.dcs.pcm.size() > (run_ahead ? 0u : 1u << 20)) {
+                if (!trimmed_samples) first_trim_at = output_samples;
+                trimmed_samples += b.dcs.pcm.size();
+                b.dcs.pcm.clear(); b.dcs.dac_blocks.clear(); consumed = blocks_seen = 0;
+            }
 
             const uint64_t frame = s.frames;
             // Every flagged backdrop pixel is the shown pixel's own colour (same pen, same palette, same stage look): counted, must be 0.
@@ -647,6 +670,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                                 (unsigned long long)HashRgb(previous_rgb), (unsigned long long)HashWords(b.o.palette));
                     if (unseen) std::printf(",\"unseen\":true"); else std::printf(",\"rgb\":\"%016llx\"", (unsigned long long)HashRgb(s.frame));
                     if (!state_plan.empty() || run_ahead || state_hash) { std::printf(",\"pcm\":\"%016llx\"", (unsigned long long)pcm_hash); pcm_hash = 0xcbf29ce484222325ull; }
+                    if (transfer_hash) { std::printf(",\"transfer_pcm\":\"%016llx\"", (unsigned long long)transfer_pcm); transfer_pcm = kFnvBasis; }
                     if (state_hash) {
                         uint64_t h = kFnvBasis;
                         for (const uint16_t v : b.o.ram) h = (h ^ v) * kFnvPrime;
@@ -840,6 +864,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         } catch (const std::runtime_error& e) { frontier = e.what(); }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         if (sink) sink->Drain();
+        if (output_samples < check_samples && frontier == "none") frontier = "Incomplete speaker comparison";
         scan_dcs();
         // As MK2: the NVRAM is written only after a session that ended at no translation frontier and that the shared
         // D3D12 presenter showed (mk5_profile_presentation.hpp); otherwise the profile keeps its previous image.
@@ -884,7 +909,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                     strict ? "strict" : "game", (unsigned long long)scanout.frames, (unsigned long long)b.Cycles(), emulated, wall,
                     wall > 0 ? double(scanout.frames) / wall : 0.0, wall > 0 ? emulated / wall : 0.0, frontier.c_str(), b.s.pc,
                     b.dcs_frontier.c_str(), (unsigned long long)HashRgb(scanout.frame));
-        std::printf("\"audio\":{\"source_samples\":%llu,\"source_nonzero\":%llu,\"output_samples\":%llu,\"output_nonzero\":%llu,\"dac_off_samples\":%llu,\"sample_ns\":[",
+        std::printf("\"audio\":{\"first_trim_at_output_sample\":%llu,\"trimmed_samples\":%llu,\"source_samples\":%llu,\"source_nonzero\":%llu,\"output_samples\":%llu,\"output_nonzero\":%llu,\"dac_off_samples\":%llu,\"sample_ns\":[",
+                    (unsigned long long)first_trim_at, (unsigned long long)trimmed_samples,
                     (unsigned long long)(trimmed_samples + consumed), (unsigned long long)source_nonzero,
                     (unsigned long long)output_samples, (unsigned long long)output_nonzero, (unsigned long long)dac_off_samples);
         bool first = true;

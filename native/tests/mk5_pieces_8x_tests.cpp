@@ -399,6 +399,10 @@ int main(){
          {const uint32_t a=at(s+3,s),b=at(s+3,3*s-1);need((a&255)>(b&255)+100&&(a>>8&255)>(b>>8&255)+100,"the ramp runs down the line");}
          need(at(s-1,s+3)==(0xff000000u|kScreenOutline)&&at(s-2,s+3)==(0xff000000u|kScreenOutline)&&at(s-3,s+3)==0,"a 2 sub-pixel outline outside the letter only");
          need(at(4*s+4,s+4)==(0xff000000u|kScreenShadow),"the game's shadow stays, dark");
+         need(at(4*s+3,s+5)==0xff050409u,"a short contact shadow on the existing mask");
+         {const auto silver=ScreenGlyph({0x01dfefff,8},1,1,2);
+          const auto highlight=silver->pixels.front();
+          need((highlight&255)>(highlight>>16&255),"MK2 silver keeps a cool reflection at 8x");}
          {PieceFrame u;const uint64_t made=st.made;std::vector<uint32_t> faded=shown;for(auto& c:faded)c=c/2&0x7f7f7fu;
           std::vector<uint8_t> m2=mask;for(auto& b:m2)if(ScreenLetter(b))b=byte(kScreenText,5);
           need(PlaceScreenText(m2,W,H,faded,1,st,u)&&st.made==made,"a fade reuses the pictures");}

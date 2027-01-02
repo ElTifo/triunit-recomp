@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1. Only the confirmed launcher action requests these tools.
-param([switch]$PythonTool, [switch]$CompilerTool)
+param([switch]$PythonTool, [switch]$CompilerTool, [switch]$Launcher)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $pythonHash = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
@@ -126,17 +126,7 @@ function Install-PortableTools([switch]$PythonTool, [switch]$CompilerTool) {
     if ($PythonTool) {
         Install-PortableTool $root python 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip' $pythonHash
         if ($CompilerTool) {
-            # A compatible compiler outside the validated version also returns 1.
-            $report = & "$root\python\python.exe" "$PSScriptRoot\setup.py" --requirements
-            $found = ($report -join "`n") | ConvertFrom-Json
-            if ($LASTEXITCODE -notin 0,1 -or !$found.compiler -or !$found.compiler.PSObject.Properties['version']) {
-                throw 'Could not determine compiler requirements'
-            }
-            if ($found.compiler.version -is [string] -and $found.compiler.version -match '^\d+(\.\d+)*$') {
-                Write-Output 'Compatible compiler found'
-                return
-            }
-            if ($null -ne $found.compiler.version) { throw 'Invalid compiler version' }
+            if (Test-SetupCompiler "$root\python\python.exe") { return }
         }
     }
     if ($CompilerTool) {
@@ -144,4 +134,81 @@ function Install-PortableTools([switch]$PythonTool, [switch]$CompilerTool) {
     }
 }
 
-if ($MyInvocation.InvocationName -ne '.') { Install-PortableTools @PSBoundParameters }
+function Test-SetupCompiler($Python) {
+    # A compatible compiler outside the reference version also returns 1.
+    $report = & $Python -I "$PSScriptRoot\setup.py" --requirements
+    $found = ($report -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($LASTEXITCODE -notin 0,1 -or !$found.compiler -or !$found.compiler.PSObject.Properties['version']) {
+        throw 'Could not determine compiler requirements'
+    }
+    if ($null -eq $found.compiler.version) { return $false }
+    if ($found.compiler.version -isnot [string] -or $found.compiler.version -notmatch '^\d+(\.\d+)*$') {
+        throw 'Invalid compiler version'
+    }
+    return $true
+}
+
+function Get-RegisteredPythons {
+    # PEP 514. The python.org installer can leave both python and py off PATH.
+    foreach ($base in 'HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node') {
+        foreach ($key in Get-ChildItem -LiteralPath "$base\Python\PythonCore" -ErrorAction SilentlyContinue) {
+            $install = Get-Item -LiteralPath "$($key.PSPath)\InstallPath" -ErrorAction SilentlyContinue
+            if (!$install) { continue }
+            $exe = $install.GetValue('ExecutablePath')
+            if (!$exe -and $install.GetValue('')) { $exe = Join-Path $install.GetValue('') 'python.exe' }
+            if ($exe -match '^[A-Za-z]:\\.*\\python\.exe$' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+                $exe
+            }
+        }
+    }
+}
+
+function Find-SetupPython {
+    $paths = foreach ($name in 'python.exe','py.exe') {
+        foreach ($app in @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+            if ($app.Source -notlike '*\WindowsApps\*') { $app.Source }
+        }
+    }
+    foreach ($exe in (@($paths) + @(Get-RegisteredPythons))) {
+        if (!$exe) { continue }
+        $options = @()
+        if ([IO.Path]::GetFileName($exe) -eq 'py.exe') { $options = @('-3') }
+        $path = & $exe @options -I -c 'import sys; print(sys.executable if sys.version_info >= (3,12) and sys.maxsize > 2**32 else str())'
+        if ($LASTEXITCODE -eq 0 -and $path) { return $path }
+    }
+    $dir = "$PSScriptRoot\..\.."
+    foreach ($part in 'build','native','portable','python') {
+        $dir = Join-Path $dir $part
+        if (!(Test-Path -LiteralPath $dir)) { return }
+        Assert-PlainPath $dir
+    }
+    Assert-PortableTool $dir python
+    return "$dir\python.exe"
+}
+
+function Request-PortableTool($Name) {
+    $answer = Read-Host "$Name missing. Download, verify SHA-256 and install locally in build/native/portable (allow 2 GB free)? [y/N]"
+    if ($answer -notin 'y','yes','s','sim') { throw 'Installation cancelled' }
+}
+
+function Build-SetupLauncher {
+    if ($env:RECOMPLAUNCHER -eq '1') { throw 'Managed installation' }
+    $python = Find-SetupPython
+    if (!$python) {
+        Request-PortableTool 'Python 3.14.11 x64 from python.org'
+        Install-PortableTools -PythonTool
+        $python = Find-SetupPython
+        if (!$python) { throw 'Python unavailable after installation' }
+    }
+    if (!(Test-SetupCompiler $python)) {
+        Request-PortableTool 'MinGW-w64 GCC 16.1.0 from WinLibs on GitHub'
+        Install-PortableTools -CompilerTool
+        if (!(Test-SetupCompiler $python)) { throw 'Compiler unavailable. Check TRIUNIT_CXX and README.md.' }
+    }
+    & $python -I "$PSScriptRoot\..\launcher\build.py" --if-stale
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed' }
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    if ($Launcher) { Build-SetupLauncher } else { Install-PortableTools @PSBoundParameters }
+}

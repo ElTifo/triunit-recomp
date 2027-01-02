@@ -73,16 +73,22 @@ is in the tree). When a release changes what the setup produces
 for players who already built (generators, acceptance digests, install
 layout, or the game runtime: video, input, audio), raise `SETUP_VERSION` in
 `tools/setup/setup.py`, `kSetupVersion` in `native/launcher/launcher_setup.hpp`
-and `prepare.version` in `recomplauncher.json` together (`tools/setup/test_setup.py`
-checks they agree). The app then shows older builds as **Update** instead of
-offering them, and RecompLauncher runs the setup again. Keep the `saves` paths in
+and the number in `prepare.done` in `recomplauncher.json` together (`tools/setup/test_setup.py`
+checks they agree). The app then shows older builds as **Update**.
+RecompLauncher runs setup on a release change. The launcher clears its receipt
+before preparing and writes it only after every selected build succeeds.
+Validate the manifest against [the current schema](https://recomplauncher.com/schema/recomplauncher.json)
+before tagging. Match the PC catalog asset patterns above and upload only the
+three complete packages. Keep the `saves` paths in
 step with `tools/setup/install.py`. Its `config` entries are the per-game `launcher.ini` files and its
 `settings` keys are the ones `Backend::readSettings` reads (Section/Key, values as
 the launcher writes them): rename one there, rename it in the manifest too.
 
-Before tagging, check that the release folder holds no `roms/`, `generated/`,
-`build/`, `logs/` or `custom_audio/` file and that `python tools/publish/audit.py`
-reports 0 findings.
+Before tagging, check that the Git archive holds no `roms/`, `generated/`,
+`build/` or `logs/` files. Under `custom_audio/` ship only the tracked guides,
+empty placeholders and the project's thunder effects pinned by path and SHA-256
+in `tools/publish/allow.json`. Run `python tools/publish/audit.py` and require
+zero findings.
 
 The toolchain is not bundled: the setup records the identity (version and
 SHA-256) of the compiler it used and compares the version with the validated

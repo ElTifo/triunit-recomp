@@ -2029,7 +2029,7 @@ struct Mk5Window::Impl {
         const float settings[kShaderConstants]={float(image_height),mk5stagegpu::MatchedAs(matched,pass.arena,staged.lights),float(image_width),matched?mk5stagegpu::Ground(pass):0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
-             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled),float(stage_gpu_shown)};
+             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled),stage_gpu_shown?1.f+float(pass.screen):0.f};
         commands->SetGraphicsRoot32BitConstants(1,kShaderConstants,settings,0);commands->DrawInstanced(3,1,0,0);
         if(overlay_shown && overlay_pipeline){
             commands->SetPipelineState(overlay_pipeline.Get());commands->SetGraphicsRootDescriptorTable(0,srv_at(kOverlaySrv));

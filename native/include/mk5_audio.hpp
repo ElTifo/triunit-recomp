@@ -26,7 +26,9 @@ public:
  void AdvanceTo(uint64_t quanta10ns);
  void TmsWrite(uint64_t quanta10ns,uint16_t value);
  // Main-CPU instruction ordering. Direct board fixtures keep using TmsWrite.
+ void UseReferenceScheduler();
  void AdvanceMainTo(uint64_t quanta10ns);
+ uint32_t MainSliceCycles(uint64_t tms_cycles);
  void TmsInstructionWrite(uint64_t quanta10ns,uint16_t value);
  const Cpu6809State& Cpu()const;
  const std::array<uint8_t,8192>& Ram()const;

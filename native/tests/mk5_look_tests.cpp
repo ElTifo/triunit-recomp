@@ -35,10 +35,11 @@ struct Rig {
         const unsigned count = std::min(unsigned(Rom(palette)), 256u);
         for (unsigned k = 0; k < count; ++k) memory.palette[slot * 256 + k] = Rom(palette + 16 + 16 * k);
     }
-    Rig(const VerifiedMk5Program& p, const VerifiedMk5GlyphBank& g, bool remastered, uint32_t key) : program(p) {
+    Rig(const VerifiedMk5Program& p, const VerifiedMk5GlyphBank& g, bool remastered, uint32_t key, bool wide=false) : program(p) {
         cpu.a[15] = 0x01000200;
         auto& io = epoch.io;
         io[1] = 0; io[2] = io[3] = kWidth / 2; io[5] = 0; io[6] = uint16_t(kRows); io[7] = 288; io[8] = 0xe400; io[27] = kLeft / 2;
+        if(wide){io[2]=io[3]=mk5wide::kVisible/2; io[27]=mk5wide::kMargin/2;}
         epoch.quanta_to_next_scanline = 1;
         irq = std::make_unique<Mk5IrqController>(p, cpu, memory, epoch);
         if (remastered) video = std::make_unique<Mk5LiveVideo>(g, cpu, memory, *irq, di, &p);
@@ -57,6 +58,10 @@ struct Rig {
 
 int main(int argc, char** argv) try {
     need(argc == 2, "pass the MK1 L5.0 ROM directory");
+    check(mk5state::SlotName(false,false)=="slot1.state" && mk5state::SlotName(true,false)=="slot1-remastered.state",
+          "the launcher's save files keep their paths");
+    check(mk5state::SlotName(false,true)=="slot1-reset-clock.state" && mk5state::SlotName(true,true)=="slot1-remastered-reset-clock.state",
+          "reset timing has separate save files in both editions");
     {
         using namespace std::chrono;
         mk5stagegpu::Ladder ladder;
@@ -110,6 +115,233 @@ int main(int argc, char** argv) try {
     }
     const auto program = LoadMk5Program(argv[1]);
     const auto graphics = LoadMk5GlyphBank(argv[1]);
+    {
+        const auto font=[](unsigned i){return i?0u:0xffe9f870u;};
+        const auto ending=mk5finish::Read1(11,font);
+        std::array<uint32_t,5> row{0xff0000,0,0xffff00,0,0};
+        ending.Row(5,60,[](unsigned x,int=0){return x==0?1:x==2?12:15;},row.data(),nullptr,[](unsigned){return false;});
+        check(row[0]==0xff0000 && row[1] && row[2]!=0xffff00 && row[3] && !row[4],"ending: only the red shadow and gold credits");
+        check(mk5finish::Read1(3,font).Of(14,20)==mk5finish::Keep &&
+              mk5finish::Read1(14,font).Of(12,20)==mk5finish::Keep,"the boxes leave both HUDs alone");
+    }
+    for(bool wide:{false,true}){
+        Rig v(program,graphics,true,0,wide);
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        v.Hold(25,mk5select::kStone);v.Hold(26,0xffe96ea0);
+        std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1a09);
+        if(wide){v.video->EnableWide(program.bytes);v.video->wide.page_soft.fill(true);v.screen->EnableWidePresentation(*v.video);}
+        v.Present();
+        const auto& shown=wide?v.screen->wide_presentation():v.screen->pixels();
+        const unsigned width=wide?534:kWidth,offset=wide?67:0;
+        check((shown[offset+10]&0xffffff)!=expand(v.memory.palette[0x1a09]) &&
+              shown[offset+10]>shown[width*30+offset+10],"tablets: live ranking has directional light in both views");
+        // The user's pick (01/01/2027): grey stone on every one of these pages, in every mode that shows them.
+        const auto before=shown;
+        for(unsigned mode:{1u,3u,11u}){
+            v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=uint16_t(mode);
+            std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);v.Present();
+            const auto& page=wide?v.screen->wide_presentation():v.screen->pixels();
+            const uint32_t c=page[offset+10];const int r=c>>16&255,b=c&255;
+            check(std::abs(r-b)<=8 && r>0,"tablets: grey stone, no bronze");
+            std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1a09);v.Present();
+            check((wide?v.screen->wide_presentation():v.screen->pixels())==before,"tablets: the same page in every mode");
+        }
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=mk5select::kChoosing;v.Present();
+        negative(!v.screen->panels,"panels: the select screen keeps its own look");
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        std::fill(v.memory.palette.begin(),v.memory.palette.end(),0);v.Present();
+        check(((wide?v.screen->wide_presentation():v.screen->pixels())[offset+10]&0xffffff)==0,"tablets: black fade");
+    }
+    {
+        Rig page(program,graphics,true,0);
+        page.Hold(25,mk5select::kStone); page.Hold(26,0xffe96ea0);
+        page.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        page.Present();
+        check(page.screen->panels && page.screen->panels.story,"panels: the ranking shares the profiles' stone");
+        for(bool ending:{false,true})for(unsigned i=0;i<(ending?14u:7u);++i){
+            const uint32_t entry=(ending?0xffde9080:0xffdeac10)+32*i;
+            const uint32_t photo=page.Rom(entry) | uint32_t(page.Rom(entry+16))<<16;
+            const uint32_t first=photo+64;
+            const unsigned w=page.Rom(photo),h=page.Rom(photo+16);
+            check(ending? ((w==130 && h==98) || ((w==98 || w==100) && (h==129 || h==130))) :
+                  (w==108 && h==81),"panels: original portrait and landscape sizes");
+            auto* row=&page.memory.vram[(kTop+10)*512+kLeft];
+            std::fill_n(row,kWidth,0x1909);
+            for(unsigned j=0;j<4;++j){
+                const unsigned at=first+0x410*j;
+                check(j==3? (page.Rom(at)>0 && page.Rom(at)<=64) : page.Rom(at)==64,"panels: photo palette length");
+                page.Hold(j+1,at); row[4+j]=uint16_t(((j+1)<<8)|3);
+            }
+            row[12]=14; row[13]=15;
+            page.Present();
+            const auto& f=page.screen->panels;
+            check(f && f.story && !f.tower && page.At(3,10)==mk5panels::kSteel,"panels: a steel lip on every page");
+            for(unsigned j:{4,5,6,7,12,13})check(page.At(j,10)==expand(page.memory.palette[row[j]]),"panels: keep every photo bank, letter and shadow");
+        }
+    }
+    {
+        Rig v(program,graphics,true,0,true);
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=7;
+        v.Hold(25,mk5select::kStone); v.Hold(26,0xffe96ea0);
+        std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);
+        v.video->EnableWide(program.bytes); v.video->wide.page_soft.fill(true);
+        v.screen->EnableWidePresentation(*v.video); v.Present();
+        const auto& wide=v.screen->wide_presentation();
+        const auto& center=v.screen->pixels();
+        bool same=true;
+        for(unsigned y=0;y<kRows;++y){
+            const auto* row=wide.data()+y*mk5wide::kLayerWidth;
+            const auto* src=center.data()+y*mk5wide::kVisible;
+            same &= std::equal(src,src+400,row+67) && row[0]==src[66] && row[514]==src[352] && row[515]==src[352] && row[533]==src[370];   // never past column 345, the tower's frame
+        }
+        check(same,"panels: wide tower extends stone without moving the arcade columns");
+    }
+    {   // the wall ends 7 columns short at the right, and a piece of its first rows is missing (an ending's page): its stone goes on
+        Rig v(program,graphics,true,0);
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=11;
+        v.Hold(25,mk5select::kStone);v.Hold(26,0xffe96ea0);v.memory.palette[0]=0;
+        std::fill(v.memory.vram.begin(),v.memory.vram.end(),0x1909);
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<7;++x)v.memory.vram[(kTop+y)*512+kLeft+kWidth-1-x]=0;
+        for(unsigned y=0;y<6;++y)for(unsigned x=20;x<40;++x)v.memory.vram[(kTop+y)*512+kLeft+x]=0;
+        for(unsigned x=20;x<40;++x)v.memory.vram[(kTop+20)*512+kLeft+x]=0;
+        v.Present();
+        bool whole=true;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<kWidth;++x)whole&=(v.At(x,y)!=0)==!(y==20 && x>=20 && x<40);
+        check(whole,"panels: the wall reaches the screen's edges, black inside it stays");
+    }
+    {   // the credits page: stone, then portraits that end 11 columns short at the right, in 4:3 framed by that stone
+        Rig v(program,graphics,true,0,true);constexpr unsigned X=mk5wide::kVisible,L=mk5wide::kMargin;
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        v.Hold(25,mk5select::kStone);v.Hold(26,0xffe96ea0);v.Hold(5,0xffea08e0);v.memory.palette[0]=v.memory.palette[0x0501]=0;
+        const auto pen=[&](unsigned x,unsigned y)->uint16_t&{return v.memory.vram[(kTop+y)*512+L+x];};
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<X;++x)pen(x,y)=x<X-71?0x1900+x%40+1:x>=X-11?0:y<8 && x<X-60?0x0501:0x0503;
+        v.Present();
+        const auto at=[&](unsigned x,unsigned y){return v.screen->pixels()[y*X+x]&0xffffff;};
+        bool framed=true,own=true;unsigned lit=0;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=X-71;x<X;++x)
+            if(x>=X-11){framed&=at(x,y)==at(X-72-(x-(X-11)),y);lit+=at(x,y)!=0;}
+            else own&=at(x,y)==expand(v.memory.palette[pen(x,y)]);
+        check(framed && lit>kRows*8,"panels: the credits' portraits end on stone in 4:3, not on black");
+        check(own,"panels: a portrait's own black takes no stone");
+    }
+    for(bool wide:{false,true})for(bool title:{true,false}){   // the title: a dithered red, 4 columns short at the right, over margins the page left black
+        Rig v(program,graphics,true,0,true);constexpr unsigned X=mk5wide::kVisible,L=mk5wide::kMargin;
+        v.memory.ram[(mk5widescreen::kMode-0x01000000)/16]=1;
+        v.Hold(4,title?0xffb3ec50:0xffae2ed0);v.memory.palette[0]=0;v.memory.palette[0x0423]=0x3000;v.memory.palette[0x0417]=0x2c00;
+        for(unsigned y=0;y<kRows;++y)for(unsigned x=0;x<512;++x)v.memory.vram[(kTop+y)*512+x]=x<L || x>=L+X-4?0:(x*7+y*3)%5<2?0x0423:0x0417;
+        if(wide){v.video->EnableWide(program.bytes);v.video->wide.page_soft.fill(false);v.screen->EnableWidePresentation(*v.video);}
+        v.Present();
+        const auto& shown=wide?v.screen->wide_presentation():v.screen->pixels();
+        const unsigned width=wide?534:X;
+        bool full=true;for(unsigned y=0;y<kRows;++y)full&=(shown[y*width]&0xffffff) && (shown[(y+1)*width-1]&0xffffff);
+        check(full,title?"title: the red reaches both edges":"another page's short end is closed, and its black margins are soft sides");
+        if(title)continue;
+        // What only the closing does: the columns beside the short end are stretched (a soft side fills the end alone).
+        const auto closed=[&]{const auto& p=wide?v.screen->wide_presentation():v.screen->pixels();bool same=true;
+            for(unsigned y=0;y<kRows;++y)same&=(p[y*width+(wide?mk5wide::kWideMargin:0)+X-20]&0xffffff)==expand(v.memory.palette[v.memory.vram[(kTop+y)*512+L+X-20]]);
+            return !same;};
+        check(closed(),"a page's short end is closed");
+        if(wide)v.video->wide.page_soft.fill(true);
+        v.screen->stages=0;v.Hold(5,0xffe854c0);v.Present();   // the attract's demo fight on the arcade's Courtyard: the same mode
+        negative(!closed(),"a demo fight's short end stays as the arcade's");
+        v.memory.ram[(mk5widescreen::kPaletteTable+5*mk5widescreen::kPaletteEntry+0x20-0x01000000)/16]=0;v.Present();negative(!closed(),"also in the frame after its palettes went");
+        v.Present();check(closed(),"and the next page is closed again");
+    }
+    for(bool tower:{true,false}){
+        Rig v(program,graphics,true,0),original(program,graphics,false,0);
+        for(auto* a:{&v,&original}){
+            a->memory.ram[(mk5widescreen::kMode-0x01000000)/16]=7;
+            a->Hold(25,tower?mk5select::kStone:0xffe969f0);
+            a->Hold(26,tower?0xffe96ea0:0xffe95fb0);
+            a->Hold(2,mk5select::kFacts[0].palette); a->Hold(3,0xffe96930);
+            auto* row=&a->memory.vram[(kTop+10)*512+kLeft];
+            std::fill_n(row,kWidth,0x1909);
+            row[4]=0x0205; row[9]=0x0303; row[15]=tower?2:11;
+            a->Present();
+        }
+        check(v.At(4,10)==original.At(4,10) && v.At(9,10)==original.At(9,10),"panels: photo and red emblem untouched");
+        check(v.At(3,10)!=v.At(2,10) && v.At(5,10)!=v.At(3,10) && original.At(2,10)==original.At(3,10),"panels: steel outside only, light from left");
+        if(tower){   // the font's pen 2 starts red, then the tower uses blue (fcr 450)
+            check(v.At(15,10)==original.At(15,10) && (v.At(15,10)>>16)>0,"panels: keep red on the same pen");
+            for(auto* a:{&v,&original}){a->memory.palette[2]=31; a->Present();}
+        }
+        check(v.At(15,10)>original.At(15,10) && (v.At(15,10)&255)==(original.At(15,10)&255),"panels: brighter blue");
+        std::fill(v.memory.palette.begin(),v.memory.palette.end(),0); v.Present();
+        check(!v.At(3,10) && !v.At(15,10),"panels: black stays black");
+    }
+    for(uint16_t dsw:{0xffff,0xfffe}){
+        Mk5MemoryBuffers memory; ResetTrace cpu{};
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0,dsw);
+        cpu.a[15]=0xffe23500;
+        auto rejects=[](auto action){
+            try{action();}catch(const std::runtime_error&){return true;}
+            return false;
+        };
+        check(rejects([&]{irq.AdvanceCycles(1);})==bool(dsw&1),"A15 link is service only");
+        check(rejects([&]{irq.guard_frame(true);}) && rejects([&]{irq.guard_frame(false);}),
+              "ROM cannot back an interrupt frame");
+        cpu.status|=0x00200000;
+        check(rejects([&]{irq.AdvanceCycles(1);}),"A15 link requires interrupts masked");
+    }
+    {   // the restart after the secret menu rewrites registers 0..27; the raster, host and pixel ones keep their value
+        Mk5MemoryBuffers memory; ResetTrace cpu{};
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0);
+        const auto kept=irq.io();
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,irq.io()[i]);
+        check(irq.io()==kept,"the same register values change nothing");
+        for(unsigned i:{0u,1u,2u,3u,4u,5u,6u,7u,12u,13u,14u,15u,16u,21u,22u,23u,24u,25u,26u,27u}){
+            const auto before=irq.io();bool refused=false;
+            try{irq.WriteIo16(0,0xc0000000+i*16,uint16_t(before[i]^1));}catch(const std::runtime_error&){refused=true;}
+            check(refused && irq.io()==before,"a new raster, host or pixel register value is refused after the reset");
+        }
+        irq.WriteIo16(0,0xc0000000+19*16,1);
+        check(irq.io()[19]==1,"CONVSP is stored");
+    }
+    {
+        Mk5MemoryBuffers memory; ResetTrace cpu{}; BootDiState di;
+        cpu.a[15]=0x01000200;
+        Mk5IrqController irq(program,cpu,memory);
+        std::array<uint16_t,28> io{};
+        io[3]=252;io[5]=20;io[6]=274;io[7]=288;io[8]=0xe400;
+        for(unsigned i=0;i<io.size();++i)irq.WriteIo16(0,0xc0000000+i*16,io[i]);
+        irq.StartFromReset(0);
+        check(irq.io()[29]==274 && irq.quanta_to_next_scanline()==6325,"reset starts in vertical blank");
+        irq.AdvanceCycles(394);
+        check(irq.scanlines().empty(),"scanline fired before its CPU timeslice");
+        irq.AdvanceCycles(1);
+        check(irq.scanlines().size()==1 && irq.scanlines()[0].at_quanta==6325 && irq.io()[29]==275,
+              "fractional timer keeps its physical edge at the whole cycle boundary");
+        Mk5LiveVideo video(graphics,cpu,memory,irq,di);
+        video.Write(0,6,8);video.Write(0,7,1);
+        video.Write(0,1,0x800c,22);
+        irq.AdvanceCycles(23);video.Update();
+        check(video.Read(1)&0x8000,"DMA busy until the timed MMTM write plus pixel cost");
+        irq.AdvanceCycles(1);video.Update();
+        check(!(video.Read(1)&0x8000) && video.commands.back().due_ns==(395+22)*160+8*41,"DMA completion deadline");
+    }
+    {
+        Rig v(program, graphics, true, 0);
+        const auto size=v.di.shiftreg.size(),last=v.memory.vram.size()-size;
+        for(size_t i=0;i<size;++i)v.memory.vram[i]=uint16_t(i*37);
+        v.memory.vram[last-1]=0x5678;
+        v.video->ShiftLoad(0);
+        v.video->ShiftStore(uint32_t(last*8+7));
+        check(v.memory.vram[last-1]==0x5678 && std::equal(v.di.shiftreg.begin(),v.di.shiftreg.end(),v.memory.vram.begin()+last),
+              "shift transfer uses the entire row and ignores the three low bits");
+        bool caught=false;
+        try{v.video->ShiftStore(uint32_t((last+1)*8));}catch(const std::runtime_error&){caught=true;}
+        negative(caught,"shift store beyond VRAM");
+    }
     Rig r(program, graphics, true, 0xffe854c0), o(program, graphics, false, 0xffe854c0), none(program, graphics, true, 0);
     r.Present(); o.Present(); none.Present();
     bool canonical = true;
@@ -249,6 +481,20 @@ int main(int argc, char** argv) try {
             if (k == 1) for (unsigned i = 0; i < 9; ++i) check(inked(a, 4 + 388 * (i % 4), 1324 + 188 * (i / 4), 380, 180) > 40, "stage art: the monks");
             if (k == 1) for (unsigned i = 0; i < 6; ++i) check(inked(a, 4 + 312 * (i % 5), 1888 + 472 * (i / 5), 304, 468) > 40, "stage art: the turns of the Courtyard's host");
             if (k == 2) check(inked(a, 4, 4, 760, 1016) > 40 && inked(a, 196, 1028, 328, 416) > 10, "stage art: the gate, the robed guard");
+            if (k == 2) {
+                mk5art::Frame frame;
+                frame.arena = mk5look::Arena::palace;
+                check(frame.Named(0xffe860f0) == mk5art::kSolid, "stage art: arcade guards remain on the unpainted stage");
+                frame.gpu = true;
+                check(frame.Named(0xffe860f0) == mk5art::kFront && frame.Booked(0xffe860f0, 1) == mk5art::kFront,
+                      "stage art: replace both regular and wide-margin guard palettes");
+                const auto guard = [&](unsigned x, unsigned y, unsigned w, unsigned h) {
+                    return inked(a, 196 + 4*x, 1028 + 4*y, 4*w, 4*h);
+                };
+                check(guard(2, 41, 1, 2) > 50 && guard(5, 42, 2, 5) > 80, "stage art: fingers and palm surround the spear");
+                check(!guard(0, 0, 6, 38) && !guard(4, 51, 7, 40), "stage art: no second blade or shaft on the guard");
+                check(!guard(14, 49, 6, 5), "stage art: clear space beneath the sleeve");
+            }
             if (k == 4) check(inked(a, 944, 4, 304, 468) > 40 && inked(a, 628, 1312, 304, 468) > 40 && inked(a, 404, 1788, 592, 368) > 20, "stage art: the host, the dragon");
             if (k == 6) for (unsigned i = 0; i < 7; ++i) check(i == 5 ? !inked(a, 64 * i, 0, 64, 80) : inked(a, 64 * i, 0, 64, 80) > 25, "stage art: the statues' heads");
         }

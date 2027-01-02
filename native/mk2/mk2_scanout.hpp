@@ -7,6 +7,7 @@
 #include "../include/mk5_stage_bicubic.hpp"
 #include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_hud_pens.hpp"
+#include "../include/mk5_finish.hpp"
 #include <bitset>
 #include <climits>
 #include <optional>
@@ -76,7 +77,31 @@ class Scanout {
         if(stage==S::forest)art_.shift=mk2art::Moor(art_.cam,(wide_present_?video.wide_stands:video.stands)[page&1],!wide_present_,[&](const mk2art::Stand& b){return wide_present_?int(b.left):((int(b.left)-int(column)+100)&511)-100;});
         return art_on_=true;
     }
+    mk5finish::Frame finish_;std::vector<uint8_t> wall_work_;   // wall_work_: Patch's kinds, empty without a wall
     mk2select::Follow select_;   // the select screen, painted by the window (mk2_select.hpp)
+    mk5screens::Follow other_;std::shared_ptr<const mk5screens::Shape> emblem_;   // the other screens it paints a background for (mk5_screens.hpp)
+    template<class Slot,class Word> void ReadScreen(const BootVideo& video,unsigned mode,Slot&& slot,Word&& word){
+        unsigned which=0,fade=256,scenery=0;
+        if(remastered_&&video.wide_rom&&video.look_graphics&&(mode==1||mode==10)&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5screens::kArena2-1)&1)){
+            bool plain=false,tall=false,plate=false,board=false,slate=false;
+            for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)switch(const uint32_t p=slot(s)){
+            case 0:case 0xffafe5a0:break;
+            case 0xffaf3130:plain=true;fade=video.PaletteShade(p,s);break;
+            case 0xffaf3020:tall=true;break;
+            case 0xff853320:case 0xffd3b760:plate=true;break;
+            case 0xffad6ba0:board=true;break;
+            case 0xffad6ce0:slate=true;break;
+            default:++scenery;}
+            if(mode==10)which=board&&slate?mk5screens::kInitials:mk5screens::kNone;
+            else if(plain&&!scenery&&!board&&!slate)which=plate?mk5screens::kSound:tall?mk5screens::kPresents:mk5screens::kKontinues;
+            if(which&&!emblem_)emblem_=mk2select::Emblem(word,*video.look_graphics);
+        }
+        other_.Read(which,fade);
+    }
+    void ShowScreen(mk5presentation::FighterFrame& f,const std::vector<uint32_t>& shown){
+        if(!other_.See(shown,frames_))return;
+        auto& stage=f.dressing.stage;stage={};stage.arena=mk5screens::kArena2;stage.screen=other_.screen;stage.light=float(other_.light)/256;stage.tick=uint32_t(frames_-other_.since);stage.emblem=emblem_;stage.colours=shown;stage.kinds.assign(shown.size(),0);
+    }
     void ShowSelect(mk5presentation::FighterFrame& f,const std::vector<uint32_t>& shown,unsigned width){
         if(!select_.See(shown.data(),width,height_))return;
         if(select_.now.light==0)f.layers.clear();
@@ -96,6 +121,7 @@ class Scanout {
     }
     void ReadFrame(const BootVideo& video,unsigned page,unsigned column){
         look_read_=true;art_on_=false;mode_=0;door_slot_=-1;doors_work_={};emit_={};hud_={};screen_={};wet_={};
+        finish_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -104,11 +130,14 @@ class Scanout {
         // Kahn's death included): there the palettes alone name the stage (ReadScene).
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;mode_=mode;
+        if(remastered_)finish_=mk5finish::Read2(mode,slot);
         if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2::wide::kDoorTrim)door_slot_=int(s);
         const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
         if(remastered_&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
             select_.Read(mode,[&](uint32_t bit){return unsigned(uint16_t(ram[(bit-0x01000000)/16]));},word,video.look_graphics);
         else select_.now={};
+        ReadScreen(video,mode,slot,word);
+        if(remastered_&&mode==kAttract){booked_=0;for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)booked_+=slot(s)!=0;unsigned found=0;named_=mk2art::Named(slot,found)!=mk2art::Stage::none;}
         if(remastered_&&video.wide_rom)if(const auto* k=mk5look23::Screen(mk5look23::kScreens2,mode,slot)){
             screen_=mk5look23::ReadHud(k->rules,k->count,256,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];},mk5look23::kScreenFade2);screen_.low=k->low;}
         if(!mk2::wide::Shifting(mode)&&!(mode<16&&(mk2::wide::kAfterModes>>mode&1))&&mode!=mk2::wide::kStageFinishMode){if(remastered_&&stages&&video.wide_rom)ReadScene(video,slot,word);return;}
@@ -240,11 +269,31 @@ class Scanout {
         if(round_&&mode_!=kEndMode&&(bare?!flash:painted&&(mode_==kRoundMode||mode_==kRoundMode+1))){mk2doors::Picture again;if(torn)again=round_;Again(round_,shown,backdrop,lit,fighters);round_=std::move(again);return;}   // it may be in the next mode by then
         round_={};if(painted&&!bare&&(next==kRoundMode||next==mk2::wide::kStageFinishMode||next!=mode_))round_={shown,backdrop,lit,fighters,wide_present_?draw_frame_:mk5draw::Frame{}};
     }
+    // The attract (mode 1) cuts from one page to the next through the arcade's: the old one half wiped, its palettes gone, then the
+    // next one's ground alone, a flash of one colour for a frame or two; or the old one whole, in the next fight's palettes. Black
+    // instead, as the cut's other frames. A fight's own flash stays: its palettes are still there.
+    static constexpr unsigned kAttract=1;enum Cut:uint8_t{kNothing,kPicture,kFight};   // the last page seen whole
+    Cut cut_=kNothing;unsigned booked_=0;bool named_=false;   // this frame's palettes: how many, and whether they name a stage
+    void CutToBlack(){
+        if(!remastered_||mode_!=kAttract){cut_=kNothing;return;}
+        if(other_.open){cut_=kPicture;return;}
+        auto& shown=wide_present_?wide_presentation_:presentation_;
+        const size_t from=wide_present_?mk5wide::kWideMargin:0,width=wide_present_?kWideWidth:width_;
+        const bool torn=(cut_==kFight&&!named_)||(cut_&&booked_<=1);bool bare=true;const uint32_t ground=shown[from]&0xffffff;   // the page is wiped from its first line down
+        for(size_t y=0;bare&&y<height_;++y)for(size_t x=from;bare&&x<width-from;++x){const uint32_t c=shown[y*width+x]&0xffffff;bare=!c||c==ground;}
+        const bool stale=cut_==kPicture&&named_&&!bare;
+        if(!torn&&!stale&&(!bare||cut_==kFight)){if(!bare)cut_=named_?kFight:booked_>1?kPicture:kNothing;return;}
+        cut_=stale?kFight:kNothing;   // once: a page of one palette alone shows from the next frame on
+        if(bare&&!ground)return;   // black already
+        auto& backdrop=wide_present_?wide_backdrop_:backdrop_;auto& lit=wide_present_?wide_emissive_:emissive_;auto& fighters=wide_present_?wide_fighters_:fighters_;
+        std::fill(shown.begin(),shown.end(),0xff000000u);std::fill(backdrop.begin(),backdrop.end(),0u);std::fill(lit.begin(),lit.end(),uint8_t(0));
+        fighters.serial=0;fighters.layers.clear();fighters.dressing.stage={};draw_frame_={};
+    }
     // Kahn's end (mode 11): he goes through every arena, a white flash before each, then the next one's page of one colour,
     // then its scenery. Three things of the arcade's would show between the painted stages: the flash's soft sides, the
     // page the game is still wiping (a frame of scraps: the one before stays), and the colour of the page (its sky's).
     mk2doors::Picture end_;
-    std::tuple<mk2art::Frame,mk2art::Frame,unsigned,mk2select::Follow,mk2doors::Picture,mk2doors::Picture,mk2doors::Picture> kept_;   // as Fields lists them
+    std::tuple<mk2art::Frame,mk2art::Frame,unsigned,mk2select::Follow,mk2doors::Picture,mk2doors::Picture,mk2doors::Picture,Cut> kept_;   // as Fields lists them
     template<class Touched> bool PlainSides(Touched&& touched){
         constexpr size_t W=kWideWidth,M=mk5wide::kWideMargin;if(!remastered_||mode_!=kEndMode)return false;
         const uint32_t plain=wide_work_[size_t(height_/2)*W+M];size_t n=0;if(!(plain&0xffffff))return false;
@@ -252,6 +301,19 @@ class Scanout {
         if(n*4<size_t(height_)*2*3)return false;
         for(size_t y=0;y<height_;++y)for(size_t k=0;k<M;++k)for(const size_t i:{y*W+k,(y+1)*W-1-k}){wide_work_[i]=plain;touched(i);}
         return true;
+    }
+    std::vector<std::pair<size_t,size_t>> patched_;   // the frame's pixels that took the wall's own stone, and from where
+    void Patch(){
+        mk5finish::Patch(int(width_),int(height_),[&](int x,int y){return wall_work_[size_t(y)*width_+size_t(x)];},[&](int x,int y,int from){
+            const size_t line=size_t(y)*width_,to=line+size_t(x),a=line+size_t(from);
+            patched_.push_back({to,a});blood_work_[to]=blood_work_[a];
+            if(!backdrop_work_.empty())backdrop_work_[to]=backdrop_work_[a];
+            if(!wide_on_||wide_work_.size()!=size_t(kWideWidth)*height_)return;
+            const size_t wide=size_t(y)*kWideWidth+(kWideWidth-width_)/2;
+            wide_work_[wide+size_t(x)]=wide_work_[wide+size_t(from)];
+            if(wide_present_){wide_source_work_[wide+size_t(x)]=int16_t(from);wide_blood_work_[wide+size_t(x)]=0;}
+            if(draw_sampler_.valid)draw_sampler_.Generated(wide+size_t(x));
+        });
     }
     void KahnsEnd(){
         if(!remastered_||!stages||mode_!=kEndMode){end_={};return;}
@@ -275,12 +337,12 @@ class Scanout {
     // Save-state value fields; remastered_ is the edition, checked by the file header.
     template<class A> friend void Fields(A& a,Scanout& s){
         if(a.snapshot)a(s.storm.arena,s.storm.next,s.storm.last);
-        else if constexpr(A::reading)s.storm={};
+        else if constexpr(A::reading){s.storm={};s.wall_work_.clear();}
         if(a.snapshot){
             // Run-ahead's, taken between two frames: the pictures, which every frame makes anew before it reads them, stay out
             // (some 10 MB of 24 each way). What one frame leaves the next beyond the save state is in.
             bool within=s.collecting_;a(within);
-            auto live=std::tie(s.art_,s.art_done_,s.lone_,s.select_,s.before_doors_,s.round_,s.end_);
+            auto live=std::tie(s.art_,s.art_done_,s.lone_,s.select_,s.before_doors_,s.round_,s.end_,s.cut_);
             if constexpr(A::reading)live=s.kept_;else s.kept_=live;
             if(!within){
                 a(s.width_,s.height_,s.rows_,s.frames_,s.collecting_,s.scenery_visible_,s.fighter_capture_started_,s.shade_,s.frame_shade_);
@@ -292,7 +354,7 @@ class Scanout {
         a(s.width_,s.height_,s.rows_,s.frames_,s.collecting_,s.scenery_visible_,s.fighter_capture_started_,enabled,
           s.work_,s.complete_,s.blood_work_,s.presentation_,s.blood_cover_,s.backdrop_work_,s.backdrop_,
           s.fighter_work_,s.fighters_,s.shade_,s.frame_shade_,s.fighter_blood_,old_vents,old_look,old_sky);
-        if constexpr(A::reading){s.display_enabled_=std::bitset<289>(enabled);s.look_read_=false;}
+        if constexpr(A::reading){s.display_enabled_=std::bitset<289>(enabled);s.look_read_=false;if(!a.snapshot)s.cut_=kNothing;}
         s.WideFields(a);
     }
     // Widescreen state (W4), kept when the session captures the wide layer (as BootVideo::WideFields): the composed frame
@@ -370,13 +432,23 @@ public:
         if (board.vcount==io[6]) {
             if (collecting_ && rows_==height_) {
                 complete_=work_;
+                patched_.clear();
+                if(wall_work_.size()==work_.size())Patch();
+                if(remastered_&&!art_on_&&!wide_on_&&width_==unsigned(mk5wide::kVisible)){
+                    const auto grown=[&](size_t i,int column){
+                        const size_t from=i/width_*width_+size_t(column);patched_.push_back({i,from});if(!backdrop_work_.empty())backdrop_work_[i]=backdrop_work_[from];};
+                    mk5wide::FlatMargins(blood_work_.data(),height_,grown,0);
+                }
                 if(emissive_seen_)emissive_=emissive_work_;else emissive_.clear();
-                if(wide_on_&&wide_soft_work_&&wide_work_.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
+                // A menu's soft sides (mk5wide::SoftMargins). The sound logo's page is not taken for one: its bands stand between black sides.
+                const auto dark=[&]{for(size_t i=0;i<wide_work_.size();++i)if(!mk5wide::ArcadeColumn(int(i%kWideWidth))&&(wide_work_[i]&0xffffff))return false;return true;};
+                if(wide_on_&&wide_work_.size()==size_t(kWideWidth)*height_&&(wide_soft_work_||(remastered_&&!art_on_&&dark()))){
                     // A picture that ends short of the arcade's edge on a straight edge has its soft side start where it
                     // ends (mk5wide::StraightEnd): no black bar between the two.
                     const auto touched=[&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}if(!wide_emit_work_.empty())wide_emit_work_[i]=0;
                                              if(draw_sampler_.valid)draw_sampler_.Generated(i);};
-                    if(!PlainSides(touched))mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),touched);
+                    const auto flat=[&](size_t i,int column){touched(i);if(wide_present_)wide_source_work_[i]=int16_t(column);};
+                    if(!(wide_soft_work_&&PlainSides(touched))&&!(remastered_&&mk5wide::FlatMargins(wide_work_.data(),height_,flat))&&wide_soft_work_)mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),touched);
                 }
                 if(wide_on_){wide_=wide_work_;wide_audit_=wide_audit_work_;wide_added_=wide_added_work_;wide_centre_=wide_centre_work_;
                     wide_shift_=wide_shift_work_;wide_whole_=wide_whole_work_;wide_soft_=wide_soft_work_;}
@@ -396,6 +468,7 @@ public:
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)
                         if(fighters_.covered[pixel])fighters_.underlay[pixel]=shade_.Apply(fighters_.underlay[pixel]);
+                    if(fighters_.serial)for(const auto& [to,from]:patched_){fighters_.underlay[to]=fighters_.underlay[from];if(!fighters_.backdrop.empty())fighters_.backdrop[to]=fighters_.backdrop[from];}
                     if(fighters_.serial)for(const size_t pixel:stars_)fighters_.opaque_order[pixel]=0;   // a splash's star is no pixel there: the feet it covered show
                     // Persistent blood can cover actor texels retained on the page.
                     if(fighters_.serial&&!art_on_)for(const auto pixel:blood_cover_){
@@ -408,14 +481,15 @@ public:
                 fighters_.dressing.stage.arena=0;
                 if(art_on_&&art_work_.size()==complete_.size()){art_done_=art_;art_complete_.swap(art_work_);raw_complete_.swap(raw_work_);}
                 else art_done_.stage=mk2art::Stage::none;
-                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide(video.Stamps());CloseDoors();if(select_.now)ShowSelect(wide_fighters_,wide_presentation_,kWideWidth);}
+                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide(video.Stamps());CloseDoors();if(select_.now)ShowSelect(wide_fighters_,wide_presentation_,kWideWidth);else ShowScreen(wide_fighters_,wide_presentation_);}
                 else if(art_done_){   // 4:3: the arcade frame itself
                     mk2art::Apply(art_done_,{nullptr,nullptr,nullptr,nullptr,art_complete_.data(),width_,height_,art_done_.cam,fighters_.serial?fighters_.covered.data():nullptr},raw_complete_.data(),art_cache_);
                     Bleed(video.Stamps(),0);fighters_.dressing.stage=art_cache_.stage;}
                 if(!wide_present_)CloseDoors();
-                if(!wide_present_&&select_.now)ShowSelect(fighters_,presentation_,width_);
+                if(!wide_present_){if(select_.now)ShowSelect(fighters_,presentation_,width_);else ShowScreen(fighters_,presentation_);}
                 HoldRound(video);
                 KahnsEnd();
+                CutToBlack();
                 if(remastered_){
                     auto& stage=(wide_present_?wide_fighters_:fighters_).dressing.stage;
                     stage.storm=storm.Frame(frames_,stage.arena,mode_==2);
@@ -469,6 +543,13 @@ public:
                     scenery_seen|=scenery;
                 }
             }
+            if(enabled && shown && finish_.active)
+                finish_.Row(width_,rows_,[&](unsigned x,int dy=0){
+                                const auto i=((row+dy*512)&0x3fe00)+((column+x)&511);
+                                return video.BloodPixel(i)?0x7fff:video.vram[i];},
+                            shown,behind,[&](unsigned x){const auto i=(column+x)&511;return (video.BackdropPixel(row+i)&0x7fff)==pens[i];});
+            if(!rows_)wall_work_.resize(shown&&finish_.active&&finish_.walled()?work_.size():0);
+            if(!wall_work_.empty())for(unsigned x=0;x<width_;++x)wall_work_[first+x]=enabled?finish_.Kind(pens[(column+x)&511],out[x]):uint8_t(0);
             scenery_visible_|=scenery_seen;
             if(door_slot_>=0&&!wide_present_&&rows_==mk2doors::kLine)for(unsigned x=0;x<width_&&!doors_work_;++x)
                 if(int(pens[(column+x)&511]>>8&0x7f)==door_slot_)doors_work_=mk2doors::At(int(x));

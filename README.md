@@ -68,11 +68,15 @@ voices are the arcade's in both.
 
 ## What's new
 
-**[v0.51.1](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1), the latest release**
+**[v0.53.0](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.53.0), the latest release**
 
-In **MK1 Remastered**, both playable secret characters now keep their
-correct costume colors in all three **Test Your Might** challenges.
-Original Arcade is unchanged.
+In **MK1 Remastered**, the tower, versus screen, biographies and endings share
+the character select screen's stone finish. Thin bronze edges frame the original
+photos, with a different highlight for each fighter's ending.
+
+The standalone launcher can now [install stable updates](#update-a-standalone-release)
+on Windows, Linux and macOS. If you have v0.52.0 or earlier, install this release
+manually once to enable the updater.
 
 Choose **Update** on the Build page for each game you already have installed.
 
@@ -80,6 +84,8 @@ Choose **Update** on the Build page for each game you already have installed.
 
 | Release | Highlights |
 |---------|------------|
+| [**v0.52.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.52.0) | Palace lighting, widescreen guards and secret fighter mirror matches in MK1 Remastered. Improved setup detection in RecompLauncher. |
+| [**v0.51.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.1) | Both playable secret characters keep their costume colors in all three Test Your Might challenges. |
 | [**v0.51.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.51.0) | Two playable secret characters in MK1 Remastered, portable Windows setup, direct launch, widescreen with arcade arenas and custom music tools. |
 | [**v0.50.0**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.50.0) | Improved facial detail and arena lighting in all three Remastered games, with thunder timed to lightning. |
 | [**v0.49.1**](https://github.com/macielrecomp/triunit-recomp/releases/tag/v0.49.1) | Fixed a rare crash in Mortal Kombat II when the screen cleared just after a sound command. |
@@ -496,10 +502,11 @@ up-to-date build).
 
 <img src="docs/assets/brand/triunit-icon.webp" alt="TriUnit Recomp icon" width="120" align="right">
 
-1. Double-click **`TriUnit Setup.cmd`**. It builds the app (`triunit.exe`) when
-   it is missing or older than its sources, then opens it. A release already
-   contains `triunit.exe`. On Windows you can open it directly and choose
-   **Build > Install tools** if Python or the compiler is missing.
+1. Double-click **`TriUnit Setup.cmd`** or open the release's **`triunit.exe`**.
+   Choose **Build > Install tools** if Python or the compiler is missing.
+   From a Windows source checkout, the script checks for 64-bit Python 3.12+
+   and MinGW-w64 g++. It asks separately before installing each missing tool
+   locally, then builds the launcher if needed. Decline to stop setup.
 2. **Legal**: read the notice and confirm that you own the original board / ROM
    files and obtained them legally. Verify and Build stay disabled until then.
 3. **ROM Setup**: choose the folder with the ROM files of each game (or one
@@ -522,6 +529,29 @@ up-to-date build).
 On **Linux and macOS**, unpack the release and start the app with `./triunit`
 from that folder (or install it with [RecompLauncher](#recomplauncher)). The
 steps are the same. See [Linux and macOS](#linux-and-macos) first.
+
+### Update a standalone release
+
+On Windows, Linux and macOS, TriUnit checks GitHub for stable releases at
+startup. The first time an update is available, choose **Yes** to install it
+and enable future automatic updates. **No** keeps notifications on and leaves
+your current version running.
+
+On **Build**, the update button cycles through automatic installation,
+notifications only and off. You can also check manually and select the version
+to install. Keep TriUnit open during installation. It verifies the new launcher
+and restarts automatically. Use **Build all** to rebuild any outdated games
+locally from your ROMs.
+
+This requires Python 3.12+ and a standalone release with `triunit-release.json`.
+For v0.52.0 and earlier, install the first release with this feature manually.
+RecompLauncher manages its own updates. No check runs under `RECOMPLAUNCHER=1`.
+
+The updater checks the download against GitHub's SHA-256 and checks the files
+against the package manifest. It leaves your ROMs, generated games, saves,
+settings and custom audio in place. If distributed program files have changed
+locally, the update stops. See `logs/release.log` for errors. Windows keeps
+the running launcher as a backup until the next update.
 
 ## Requirements
 
@@ -723,6 +753,22 @@ counts and timings. `roms/` and `generated/` are ignored by Git.
 | `--verify-only` | Checks every ROM file on its own (missing, size, CRC32, SHA-1, SHA-256) and the program image, and leaves nothing written. |
 | `--requirements` | (no `--game`) Reports the system and whether it is 64-bit, the Python version and path, the compiler found (path and version) against the validated one, and this system's install commands. |
 | `--progress <file>` | Keeps a small JSON file at the current step, with the compiled-unit count during compilation; the launcher reads it. |
+
+### Verify a release download
+
+Use a trusted checkout that includes the `--verify` command. Keep that checkout active
+and make the release tag available locally. The command was added after v0.52.0.
+It rebuilds the archive and compares its SHA-256 with your download. For example,
+on Windows with the v0.52.0 tag, MinGW-w64 GCC 16.1.0 and Git for Windows 2.48.1, run
+
+```powershell
+python tools/publish/package.py --verify v0.52.0 "$HOME\Downloads\TriUnit-Recomp-v0.52.0-Windows-x64.zip"
+```
+
+This runs the **local tag's build scripts** and only reads the downloaded file to hash it.
+Use a tag you trust. A match confirms reproducibility in this environment. A different
+toolchain can produce a different hash. Investigate any mismatch or antivirus warning
+before running the package.
 
 ## RecompLauncher
 

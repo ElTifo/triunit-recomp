@@ -158,9 +158,15 @@ inline Image Spearman(const Rom& rom) {
 }
 // The same guard without his spear, his robe smoothed and let down to his feet.
 inline Image Robed(const Rom& rom) {
-    Image g = Guard(rom); Clear(g, [](int x, int y) { return x < 3 || (y < 40 && x < 6) || (y >= 48 && x >= 3 && x < 12) || (y >= 60 && x < 30); });
+    // Keep the fingers at the left edge of the grip, between the two exposed lengths of shaft.
+    Image g = Guard(rom);
+    Clear(g, [](int x, int y) {
+        // Cut away the shaft and the bright fitting hanging below the sleeve.
+        return (y < 40 && x < 6) || (y >= 48 && x < 21) || (y >= 60 && x < 30);
+    });
     Image o = g;
     for (int y = 31; y < g.h; ++y) for (int x = 0; x < g.w; ++x) if (g(x, y)[3] > 0) {
+        if (x < 10 && y >= 40 && y < 48) continue;
         const bool low = y > 62; const int top = low ? std::max(y - 4, 57) : y - 1, end = std::min(low ? y + 5 : y + 2, g.h), left = low ? x : std::max(x - 1, 0), right = std::min(low ? x + 1 : x + 2, g.w);
         for (size_t k = 0; k < 3; ++k) {
             std::vector<float> v; for (int j = top; j < end; ++j) for (int i = left; i < right; ++i) if (g(i, j)[3] > 0) v.push_back(g(i, j)[k]);

@@ -38,6 +38,16 @@ void late_mode_write(){
  board.chips(end.cycle);need(!board.firq,"the timer's interrupt is early");
  board.chips(end.cycle+1);need(board.firq,"the timer's interrupt is late");
 }
+void reference_clock(const std::filesystem::path& roms){
+ mk5audio::WilliamsAudio audio(read(roms/"mks-u3.rom"),read(roms/"mks-u12.rom"),read(roms/"mks-u13.rom"));
+ audio.UseReferenceScheduler();
+ need(audio.MainSliceCycles(0)==395,"first scanline budget");
+ need(audio.MainSliceCycles(394)==1,"last whole cycle before the scanline");
+ need(audio.MainSliceCycles(395)==395,"fractional deadline stalled graphics");
+ bool refused=false;
+ try{audio.UseReferenceScheduler();}catch(const std::logic_error&){refused=true;}
+ need(refused,"changed the clock of a running sound board");
+}
 std::vector<int16_t> play(const std::filesystem::path& roms,bool game){
  mk5audio::WilliamsAudio audio(read(roms/"mks-u3.rom"),read(roms/"mks-u12.rom"),read(roms/"mks-u13.rom"));
  constexpr uint64_t second=100000000;
@@ -48,7 +58,7 @@ std::vector<int16_t> play(const std::filesystem::path& roms,bool game){
 }
 }
 int main(int argc,char** argv){try{
- need(argc==2,"argument: roms/mk1");late_mode_write();selection_cue();
+ need(argc==2,"argument: roms/mk1");late_mode_write();selection_cue();reference_clock(argv[1]);
  const auto alone=play(argv[1],false),game=play(argv[1],true);
  const size_t n=std::min(alone.size(),game.size());need(n>=239000,"short sound");
  size_t first=0;while(first<n && alone[first]==game[first])++first;
