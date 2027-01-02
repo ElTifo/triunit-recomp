@@ -40,6 +40,20 @@ inline std::string load(const fs::path& folder,const std::string& name){
         auto code=whole.substr(64);return whole.compare(0,64,seal(name,code))?std::string{}:code;
     }catch(...){return {};}
 }
+inline bool replace_entry(const fs::path& partial,const fs::path& target){
+#ifdef _WIN32
+    // Even a brief reader can deny replacement. Retry only the rename, never
+    // truncate the target, and let the caller use its compiled shader either way.
+    for(DWORD delay=1;;delay*=2){
+        if(MoveFileExW(partial.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING))return true;
+        const DWORD error=GetLastError();
+        if(delay>8 || (error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION))return false;
+        Sleep(delay);
+    }
+#else
+    std::error_code failed;fs::rename(partial,target,failed);return !failed;
+#endif
+}
 // Whole or absent: written beside and renamed over. `writer` tells apart the processes that store the same shader at once.
 inline void store(const fs::path& folder,const std::string& name,const std::string& code,uint64_t writer,uintmax_t limit=kCacheBytes){
     try{
@@ -47,8 +61,7 @@ inline void store(const fs::path& folder,const std::string& name,const std::stri
         std::error_code failed;fs::create_directories(folder,failed);
         const auto partial=folder/(name+"."+std::to_string(writer)+"-"+std::to_string(++count)+".tmp");
         {std::ofstream file(partial,std::ios::binary);file<<seal(name,code)<<code;file.close();
-         if(file)fs::rename(partial,folder/(name+".cso"),failed);
-         if(!file||failed){fs::remove(partial,failed);return;}}
+         if(!file||!replace_entry(partial,folder/(name+".cso"))){fs::remove(partial,failed);return;}}
         struct Kept{fs::file_time_type time;uintmax_t size;fs::path path;};std::vector<Kept> kept;uintmax_t total=0;
         for(fs::directory_iterator at(folder,failed),end;!failed&&at!=end;at.increment(failed)){
             std::error_code gone;const auto kind=at->path().extension();

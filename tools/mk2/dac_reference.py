@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.quality import run as quality
 from tools.mk2 import native,run,batch_reference,reference
+from tools.setup import mk2 as setup_mk2
 
 LUA=r'''local machine=manager.machine
 local main=machine.devices[":maincpu"]
@@ -138,9 +139,10 @@ def main():
         if quality.sha(batch_reference.MAME)!=batch_reference.MAME_SHA:raise ValueError('MAME executable identity differs')
         with quality.scratch_tree() as (scratch,cleanup):
             result['cleanup']=cleanup
-            inputs=[*run.SOURCES,*run.HEADERS,'native/tests/mk2_dac_boot_tests.cpp','native/audio/williams_resampler.hpp','native/audio/sinc_resampler.hpp','native/audio/studio_master.hpp','native/mk2/mk2_audio.hpp',
+            setup_mk2.inc_dir()
+            inputs=[*run.SOURCES,*run.HEADERS,*setup_mk2.units(),'native/tests/mk2_dac_boot_tests.cpp','native/audio/williams_resampler.hpp','native/audio/sinc_resampler.hpp','native/audio/studio_master.hpp','native/mk2/mk2_audio.hpp',
                     'tools/mk2/dac_reference.py','tools/mk2/native.py']
-            before={name:quality.sha(__import__('tools.setup.mk2',fromlist=['source']).source(name)) for name in inputs}
+            before={name:quality.sha(setup_mk2.source(name)) for name in inputs}
             native.prepare_reference_roms(run.ROOT/'roms/mk2',scratch/'mk2',run.read_manifest())
             (scratch/'audio.lua').write_text(LUA,encoding='ascii')
             registers=[f'a{n}' for n in range(15)]+['sp']+[f'b{n}' for n in range(15)]
@@ -151,9 +153,8 @@ def main():
             script+=f'bpset ff80dd30,totalcycles=={1261260:x},{{printf "{fmt}",pc,st,totalcycles,'+','.join(registers)+';quit}\ngo\n'
             (scratch/'audio.cmd').write_text(script,encoding='ascii')
             cc=quality.DEFAULT_CC;env={'PATH':str(cc.parent)+os.pathsep+os.environ.get('PATH','')}
-            sources=[name for name in run.SOURCES if '/tests/' not in name and not name.endswith('mk2_task_batch.cpp')]
-            build=quality.command([cc,'-std=c++17','-O2','-Wall','-Wextra','-Werror','-I'+str(run.ROOT/'native/include'),
-                run.ROOT/'native/tests/mk2_dac_boot_tests.cpp',*[run.ROOT/name for name in sources],'-lbcrypt','-o',scratch/'native.exe'],scratch,env=env,timeout=180)
+            build=quality.command([cc,'-std=c++17','-O2','-Wall','-Wextra','-Werror','-I'+str(run.ROOT),'-I'+str(run.ROOT/'native/include'),
+                run.ROOT/'native/tests/mk2_dac_boot_tests.cpp',*[run.ROOT/name for name in run.EXECUTOR_SOURCES],'-lbcrypt','-o',scratch/'native.exe'],scratch,env=env,timeout=180)
             result['build']=quality.compact(build)
             if not build['passed']:raise RuntimeError('Native PCM test compilation failed: '+build['stdout'][-3000:])
             execution=quality.command([scratch/'native.exe',run.ROOT/'roms/mk2',scratch/'native-pcm.bin'],scratch,env=env,timeout=120)
@@ -182,7 +183,7 @@ def main():
             result['dac31250']=compare_float32(raw[9601*4:(9601+6251)*4],(scratch/'reference-dac.bin').read_bytes(),6251,'DAC31250')
             result['pcm16']=compare_pcm16(raw[(9601+6251)*4:],(scratch/'reference-speaker.bin').read_bytes())
             if not result['speaker48000']['nonzero_samples'] or not result['dac31250']['nonzero_samples']:raise ValueError('Silent-only comparison is insufficient')
-            after={name:quality.sha(__import__('tools.setup.mk2',fromlist=['source']).source(name)) for name in inputs}
+            after={name:quality.sha(setup_mk2.source(name)) for name in inputs}
             if before!=after:raise ValueError('Native source inputs changed during comparison')
             if quality.sha(batch_reference.MAME)!=batch_reference.MAME_SHA:raise ValueError('MAME executable changed during comparison')
             result.update(passed=True,inputs=before,inputs_equal=True,reference_executable_sha256=batch_reference.MAME_SHA,

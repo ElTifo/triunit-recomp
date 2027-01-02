@@ -10,7 +10,8 @@ constexpr uint16_t int1=2,int2=4,hi=0x200,di=0x400,wv=0x800;
 inline void aligned(uint32_t pc){if(__builtin_expect(pc&15,0))fail("MK 5.0 IRQ: unaligned translated PC");}
 }
 __attribute__((always_inline)) inline void Mk5IrqController::guard()const{
-    if(__builtin_expect(memory_.ram.size()!=262144 || memory_.vram.size()!=524288 || memory_.palette.size()!=32768 || (started_ && ((cpu_.a[15]&15) || cpu_.a[15]<0x01000000 || cpu_.a[15]>0x01400000)),0))
+    if(__builtin_expect(memory_.ram.size()!=262144 || memory_.vram.size()!=524288 || memory_.palette.size()!=32768 ||
+        (started_ && ((cpu_.a[15]&15) || cpu_.a[15]<0x01000000 || (cpu_.a[15]>0x01400000 && !ProgramLink()))),0))
         fail("MK 5.0 IRQ: invalid exclusive CPU/buffer state");
 }
 void Mk5IrqController::guard_advance(uint64_t cycles)const{
@@ -19,12 +20,12 @@ void Mk5IrqController::guard_advance(uint64_t cycles)const{
     if(cycles>(max-elapsed_)/16 || cycles>max-cpu_.reference_cycles)
         throw std::runtime_error("MK 5.0 IRQ: time overflow");
     uint64_t end=elapsed_+cycles*16;
-    if(started_ && end>=next_edge_ && ((end-next_edge_)/line_quanta_>=65536 || end>max-line_quanta_))
+    if(started_ && Reached(end,next_edge_,16) && ((end>=next_edge_ && (end-next_edge_)/line_quanta_>=65536) || end>max-line_quanta_-15))
         throw std::runtime_error("MK 5.0 IRQ: scanline budget/clock overflow");
 }
 void Mk5IrqController::guard_frame(bool pushing)const{
     guard();
-    if(pushing?cpu_.a[15]<0x01000040:cpu_.a[15]>0x013fffc0)
+    if(pushing?(cpu_.a[15]<0x01000040 || cpu_.a[15]>0x01400000):cpu_.a[15]>0x013fffc0)
         throw std::runtime_error("MK 5.0 IRQ: frame outside guest RAM");
 }
 void Mk5IrqController::push(uint32_t pc,uint32_t value){
@@ -66,11 +67,23 @@ void Mk5IrqController::Start(uint16_t pending,uint16_t next,uint32_t quanta){
     io[18]=pending;io[30]=io[9];io[29]=next?uint16_t(next-1):io[7];
     io_=io;next_scanline_=next;elapsed_=0;started_=true;guard();aligned(cpu_.next_original_pc);validate_epoch(quanta);
 }
+void Mk5IrqController::StartFromReset(uint16_t pending,uint16_t dsw){
+    // midtunit.cpp: 506 pixels at 8 MHz, 289 lines. screen.cpp starts
+    // at VBLANK (line 274), so the first line zero is 15 lines later.
+    if(io_[3]!=252 || io_[7]!=288 || io_[6]!=274)
+        throw std::runtime_error("MK5 reset raster timing differs from the board");
+    constexpr uint64_t line=6325,frame=289*line;
+    const uint64_t phase=((cpu_.reference_cycles%frame)*16+274*line)%frame;
+    Start(pending,uint16_t((phase/line+1)%289),uint32_t(line-phase%line));
+    reset_clock_=true;
+    service_=!(dsw&1);
+    advance(0);
+}
 void Mk5IrqController::advance(uint64_t cycles){
     cpu_.reference_cycles+=cycles;
     if(!started_)return;
     elapsed_+=cycles*16;
-    while(next_edge_<=elapsed_){
+    while(Reached(elapsed_,next_edge_,16)){
         uint16_t v=next_scanline_;io_[29]=v;
         bool match=(io_[8]&0x8000) && v==io_[10];if(match)io_[18]|=di;
         if(v==io_[6])io_[30]=io_[9];
@@ -89,7 +102,7 @@ uint16_t Mk5IrqController::SampleHcount()const{
     if(!started_)throw std::runtime_error("MK 5.0 IRQ: HCOUNT before the raster epoch");
     // Pinned screen clock = 2*pixel clock, width = 2*(HTOTAL+1).
     // io_register_r adds HEBLNK and wraps strictly above HTOTAL+1.
-    uint64_t phase=line_quanta_-(next_edge_-elapsed_);
+    uint64_t phase=(2*line_quanta_-(next_edge_-elapsed_))%line_quanta_;
     uint32_t total=uint32_t(io_[3])+1;
     uint32_t value=uint32_t(phase/25)+io_[1];
     if(value>total)value-=total;
@@ -104,7 +117,7 @@ bool Mk5IrqController::CanRunIrqFree(uint64_t cycles)const{
     if(!(io_[8]&0x8000) || !(io_[17]&di) || io_[10]>io_[7])return true;
     uint64_t lines=(uint64_t(io_[10])+io_[7]+1-next_scanline_)%(io_[7]+1);
     uint64_t due=next_edge_+lines*line_quanta_;
-    return cycles*16<due-elapsed_;
+    return !Reached(elapsed_+cycles*16,due,16);
 }
 void Mk5IrqController::AdoptBlockCycles(uint64_t cycles){
     guard_advance(cycles);uint64_t charged=cpu_.reference_cycles;
@@ -175,7 +188,9 @@ bool Mk5IrqController::WriteIo16(uint32_t pc,uint32_t address,uint16_t value){
     if(address<0xc0000000 || address>0xc00001f0 || (address&15))throw std::runtime_error("MK 5.0 IRQ: invalid IO word address");
     unsigned index=(address-0xc0000000)/16;
     if(!started_){io_[index]=value;requested_|=1u<<index;cpu_.writes.push_back({pc,address,value});return false;}
-    if(index!=8 && index!=9 && index!=10 && index!=11 && index!=17 && index!=18 && index!=20 && index!=30)throw std::runtime_error("MK 5.0 IRQ: unsupported IO mutation");
+    // The restart after the secret menu rewrites registers 0..27 (ffc98460). The raster, host and pixel ones keep their
+    // value there, which has no effect on the chip; a new value stays unsupported. CONVSP (19) is stored alone, as CONVDP.
+    if(index!=8 && index!=9 && index!=10 && index!=11 && index!=17 && index!=18 && index!=19 && index!=20 && index!=30 && (index>27 || value!=io_[index]))throw std::runtime_error("MK 5.0 IRQ: unsupported IO mutation");
     if(index==8 && (value&0x6000)!=0x6000)throw std::runtime_error("MK 5.0 IRQ: unsupported raster mode change");
     bool taken=false;
     if(index==17)taken=WriteEnable(pc,value);

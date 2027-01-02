@@ -27,12 +27,19 @@ template<class A> void Fields(A& a,Mk5DmaCommand& c){a(c.pc,c.start_ns,c.due_ns,
 struct Mk5LiveSession {Mk5TaskBodyRunner& runner;Mk5Scanout& screen;mk5audio::WilliamsAudio& audio;mk5audio::HostGain& gain;};
 
 namespace mk5state {
+inline std::string SlotName(bool remastered,bool reset_clock){
+    std::string name=remastered?"slot1-remastered":"slot1";
+    if(reset_clock)name+="-reset-clock";
+    return name+".state";
+}
 // The edition is the Remastered presentation (scanout layers and music) or neither; music binds the user's tracks.
 struct Identity {std::string edition,music;};
 inline Identity LiveIdentity(const Mk5LiveSession& s){
     const auto music=s.audio.MusicFingerprint();
     if(s.screen.Remastered()!=!music.empty())throw std::logic_error("MK1 save state requires one whole edition");
-    return {music.empty()?"original":"remastered",music};
+    std::string edition=music.empty()?"original":"remastered";
+    if(s.runner.RasterFromReset())edition+="-reset-clock";
+    return {edition,music};
 }
 struct Header {std::string magic,program,revision,edition,music,payload;uint32_t version=0;};
 template<class A> void Fields(A& a,Header& h){a(h.magic,h.version,h.program,h.revision,h.edition,h.music,h.payload);}

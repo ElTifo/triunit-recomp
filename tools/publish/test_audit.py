@@ -178,6 +178,64 @@ class ModeTests(unittest.TestCase):
     def tearDown(self):
         self.repo.close()
 
+    def test_stable_package_round_trips_through_updater(self):
+        from unittest.mock import patch
+        from tools.publish import package
+        from tools.setup import release_update as updater
+
+        # Branch builds use a dev-* archive. Exercise the release-only manifest on
+        # the host's real archive writer and reader without a tag, ROMs or network.
+        root = self.repo.root
+        self.repo.write("tools/setup/release_update.py", "# fixture")
+        self.repo.write("native/launcher/launcher.rc", 'VALUE "ProductVersion", "1.2.3"')
+        sh(root, "commit", "-qm", "fixture")
+
+        def build(ref, source):
+            for name, _, data in package.tree(ref):
+                target = source / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            launcher = source / package.lb.NAME
+            launcher.write_bytes(b"launcher fixture")
+            return launcher
+
+        extra = root / "generated/tools"
+        self.repo.write("generated/tools/sdl/lib/test.a", "fixture", add=False)
+        with patch.object(package, "ROOT", root), patch.object(package, "build_launcher", build), \
+             patch.object(package.q, "SDL3", extra / "sdl"), patch.multiple(
+                 package, REQUIRED=(), SHADERS=extra / "launcher", GAME_SHADERS=extra / "game"):
+            archive, checksum = package.package("v1.2.3", root / "out")
+        self.assertEqual(archive.name, "TriUnit-Recomp-v1.2.3-" + updater.SUFFIX)
+        self.assertEqual(updater.digest(archive), checksum)
+        stage = root / "unpacked"
+        stage.mkdir()
+        files = updater.unpack(archive, stage, "v1.2.3")
+        self.assertEqual((stage / updater.PROGRAM).read_bytes(), b"launcher fixture")
+        self.assertEqual(updater.manifest(stage), ("v1.2.3", files))
+        self.assertEqual("generated/tools/sdl/lib/test.a" in files, sys.platform != "win32")
+        if sys.platform != "win32":
+            self.assertTrue(os.access(stage / updater.PROGRAM, os.X_OK))
+
+    def test_verify_release_uses_tag_and_rejects_changed_download(self):
+        from unittest.mock import patch
+        from tools.publish import package
+        root = self.repo.root
+        self.repo.write("source", "first")
+        sh(root, "commit", "-qm", "first")
+        sh(root, "tag", "v1")
+        self.repo.write("source", "second")
+        sh(root, "commit", "-qm", "second")
+        download = root / "example.zip"
+        download.write_bytes(b"release")
+        with patch.object(package, "ROOT", root), patch.object(package, "package", return_value=(None, package.q.sha(download))) as build:
+            with contextlib.redirect_stdout(io.StringIO()):
+                package.verify("v1", download)
+            self.assertEqual(build.call_args.args[2], package.git("rev-parse", "HEAD^").decode().strip())
+            download.write_bytes(b"changed")
+            with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
+                package.verify("v1", download)
+            self.assertEqual(download.read_bytes(), b"changed")
+
     def test_clean_tree_exit_zero(self):
         self.repo.write("src/ok.cpp", "int ok;\n")
         code, report = self.repo.audit()

@@ -416,8 +416,12 @@ def emit_instruction(pc, size, asm, words, pcs, successors, *, end=END, batch_fo
             return f"o.Load({register(b)},{register(a)},{nxt},1);"
         if len(args) != 3:
             # Pinned disassembler omits B here; opcode table dispatches MOVB_AR.
-            if words[0] != 0x07e1 or not a.startswith("@") or mem_b or b != "A1":
+            if (size != 48 or words[0] & 0xffe0 != 0x07e0 or not a.startswith("@") or mem_b
+                    or (words[0] != 0x07e1 and not batch_forms)):
                 raise ValueError("Unqualified omitted field annotation")
+            dest = ("B" if words[0] & 16 else "A") + str(words[0] & 15)
+            if b != dest and not (b == "SP" and words[0] & 15 == 15):
+                raise ValueError("MOVB destination differs from opcode")
             address = constant(immediate(a[1:]))
             return f"o.Load({register(b)},uint32_t(int32_t(int8_t(o.Read8({address})))),{nxt},5);"
         field = int(args[2])

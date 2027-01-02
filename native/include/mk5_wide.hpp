@@ -174,6 +174,62 @@ template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool jo
         }
     }
 }
+// A screen of plain bands (the advisory's blue, the initials' red, MK2's sound logo): every line ends in one colour for
+// kFlatColumns columns or more, on both sides, past the same few black ones. The bands go on to the screen's edges as
+// they are, with no soft side and no seam. touched(index, arcade column whose colour it takes). margin 0: the arcade's own
+// 400 columns (4:3), whose last ones the bands leave black. dithered: the caller knows the field (MK1's title, by its
+// palette) and its bands are dithered: the last kFlatColumns columns go on, back and forth.
+constexpr int kFlatColumns=16,kFlatShort=20;
+template<class Touched> bool FlatMargins(uint32_t* frame,unsigned height,Touched&& touched,int margin=kWideMargin,bool dithered=false){
+    const size_t W=size_t(kVisible+2*margin);
+    std::array<int,2> gap{kFlatShort+1,kFlatShort+1};
+    for(int side=0;side<2;++side){
+        const auto at=[&](unsigned y,int k){return frame[size_t(y)*W+size_t(side?margin+kVisible-1-k:margin+k)]&0xffffffu;};
+        int& g=gap[size_t(side)];int lines=0;
+        for(unsigned y=0;y<height;++y){int k=0;while(k<g&&!at(y,k))++k;g=k;}
+        if(g>kFlatShort)return false;
+        for(unsigned y=0;y<height;++y){
+            lines+=at(y,g)!=0;
+            for(int k=1;k<kFlatColumns&&!dithered;++k)if(at(y,g+k)!=at(y,g))return false;
+        }
+        if(lines<32)return false;
+    }
+    for(int side=0;side<2;++side)for(unsigned y=0;y<height;++y){
+        const int g=gap[size_t(side)];
+        const size_t line=size_t(y)*W;
+        for(int k=-g;k<margin;++k){
+            const int turn=(k+g)%(2*kFlatColumns),in=g+(dithered?std::min(turn,2*kFlatColumns-1-turn):0),column=side?kVisible-1-in:in;
+            const size_t to=line+size_t(side?margin+kVisible+k:margin-1-k);
+            frame[to]=frame[line+size_t(margin+column)];touched(to,column);
+        }
+    }
+    return true;
+}
+// A piece of a screen's picture that stops a few columns short of the arcade's edge on a straight edge (kEndLines lines or
+// more at one column, lit kEndDeep columns further in too, a quarter or more of the lines they span, none of which goes
+// further: MK3's versus emblem, MK1's blue rays, never a test grid's thin lines) goes on to it: its last kEndStretch columns are stretched over
+// the gap, so a slanted line keeps its way. Never with an arena on the screen. touched and margin as in FlatMargins.
+constexpr int kEndShort=8,kEndLines=16,kEndDeep=3,kEndStretch=32;
+template<class Touched> void CloseEnds(uint32_t* frame,unsigned height,Touched&& touched,int margin){
+    const size_t W=size_t(kVisible+2*margin);std::vector<int> end(height);
+    for(int side=0;side<2;++side){
+        const auto at=[&](unsigned y,int k){return size_t(y)*W+size_t(margin+(side?kVisible-1-k:k));};
+        const auto lit=[&](unsigned y,int k){return (frame[at(y,k)]&0xffffffu)!=0;};
+        for(unsigned y=0;y<height;++y){int k=0;while(k<=kEndShort&&!lit(y,k))++k;end[y]=k;}
+        for(int g=1;g<=kEndShort;++g)for(unsigned y=0;y<height;++y){
+            unsigned first=height,last=0;int lines=0;
+            for(;y<height&&end[y]>=g;++y)if(end[y]==g&&lit(y,g+kEndDeep)){first=std::min(first,y);last=y;++lines;}
+            if(lines<kEndLines||unsigned(4*lines)<last-first+1)continue;
+            for(unsigned to=first;to<=last;++to){
+                for(int k=0;k<kEndStretch;++k){
+                    const int from=g+k*(kEndStretch-g)/kEndStretch;
+                    frame[at(to,k)]=frame[at(to,from)];touched(at(to,k),side?kVisible-1-from:from);
+                }
+                end[to]=0;
+            }
+        }
+    }
+}
 // A far backdrop's soft sides (MK3: mk3::Wide::SoftBackdrop marks the margin pixels past the plane's edge and gives them
 // the plane's own columns, mirrored about that edge), shown sharp, pixel by pixel: the sky goes on with the picture's own
 // outline, colours and detail, without a seam at the arcade's edge. Each soft pixel is dimmed from all of it beside the

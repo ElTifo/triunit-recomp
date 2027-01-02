@@ -35,11 +35,8 @@ def texts(roms=ROMS):
     """{include name: exact bytes} generated from the ROMs in `roms`."""
     from tools.mk1 import generate,generate_audio,roms as mk1_roms
     out,report=generate.texts(mk1_roms.program_image(roms))
-    # Main-loop and task-body graphs: at most one untranslated label. Power-on graph: only the POST/diagnostic
-    # forms below stay untranslated (they stop at their own label if ever reached; normal power-on never is).
-    boot=report.pop('mk5_boot_graph.inc')
-    if any(r['unsupported']>1 for r in report.values()) or boot['unsupported']>6 or set(boot['forms'])-{'PIXT','CVXYL','DRAV','EXGF'}:
-        raise ValueError('MK1 TMS graph lost translated forms: '+json.dumps(dict(report,boot=boot)))
+    if any(r['unsupported'] for r in report.values()):
+        raise ValueError('MK1 TMS graph lost translated forms: '+json.dumps(report))
     out.update(generate_audio.texts(mk1_roms.u3(roms)))
     if generate.MAIN_SHARDS!=MAIN_SHARDS:raise ValueError('MK1 shard count differs between generator and setup')
     out.update(generate.layout(out['mk5_main_loop_graph.inc']))

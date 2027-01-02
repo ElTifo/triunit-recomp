@@ -19,18 +19,24 @@ def unlinked(path):
 def digest(rows):return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 def identities(scratch,env):
+    from tools.setup.paths import generated_flags,generated_sources
     files={}
-    result=q.command([q.DEFAULT_CC,*FLAGS,'-MM','-MT','mk2-dependencies',*SOURCES],
-                     scratch,cwd=ROOT,env=env,timeout=30,output_limit=4*1024*1024)
-    if not result['passed'] or result['discarded_output_bytes']:
-        raise RuntimeError('Incomplete compiler dependencies: '+result['stdout'][-4000:])
-    # Every input emits the same target; shlex retains make-escaped spaces.
-    tokens=shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' '))
-    from tools.setup.paths import generated_sources   # the first-fight pages, compiled as their own units
-    if tokens.count('mk2-dependencies:')!=len(SOURCES)+len(generated_sources([ROOT/p for p in SOURCES])):
-        raise RuntimeError('Missing compiler dependency rule')
-    for name in tokens:
-        if name=='mk2-dependencies:':continue
+    # Keep the same includes for every batch. -E avoids adding all the pages again.
+    sources=[ROOT/p for p in SOURCES]
+    flags=[*FLAGS,*generated_flags([*FLAGS,*sources])]
+    units=[p.as_posix() for p in [*sources,*generated_sources(sources)]]
+    def dependencies(batch):
+        with q.scratch_tree() as (temp,cleanup):
+            result=q.command([q.DEFAULT_CC,*flags,'-E','-MM','-MT','mk2-dependencies',*batch],
+                             temp,cwd=ROOT,env=dict(env,TEMP=str(temp),TMP=str(temp)),timeout=30,output_limit=4*1024*1024)
+        if cleanup['exists_after'] or not result['passed'] or result['discarded_output_bytes']:
+            raise RuntimeError('Incomplete compiler dependencies: '+result['stdout'][-4000:])
+        tokens=shlex.split(result['stdout'].replace('\\\r\n',' ').replace('\\\n',' '))
+        if tokens.count('mk2-dependencies:')!=len(batch) or set(batch)-set(tokens):
+            raise RuntimeError('Missing compiler dependency rule for '+str(batch))
+        return [name for name in tokens if name!='mk2-dependencies:']
+    names=q.in_parallel([(256<<20,lambda i=i:dependencies(units[i:i+2])) for i in range(0,len(units),2)])
+    for name in dict.fromkeys(name for group in names for name in group):
         path=(ROOT/name).resolve()
         # toolchain files -MM still lists (Apple clang: the SDK's SDKSettings.json) are not sources of the game
         if not path.is_relative_to(ROOT):continue

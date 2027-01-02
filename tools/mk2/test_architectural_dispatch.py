@@ -212,6 +212,27 @@ case 0x00001020u: { // unsupported
         self.assertEqual(static.closure_targets(0xff800000,16,'RETS',0xff8045d0),())
         with self.assertRaisesRegex(ValueError,'authenticated ROM'):static.generate(bytes(0x100000))
 
+    def test_service_dispatch_covers_decoded_runs_and_keeps_data_out(self):
+        from tools.mk2 import coverage, offline_decode
+        from tools.setup.mk2 import inc_dir
+
+        rom = g.load_program(g.ROOT/'roms/mk2')
+        spans = ((0xffa58df0, 0xffa58e10), (0xffa58fd0, 0xffa590c0),
+                 (0xffa598d0, 0xffa599c0), (0xffa5fe40, 0xffa60400))
+        rows, _ = offline_decode.decode(rom, [pc for start, end in spans for pc in range(start, end, 16)])
+        source = (inc_dir()/'mk2_first_fight.inc').read_text()
+        cases = {pc: (asm, kind) for pc, _, asm, kind in coverage.blocks(source)}
+        for pc, end in spans:
+            while pc < end:
+                size, _, _, asm = rows[pc]
+                self.assertGreater(size, 0)
+                self.assertEqual(cases.get(pc), (asm, 'generated'), f'{pc:08x}')
+                pc += size
+            self.assertEqual(pc, end)
+        # These apparent SUBB and REV instructions overlap text and switch records.
+        for pc in (0xffa5dce0, 0xffa65c20):
+            self.assertEqual(cases[pc][1], 'explicit_stop')
+
     def test_actor_selector_also_reaches_the_instruction_after_its_inline_pointer(self):
         from tools.mk2 import generate_architectural as static
         self.assertEqual(static.closure_targets(0xff9ba100,48,'CALLA FF83D7E0h',0xff8045d0),

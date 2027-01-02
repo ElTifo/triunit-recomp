@@ -119,11 +119,22 @@ public:
  const SetupGame& setupGame(int index)const{return setupGames_.at(size_t(index));}
  const SetupRequirements& setupRequirements()const{return requirements_;}
  bool setRomFolder(int index,const std::filesystem::path& folder);
+ bool setPrepareComplete(bool ready)const;
  // The user confirms owning the original board/ROM files before any verify or build (saved in setup.cfg).
  bool romsAcknowledged()const{return acknowledged_;}
  bool acknowledgeRoms(bool value);
  bool queueSetup(int index,bool verifyOnly);
  void checkRequirements();
+ bool updatesEnabled()const{return updatesEnabled_;}
+ enum class Updates {Off,Ask,Notify,Auto};
+ Updates updateMode()const{return updateMode_;}
+ bool setUpdateMode(Updates mode);
+ std::filesystem::path verifiedRestartPath()const;
+ bool updating()const{return activeSetup_.game==releaseJob;}
+ bool installingRelease()const{return updating()&&activeSetup_.verify;}
+ bool restartRequired()const{return restartRequired_;}
+ const std::string& releaseVersion()const{return releaseVersion_;}
+ void updateRelease(bool install);
  bool installingTools()const{return activeSetup_.game==portableJob;}
 #ifdef _WIN32
  bool installTools();
@@ -186,7 +197,10 @@ private:
  int fightersGame_=0;size_t fightersPoses_=0,fightersTotal_=0,fightersDrawn_=0;ULONGLONG fightersStarted_=0,fightersReady_=0,fightersSpent_=0;std::array<int,3> fightersEnd_{};bool fightersHeld_=false;
  std::array<FighterShelf,3> shelves_;std::future<std::array<FighterShelf,3>> counting_;
  void stopFighters();
- static constexpr int portableJob=-2;
+ static constexpr int portableJob=-2,releaseJob=-3;
+ bool updatesEnabled_=false,restartRequired_=false;
+ Updates updateMode_=Updates::Off;
+ std::string releaseVersion_,updatedHash_;
  struct SetupJob {int game;bool verify;}; // game -1: --requirements; artJob: Hi-Res Art (verify: describe only)
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
  std::array<SetupGame,artJob+1> setupGames_{};SetupRequirements requirements_;   // [artJob]: Hi-Res Art's files

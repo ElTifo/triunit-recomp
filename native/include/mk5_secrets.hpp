@@ -41,9 +41,27 @@ struct Session {
         return s.choosing ? (open(s.cursor)?s.cursor:Normal) : s.picked;
     }
     bool active() const{return side[0].picked || side[1].picked;}
-    bool costume(uint32_t palette) const {
+    void credits(){
+        for(auto& s:side)s=Player{}; // keep the session's unlocks
+    }
+    // Rev 5.0 ladder position 8. A human challenger and a later transformation
+    // can both use the same fighter ID, but neither is the ladder's mirror.
+    Choice mirror(unsigned p,const std::vector<uint16_t>& ram) const {
+        const auto word=[&](unsigned at){return ram[(at-0x01000000u)/16];};
+        return !side[p].picked && side[1-p].picked && !word(State[p]) && word(State[1-p])==1 &&
+               word(0x01051a10)==8 && word(Fighter[0])==Base && word(Fighter[1])==Base
+               ? side[1-p].picked : Normal;
+    }
+    Choice contestant(unsigned p,const std::vector<uint16_t>& ram) const {
+        return side[p].picked ? side[p].picked : mirror(p,ram);
+    }
+    Choice mirrorPalette(uint32_t palette,const std::vector<uint16_t>& ram) const {
+        const auto pick=palette==RedPalette?Green:palette==GreenPalette?Red:Normal;
+        return pick && (mirror(0,ram)==pick || mirror(1,ram)==pick) ? pick : Normal;
+    }
+    bool costume(uint32_t palette,const std::vector<uint16_t>& ram) const {
         const auto pick=palette==GreenPalette?Green:palette==RedPalette?Red:Normal;
-        return pick && (visible(0)==pick || visible(1)==pick);
+        return pick && (visible(0)==pick || visible(1)==pick || mirrorPalette(palette,ram));
     }
     bool silent(uint32_t slot) const {
         for(unsigned p=0;p<2;++p)
@@ -140,16 +158,25 @@ struct Session {
                 const auto pick=visible(id-1);
                 if(pick==Green)v=GreenPalette;
                 else if(pick==Red)v=RedPalette;
+                else if(auto other=mirror(id-1,ram))v=other==Green?RedPalette:GreenPalette;
                 else if(visible(2-id)==Red)v=0xffe9bb80;
             }
         }
         // Slot 63 is the shared specular highlight on cloth, skin and bone.
         const auto palette=a>=RedPalette?RedPalette:GreenPalette;
-        if((width==16 || width==32) && a+width>palette+35*16 && a<=palette+64*16 && costume(palette)){
+        if((width==16 || width==32) && a+width>palette+35*16 && a<=palette+64*16 && costume(palette,ram)){
+            const auto other=mirrorPalette(palette,ram);
             for(unsigned bit=0;bit<width;bit+=16){
                 const unsigned at=a+bit;
                 if(at<palette+35*16 || at>palette+64*16)continue;
                 if(at==palette+64*16)v=(v&~(0xffffu<<bit))|(0x7fffu<<bit);
+                else if(other){
+                    // The unused costume slot carries the same fabric, one shade darker.
+                    const auto src=(other==Green?GreenPalette:RedPalette)+(at-palette);
+                    const auto i=(src-0xff800000u)/8;
+                    const unsigned c=rom[i]|(rom[i+1]<<8);
+                    v=(v&~(0xffffu<<bit))|(mirrorShade(other==Red?dye(Red,c):c)<<bit);
+                }
                 else if(palette==RedPalette)v=(v&~(0xffffu<<bit))|(dye(Red,(v>>bit)&0xffff)<<bit);
             }
         }
@@ -186,12 +213,12 @@ struct Session {
         }
         if(pc==0xffcab0c0 && width==16){
             const unsigned winner=ram[(0x010519e0-0x01000000u)/16];
-            if((winner==1 || winner==2) && side[winner-1].picked)v=0; // no recorded callout for this label
+            if((winner==1 || winner==2) && contestant(winner-1,ram))v=0; // no recorded callout for this label
         }
         if(width==8 && a>=0xffcadd10 && a<=0xffcadd78){
             const unsigned winner=ram[(0x010519e0-0x01000000u)/16];
             if(winner==1 || winner==2){
-                const auto pick=side[winner-1].picked;
+                const auto pick=contestant(winner-1,ram);
                 if(pick){
                     const unsigned length=pick==Green?7:5,index=(a-0xffcadd10)/8;
                     const auto byte=[&](unsigned at){return rom[(at-0xff800000u)/8];};

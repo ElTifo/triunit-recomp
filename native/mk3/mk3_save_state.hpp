@@ -4,13 +4,14 @@
 // host fields the caller names (audio stream, PCM cursor). ROMs, observers, stop callbacks, logs and the
 // configuration stay bound to the live session, so a load restores state inside the same machine.
 #include "mk3_board.hpp"
+#include "mk3_speaker.hpp"
 #include "mk3_dma_observer.hpp"
 #include "mk3_wide.hpp"
 #include "../mk2/mk2_state_io.hpp"
 #include "mk5_program.hpp"
 
 namespace mk3 {
-inline constexpr uint32_t kSaveStateVersion = 10;   // 10: the Remastered stage looks (the scanout's arena and sky); 9:widescreen far planes at an even pace (their anchors); 8: studio master DC blocker; 7: Remastered studio master; 6: Remastered sinc reconstruction stream; 2: the Remastered floor blood; 3: its floor pens (fades); 4: widescreen; 5: its hand-moved scenery mark
+inline constexpr uint32_t kSaveStateVersion = 11;   // 11: clocked DAC queue; 10: the Remastered stage looks (the scanout's arena and sky); 9:widescreen far planes at an even pace (their anchors); 8: studio master DC blocker; 7: Remastered studio master; 6: Remastered sinc reconstruction stream; 2: the Remastered floor blood; 3: its floor pens (fades); 4: widescreen; 5: its hand-moved scenery mark
 inline constexpr const char* kSaveStateRevision = "mk3 2.1";
 inline constexpr const char* kSaveStateMagic = "TRIUNIT-MK3-STATE";
 static_assert(mk2::state::kBlock<Board::As> && mk2::state::kBlock<VideoTiming::Atto>, "128-bit times are copied as blocks");
@@ -74,15 +75,16 @@ template<class A> void Fields(A& a, Header& h) { a(h.magic, h.version, h.program
 // The Remastered edition is the one with DMA layers; nothing else in the emulation differs between them.
 inline std::string Edition(const DmaLayers* layers) { return layers ? "remastered" : "original"; }
 // Identity and integrity before anything is applied; a refused file leaves the session untouched.
-inline mk2::state::Reader CheckLiveState(const Program& program, const std::vector<uint8_t>& bytes, const std::string& edition) {
+inline mk2::state::Reader CheckLiveState(const Program& program, const std::vector<uint8_t>& bytes, const std::string& edition, uint32_t* version = nullptr) {
     mk2::state::Reader reader{bytes.data(), bytes.data() + bytes.size()};
     Header header;
     reader(header);
-    if (header.magic != kSaveStateMagic || header.version != kSaveStateVersion || header.revision != kSaveStateRevision)
+    if (header.magic != kSaveStateMagic || (header.version != 10 && header.version != kSaveStateVersion) || header.revision != kSaveStateRevision)
         throw std::invalid_argument("MK3 save state format or revision differs");
     if (header.program != program.sha256) throw std::invalid_argument("MK3 save state belongs to another program ROM");
     if (header.edition != edition) throw std::invalid_argument("MK3 save state belongs to another edition");
     if (header.payload != Sha256(std::vector<uint8_t>(reader.at, reader.end))) throw std::invalid_argument("MK3 save state payload is damaged");
+    if (version) *version = header.version;
     return reader;
 }
 // The widescreen layer (mk3_wide.hpp) is state when the session has it: a session without it passes over a file's, and
@@ -104,10 +106,10 @@ inline void RequireBoundary(const Board& b) {
 
 // Only after `stop` ended Board::Run; the next Run resumes the restored timeslice.
 template<class... Host> std::vector<uint8_t> SaveLiveState(const Program& program, Board& b, Scanout& scanout,
-                                                         DmaLayers* layers, Wide* wide, Host&... host) {
+                                                         DmaLayers* layers, Wide* wide, DacTimeline& dac, Host&... host) {
     state::RequireBoundary(b);
     mk2::state::Writer payload;   // the writer only reads its operands
-    state::Session(payload, b, scanout, layers, wide, host...);
+    state::Session(payload, b, scanout, layers, wide, host..., dac);
     state::Header header{kSaveStateMagic, program.sha256, kSaveStateRevision, state::Edition(layers), Sha256(payload.bytes), kSaveStateVersion};
     mk2::state::Writer out;
     out(header);
@@ -116,10 +118,16 @@ template<class... Host> std::vector<uint8_t> SaveLiveState(const Program& progra
 }
 // Call CheckLiveState first to refuse a file without side effects; a failure here leaves partial state and is fatal.
 template<class... Host> void LoadLiveState(const Program& program, const std::vector<uint8_t>& bytes, Board& b, Scanout& scanout,
-                                           DmaLayers* layers, Wide* wide, Host&... host) {
-    auto reader = state::CheckLiveState(program, bytes, state::Edition(layers));
+                                           DmaLayers* layers, Wide* wide, DacTimeline& dac, Host&... host) {
+    uint32_t version;
+    auto reader = state::CheckLiveState(program, bytes, state::Edition(layers), &version);
     state::RequireBoundary(b);
     state::Session(reader, b, scanout, layers, wide, host...);
+    if (version == 10) {
+        // The old stream has already played all transfers. Resume at this clock without replaying them.
+        dac = {};
+        dac.through_ns = b.dcs.local_ns;
+    } else reader(dac);
     if (reader.at != reader.end) throw std::runtime_error("MK3 save state has trailing data");
     state::RequireBoundary(b);
 }

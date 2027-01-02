@@ -32,7 +32,7 @@ class Mk5IrqController {
     std::array<uint16_t,32> io_;
     uint16_t next_scanline_;
     uint64_t elapsed_=0,next_edge_=0,line_quanta_=0;
-    bool started_=true;
+    bool started_=true,reset_clock_=false,service_=false;
     uint32_t requested_=0;
     void validate_epoch(uint32_t quanta_to_next);
     template<class A> friend void Fields(A& a,Mk5IrqController& c){   // save states; the observer stays bound
@@ -56,6 +56,20 @@ public:
     // IO = last requests of registers 0..27 (all required); INTPEND=pending,
     // DPYADR=DPYSTRT, VCOUNT=next_line-1 (or VTOTAL for line 0). elapsed=0.
     void Start(uint16_t pending,uint16_t next_line,uint32_t quanta_to_next);
+    void StartFromReset(uint16_t pending,uint16_t dsw=0xffff);
+    bool FromReset()const{return reset_clock_;}
+    // With IE clear the service RAM test uses A15 as the EXGPC link register.
+    // These are code addresses, never valid storage for a stack frame.
+    bool ProgramLink()const{
+        const auto link=cpu_.a[15];
+        return service_ && !(cpu_.status&0x00200000u) &&
+               (link==0xffe23500u || link==0xffe23110u || link==0xffe22f80u);
+    }
+    // schedule.cpp executes whole CPU cycles up to the next timer deadline.
+    // Explicit EINT snapshots instead describe edges on the host timeline.
+    bool Reached(uint64_t now,uint64_t due,uint64_t units_per_cycle)const{
+        return reset_clock_ ? now/units_per_cycle>=due/units_per_cycle : now>=due;
+    }
     bool Requested(unsigned index)const{return index<32 && ((requested_>>index)&1);}
     Mk5IrqController(const Mk5IrqController&)=delete;
     Mk5IrqController& operator=(const Mk5IrqController&)=delete;

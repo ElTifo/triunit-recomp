@@ -10,8 +10,9 @@ plus frame, cycle, mode and scene counts. The committed expectation is the SHA-2
     python tools/mk1/routes.py [route ...] [--report <json>] [--workers N] [--seed <cmos file>]
 
 Routes: two sessions with rounds (versus-a, versus-b) and their aligned variants, the finish/continue/reselect route
-(finishing move, continue, character reselect) and a one-player campaign prefix/projection; PCM is compared sample by
-sample for routes up to 12,000 frames and by 250-frame chunk digests beyond.
+(finishing move, continue, character reselect), a one-player campaign prefix/projection and the secret menu opened and
+left from the attract mode; PCM is compared sample by sample for routes up to 12,000 frames and by 250-frame chunk
+digests beyond.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

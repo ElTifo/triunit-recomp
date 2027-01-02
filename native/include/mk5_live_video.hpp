@@ -214,12 +214,14 @@ public:
     int WideUnder(size_t at)const{return at<wide_star.size()&&wide_star[at]&&wide_star[at]==wide.pens[at]?int(wide_under[at]):-1;}
     void Update();
     uint16_t Read(unsigned offset)const;
-    void Write(uint32_t pc,unsigned offset,uint16_t value);
+    void Write(uint32_t pc,unsigned offset,uint16_t value,unsigned bus_cycle=0);
     uint32_t CpuRead(uint32_t bit,unsigned width)const;
     void CpuWrite(uint32_t bit,unsigned width,uint32_t value,bool draw=true);   // draw: it belongs to the picture (the wide layer takes it)
     void Control(uint16_t value){data_bank=(value&32)!=0;}
     uint32_t ShiftLoad(uint32_t bit);
-    uint32_t FillXY(ResetTrace&);
+    void ShiftStore(uint32_t bit);
+    void FillShiftRow(uint32_t bit);
+    uint32_t FillBudget(uint32_t cycles)const;
     // Widescreen. EnableWide before the run; the runner drives the frame (WideFrame, WideEndUnbuilt) and the shadow pass
     // (WideBegin, WideList, ShadowWrite/ShadowRead for its DMA registers, WideEnd).
     void EnableWide(const std::vector<uint8_t>& program){wide_rom=&program;wide.Enable(m.vram,!blood_layer.empty());wide.backdrop=true;}

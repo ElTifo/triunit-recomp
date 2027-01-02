@@ -46,7 +46,7 @@ cbuffer Settings:register(b0){
  float decode_phosphor,cas_strength,bilateral_strength,stage_visible;
  float fighters_visible,large_visible,pieces_visible;
 #ifdef MK5_STAGE
- float scene_visible;   // the stage painted on the GPU (mk5_stage_gpu.hpp)
+ float scene_visible;   // the stage painted on the GPU (mk5_stage_gpu.hpp); 1 + a screen of mk5_screens.hpp: its background
 #endif
 };
 #ifdef MK5_STAGE
@@ -151,9 +151,58 @@ float4 matchedFighter(float2 uv,int2 q,int2 size,Match m){
  return f;
 }
 #endif
+#ifdef MK5_STAGE
+float3 reconstruct(float2 uv);
+// Catmull-Rom over the arcade's own pixels: ScaleFX keeps each in the middle of its block
+float3 smoothPixels(float2 uv){
+ int2 size=int2(sourceWidth,sourceHeight);int scale=max(1,(int)sample_scale);float2 pixel=uv*size-.5,f=frac(pixel);int2 base=int2(floor(pixel));
+ float4 wx=float4(f.x*(-.5+f.x*(1-.5*f.x)),1+f.x*f.x*(-2.5+1.5*f.x),f.x*(.5+f.x*(2-1.5*f.x)),f.x*f.x*(-.5+.5*f.x));
+ float4 wy=float4(f.y*(-.5+f.y*(1-.5*f.y)),1+f.y*f.y*(-2.5+1.5*f.y),f.y*(.5+f.y*(2-1.5*f.y)),f.y*f.y*(-.5+.5*f.y));
+ float3 rgb=0;
+ [unroll]for(int y=0;y<4;++y)[unroll]for(int x=0;x<4;++x)
+  rgb+=wx[x]*wy[y]*image.Load(int3(clamp(base+int2(x-1,y-1),0,size-1)*scale+scale/2,0)).rgb;
+ return saturate(rgb);
+}
+// A screen of mk5_screens.hpp: its painted background under the arcade's letters and pictures, which are drawn as without it
+// (rgb: that picture, encoded). Places are the approved sheets', 2560 x 1440 points. The fade is the background's alpha.
+float3 screenOver(float3 rgb,float2 uv){
+ float4 back=scene.SampleLevel(imageSampler,uv,0);float light=max(back.a,.06);float3 c=saturate(rgb/light);int which=int(scene_visible-.5);
+#if MK5_ARCADE==1
+ const float curve=(crtMode==1||crtMode==2?2.2:2.4)/2.2;   // the sheets were approved as the monitor shows them: after color()'s curve
+#else
+ const float curve=1;
+#endif
+ c=pow(c,curve);
+ float2 p=float2((uv.x-.5)*(sourceWidth>500?2560:1920)+1280,uv.y*1440);float high=max(c.r,max(c.g,c.b)),low=min(c.r,min(c.g,c.b)),a=1;
+ if(which==1){float3 d=abs(c-float3(0,0,19/255.));a=smoothstep(.03,.22,max(d.r,max(d.g,d.b)));}
+ if(which==2)a=smoothstep(.03,.2,high);
+ if(which==3){float2 d=max(float2(804.5,487.5)-p,p-float2(1696.5,985.5));a=smoothstep(1,-1,max(d.x,d.y));}   // the plate, without the loose grey columns beside it
+ if(which==4){
+  float2 q=min(p-float2(441,139),float2(1184,969)-p),n=min(p-float2(681,1010),float2(1103,1162)-p);float in_=max(min(q.x,q.y),min(n.x,n.y));   // in the letters' panel or the name's
+  a=smoothstep(.22,.5,high-low);if(in_>4)a=max(a,smoothstep(.25,.6,high));
+  if(in_<-6){float near=0;[loop]for(int y=-1;y<=1;++y)[loop]for(int x=-1;x<=1;++x){float3 t=image.SampleLevel(imageSampler,uv+float2(x*6/(sourceWidth>500?2560.:1920.),y*6/1440.),0).rgb/light;near=max(near,max(t.r,max(t.g,t.b))-min(t.r,min(t.g,t.b)));}a=max(a,smoothstep(.16,.05,high)*smoothstep(.08,.3,near));}   // a letter's own dark side
+ }
+ if(which==5){   // the film's photo, whole: only its colour goes, from bronze to steel; the words and the eye keep theirs
+  float k=high*.95;k*=1-.10*k;float3 steel=float3(pow(k,1.06)*.93,k*.97,pow(k,.94)*1.04);
+  float keep=max(smoothstep(.28,.46,c.r-1.5*c.g-.03)*(length((p-float2(1325,240))/float2(75,50))<1?1:0),p.y>1150?(p.y>=1268?1:smoothstep(.15,.35,low)):0);
+  return pow(1-(1-back.rgb)*(1-saturate(lerp(steel,c,keep))),1/curve)*back.a;
+ }
+ return pow(lerp(back.rgb,c,a),1/curve)*back.a;
+}
+#endif
 float4 stagePixel(float2 uv){
  if(stage_visible==0)return 0;
  int2 size=int2(sourceWidth,sourceHeight)*4;
+#ifdef MK5_STAGE
+ if(scene_visible>1.5){
+  bool decoded=crtMode==4&&decode_phosphor==0;float3 rgb=reconstruct(uv);
+  if(scene_visible>5.5)rgb=smoothPixels(uv);   // the film's page is scenery, which the window enlarges smoothly
+  if(decoded)rgb=encodeSrgb(rgb);
+  int2 q=clamp(int2(floor(uv*(size*2)+1.0/512.0)),int2(0,0),size*2-1);
+  if(pieces_visible!=0){if(piecesOver(q,rgb))shadowOver(q,rgb);}   // nested: && evaluates both sides here, and the pieces would be an earlier frame's
+  rgb=screenOver(rgb,uv);return float4(decoded?decodeSrgb(rgb):rgb,1);
+ }
+#endif
  int2 p=int2(floor(uv*size+1.0/512.0));
  float4 stage=backdrop.Load(int3(clamp(p,int2(0,0),size-1),0));
 #ifdef MK5_STAGE
@@ -191,7 +240,7 @@ float4 stagePixel(float2 uv){
 // The alpha for the HDR pass (mk5_hdr.hpp): 1 less the painted stage's own light, where nothing lies over it.
 float unlit(float2 uv){
 #if defined(MK5_STAGE)&&MK5_ARCADE==2
- if(stage_visible!=0&&scene_visible!=0){
+ if(stage_visible!=0&&scene_visible!=0&&scene_visible<1.5){
   int2 size=int2(sourceWidth,sourceHeight)*4;
   float4 over=backdrop.Load(int3(clamp(int2(floor(uv*size+1.0/512.0)),int2(0,0),size-1),0));
   if(over.a==0||over.a>=1.5/255){

@@ -912,6 +912,7 @@ LiveHostContinuation RunValidLiveHost(const Program& program,const ValidCmosCont
        s.board.input0!=0xffff || s.board.input1!=0xffff || s.board.input2!=0xffff)
         throw std::runtime_error("MK2 live starts only at the genuine input-free first draw");
     BootContinuation admitted=prefix;admitted.ready.board.SetHostInputProvider(std::move(provider),s.cycles*16);
+    if (prefix.replay_reads) admitted.ready.board.ReplayBootInputs(*prefix.replay_reads);
     machine.AdmitValidCmosLiveHost(admitted.ready.board,deadline);
     auto result=ExecuteTaskBatch(program,admitted,machine,requested,deadline-s.cycles,0,0,
         false,false,false,false,false,false,false,false,false,true,false,true,true,&admitted);

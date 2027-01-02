@@ -63,9 +63,15 @@ REGISTER_TRANSFERS = {
 
 # EXGPC writes its lexical successor to the register; it does not execute it.
 # These two successors are read as data by independently decoded consumers.
-DATA_READS = {
+EXGPC_DATA = {
     0xff9e0830: (12, 0xff9e0100, 0xff9e0130),  # Address table -> A5, then field loads.
     0xffa4ee10: (20, 0xffa4ec80, 0xffa2ea20),  # MMFM reads five longwords from A8.
+}
+
+# Static reads on specific paths. Keep any overlapping PC candidates in the graph.
+DATA_READS = EXGPC_DATA | {
+    0xffa2b660: (1, 0xffa2b730, 0xffa2bfb0),  # A8 returned to FFA2BB80 / FFA2BC10, first byte terminates.
+    0xffa5f0e0: (2, 0xffa5ee70, 0xffa5eea0),  # FFA5E830 sets index 2. FFA5EDA0 skips index 0.
 }
 
 # Original CPU Board Test and Burn-In, byte spans read by FFA59180.
@@ -248,6 +254,9 @@ def successors(rom, pc, width, asm, trap_one, *, mk2=True):
         targets = architectural.closure_targets(pc, width, asm, trap_one, rom=rom, mk2=mk2)
     except ValueError:
         return (), None
+    if mk2 and op == 'EXGPC' and pc+width in EXGPC_DATA:
+        # EXGPC stores this pointer. An independently witnessed edge can still reach it.
+        targets = tuple(t for t in targets if t != pc+width)
     if mk2 and op in ('CALLA', 'CALLR'):
         callee = emitter.transfer_target(op, asm.split()[1])
         if callee in INLINE_POINTER_SELECTORS:
@@ -296,8 +305,7 @@ def tms_graph(rom, rows, *, reader_roots=(), witnessed_transfers=None, program=N
         from tools.mk2.generate_first_fight import BASE_PCS
         pending |= set(BASE_PCS) | OBSERVED_ROOTS.keys()
     pending.update(target & ~15 for target in vectors.values() if target >= BASE)
-    tables = (BOUNDED_JUMP_TABLES, OBSERVED_JUMP_SLOTS, REGISTER_TRANSFERS, DATA_READS) if mk2 else ({},) * 4
-    bounded, slots, transfers, reads = tables
+    bounded, slots, transfers = (BOUNDED_JUMP_TABLES, OBSERVED_JUMP_SLOTS, REGISTER_TRANSFERS) if mk2 else ({},) * 3
     graph = {}
     exchanges = defaultdict(set)
     open_edges = defaultdict(set)
@@ -332,8 +340,6 @@ def tms_graph(rom, rows, *, reader_roots=(), witnessed_transfers=None, program=N
             interval = (offset, offset+4)
         elif pc in transfers:
             targets = register_targets(rows, pc)
-        elif width and asm.startswith('EXGPC') and pc+width in reads:
-            targets = ()
         if pc in witnessed_transfers:
             targets = tuple(sorted(set(targets).union(witnessed_transfers[pc])))
         if interval:
@@ -580,9 +586,9 @@ def tms_sources(rom, rows, scratch, pcs, lanes, *, physical_map=None):
 def dsp_sources(u2, pcs=(), *, physical_map=None):
     """Extend finite U2 images, keeping opcode checks on writable PM."""
     started = time.perf_counter()
-    baseline = generate_adsp.generate(u2)
-    if baseline != (NATIVE/'mk2_adsp_boot.inc').read_text(encoding='utf8'):
-        raise ValueError('Baseline ADSP C++ differs from the authenticated generator')
+    if generate_adsp.generate(u2) != generate_adsp.OUTPUT.read_text(encoding='utf8'):
+        raise ValueError('Installed ADSP C++ differs from the authenticated generator')
+    baseline = generate_adsp.generate_seed(u2)
     manifest_path = Path(__file__).with_name('dsp_branch_closure.json')
     manifest = json.loads(manifest_path.read_text(encoding='utf8'))
     original = defaultdict(dict)

@@ -21,6 +21,8 @@ is tools/oracle/mame_step.py's: id, pc, st, regs (31), cycles, mem {watch: word}
 
     python tools/oracle/mk1_oracle.py regress --parts control --receipt <json>    # installed engine vs this tree, setup seed
     python tools/oracle/mk1_oracle.py seed [--image old=<cmos>] [--receipt <json>]  # setup seed vs MAME (seed_check)
+    python tools/oracle/mk1_oracle.py service [--receipt <json>]  # Test Switch, two main-loop slices vs MAME
+    python tools/oracle/mk1_oracle.py normal [--receipt <json>]   # first task through decompression vs MAME
 
 --baseline also runs the graphs committed at HEAD against the same MAME results (pre-fix negatives); --negative
 rebuilds with one main-graph site body mutated and requires the mutation to be detected with no clean mismatch.
@@ -709,7 +711,7 @@ MAME_DSW_DEFAULT=0xfe7d    # midtunit.cpp INPUT_PORTS( mk ) DSW defaults; the fi
 DSW_FIELDS=(0x1,0x2,0x7c,0x80,0x100,0x200,0x400,0x800,0x1000,0x2000,0x4000,0x8000)
 TASK_ENTRY=0xffc8bf50      # first task entry of the power-on (stop of Mk5TaskBodyRunner::Boot)
 
-def mame_mk(temp,nvram,seconds,script=None):
+def mame_mk(temp,nvram,seconds,script=None,*,dsw=DSW):
     """MAME 0.280 `mk` in `temp`: DSW by cfg, nvram/mk/nvram from `nvram` (None: MAME's default, every word 0), no video
     or sound output. Returns (command result, saved nvram bytes or None, debugger log text, ROM identity)."""
     from tools.oracle import mame_step
@@ -717,7 +719,7 @@ def mame_mk(temp,nvram,seconds,script=None):
     rompath,identity=mame_rompath(temp)
     if nvram is not None:(temp/'nvram/mk').mkdir(parents=True);(temp/'nvram/mk/nvram').write_bytes(nvram)
     (temp/'cfg').mkdir()
-    fields=''.join(f'<port tag=":DSW" type="DIPSWITCH" mask="{m}" defvalue="{MAME_DSW_DEFAULT&m}" value="{DSW&m}" />' for m in DSW_FIELDS if (DSW^MAME_DSW_DEFAULT)&m)
+    fields=''.join(f'<port tag=":DSW" type="DIPSWITCH" mask="{m}" defvalue="{MAME_DSW_DEFAULT&m}" value="{dsw&m}" />' for m in DSW_FIELDS if (dsw^MAME_DSW_DEFAULT)&m)
     (temp/'cfg/mk.cfg').write_text('<?xml version="1.0"?><mameconfig version="10"><system name="mk"><input>'+fields+'</input></system></mameconfig>',encoding='ascii')
     debug=[]
     if script:(temp/'probe.cmd').write_text(script,encoding='ascii');debug=['-debug','-debugger','windows','-debuglog','-debugscript','probe.cmd']
@@ -769,13 +771,132 @@ def seed_check(images=None):
     rec['passed']=rec['factory']['equal'] and all(x['equal'] for x in rec['power_on'].values()) and cleanup.get('exists_after') is False
     return rec
 
+def service_probes():
+    """Read-only breakpoints around the interrupted FILL and the A7 return."""
+    actions=[]
+    for pc in (0xffc99c20,0xffc99c30):
+        actions.append(f'bpset 0x{pc:x},1,{{printf "MK1_FILL %X %X %X %X %X %X %X\\n",pc,totalcycles,st,b2,b7,w@0xc0000080,w@0xc0000150;g}}')
+    for pc in (0xffe1c730,0xffe1c740):
+        actions.append(f'bpset 0x{pc:x},1,{{printf "MK1_EXCHANGE %X %X\\n",pc,a7;g}}')
+    return '\n'.join(actions)+'\n'
+
+
+def service_evidence(log,shift_stores):
+    """Compare the native shift-store count with completed, one-pixel-wide Original rows.
+    The intermediate registers are observations of the Original alone."""
+    from tools.mk1 import generate
+    pcs=set(generate.table('main_loop'))
+    targets=[]
+    active=None
+    rows=fills=resumes=0
+    for line in log.splitlines():
+        if line.startswith('MK1_EXCHANGE '):
+            pc,a7=(int(x,16) for x in line.split()[1:])
+            if pc!=0xffe1c730 or (a7&~15) not in pcs:
+                raise ValueError('Unexpected service EXGPC successor')
+            targets.append(a7&~15)
+        if not line.startswith('MK1_FILL '):continue
+        pc,tick,st,daddr,dydx,dpyctl,psize=(int(x,16) for x in line.split()[1:])
+        progress=0x02000000
+        height=dydx>>16
+        if not (dpyctl&0x800) or psize!=8 or (dydx&0xffff)!=1 or not 0<height<0x8000:
+            raise ValueError('Service FILL is not one shift transfer per row')
+        if active is None:
+            if pc!=0xffc99c20 or st&progress:raise ValueError('Missing FILL start')
+            active=tick,st,daddr,dydx
+            continue
+        start,status,first,extent=active
+        if tick<=start or dydx!=extent:raise ValueError('Invalid service FILL timing or extent')
+        if pc==0xffc99c20:
+            if st!=(status|progress) or daddr!=first:raise ValueError('Invalid FILL resumption')
+            resumes+=1
+        elif pc==0xffc99c30 and st==status and daddr==((first+(height<<16))&0xffffffff):
+            active=None
+            rows+=height
+            fills+=1
+        else:raise ValueError('Invalid service FILL completion')
+    if active or not targets or not resumes or rows!=shift_stores:
+        raise ValueError('Incomplete service trace or native shift-store count differs')
+    return dict(original_fills=fills,original_resumptions=resumes,matching_shift_stores=rows,
+                original_exchanges=len(targets),distinct_return_targets=len(set(targets)))
+
+
+def reset_check(service, *, service_slices=2):
+    """Compare all CPU registers and the clock at a live frontier with the raster running from reset."""
+    import hashlib
+    from tools.mk1 import roms
+    from tools.oracle import mame_step
+    engine=engine_path()
+    dsw=MAME_DSW_DEFAULT & ~1 if service else MAME_DSW_DEFAULT
+    if service_slices not in (2,3,4) or (not service and service_slices!=2):
+        raise ValueError('Expected two or three service slices, or the fourth at the display interrupt limit')
+    stage,slices=('main-loop',str(service_slices)) if service else ('decompressor','64')
+    args=[engine,'--roms',ROOT/'roms','--cmos-input',seed(),'--stage',stage,'--main-slices',slices,
+          '--main-di-limit','64','--body-sound-status-byte','128','--irq-pending','0x400','--raster-origin','reset']
+    for prefix in ('','boot-','task-','body-','main-'):
+        args.extend([f'--{prefix}dsw-word',str(dsw)])
+    for prefix in ('','body-','active-'):
+        args.extend([f'--{prefix}irq-in01','0xffffffff',f'--{prefix}irq-in2-dsw',hex(dsw<<16|0xffff)])
+    rec=dict(engine=q.sha(engine),seed=q.sha(seed()),original=mame_step.CORE_SHA,dsw=hex(dsw),passed=False)
+    with q.scratch_tree() as (scratch,cleanup):
+        run=q.command(args,scratch,cwd=ROOT,timeout=25,env=dict(MK1_MUSIC_MODE='original',MK1_GAME_VOLUME='0',MK1_AUDIO_LATENCY='safe'))
+        rows=[json.loads(l) for l in run['stdout'].splitlines() if l.startswith('{') and '"scope"' in l]
+        if not run['passed'] or len(rows)!=1:
+            raise RuntimeError('MK1 reset execution failed: '+run['stdout'][-300:])
+        game=rows[0]
+        if game['body']['executed'] or not game['main']['loops']:
+            raise RuntimeError('MK1 did not enter the main loop directly')
+        if service:
+            main=game['main']
+            if service_slices==4:
+                reached=(game['stop']=='main-di-limit' and game['di']['completed_handlers']>=64
+                         and 1500000<main['instructions']<=2000000)
+            else:
+                reached=game['stop']=='instruction-budget' and main['instructions']==500000*service_slices
+            if not reached or main['calls']!=service_slices:
+                raise RuntimeError('MK1 did not reach the requested service boundary')
+            rec.update(slices=service_slices,stop=game['stop'],instructions=main['instructions'])
+        if not service and (game['stop']!='decompressor-complete' or game['di']['completed_handlers']<=1):
+            raise RuntimeError('MK1 did not complete decompression with active display interrupts')
+        pc,ticks=game['next_original_pc'],game['reference_model_cycles']
+        native=[pc,game['status'],ticks,*game['a'],*game['main']['b']]
+        names=['pc','st','totalcycles',*mame_step.REGISTERS]
+        fmt='MK1_SERVICE '+' '.join(['%X']*len(names))+'\\n'
+        script='focus :maincpu\n'+(service_probes() if service else '')
+        script+=f'bpset 0x{pc:x},totalcycles>=0x{ticks:x},{{printf "{fmt}",'+','.join(names)+';quit}\ngo\n'
+        original=scratch/'original'
+        original.mkdir()
+        result,_,log,identity=mame_mk(original,seed().read_bytes(),3 if service else 5,script,dsw=dsw)
+        manifest=roms.manifest()
+        expected=sorted((r['path'],r['sha256']) for r in manifest['roms'])
+        loaded=sorted((r['file'],r['sha256']) for r in identity.values())
+        if expected!=loaded or game['program_sha256']!=manifest['program_sha256']:
+            raise ValueError('MK1 reset ROM identity differs')
+        records=[[int(x,16) for x in line.split()[1:]] for line in log.splitlines() if line.startswith('MK1_SERVICE ')]
+        digest=lambda state:hashlib.sha256(json.dumps(state).encode()).hexdigest()
+        rec.update(pc=hex(pc),cycles=ticks,roms=identity,native=digest(native),reference=digest(records[0]) if len(records)==1 else None,
+                   equal=result['passed'] and len(native)==len(names) and records==[native])
+        if service and rec['equal']:
+            rec['service']=service_evidence(log,game['main']['shift_stores'])
+    rec['passed']=rec['equal'] and not cleanup['exists_after'] and rec['engine']==q.sha(engine) and rec['seed']==q.sha(seed())
+    return rec
+
+
 def main():
-    a=argparse.ArgumentParser();a.add_argument('command',choices=['emitter','smoke','sweep','regress','seed']);a.add_argument('--write',action='store_true')
+    a=argparse.ArgumentParser();a.add_argument('command',choices=['emitter','smoke','sweep','regress','seed','service','normal']);a.add_argument('--write',action='store_true')
     a.add_argument('--receipt',type=Path);a.add_argument('--forms');a.add_argument('--native-only',action='store_true');a.add_argument('--chunk',type=int,default=4000)
     a.add_argument('--negative',nargs=3,metavar=('PC','OLD','NEW'));a.add_argument('--baseline',action='store_true')
     a.add_argument('--parts',default='fast,checks,control');a.add_argument('--attribute')
     a.add_argument('--image',action='append',default=[],metavar='LABEL=PATH',help='seed: also compare the power-on from this CMOS image')
+    a.add_argument('--service-slices',type=int,choices=(2,3,4))
     args=a.parse_args()
+    if args.service_slices and args.command!='service':
+        a.error('--service-slices requires service')
+    if args.command in ('service','normal'):
+        r=reset_check(args.command=='service',service_slices=args.service_slices or 2)
+        if args.receipt:save(args.receipt,r)
+        print(json.dumps({k:r[k] for k in ('passed','pc','cycles','slices','instructions','stop','native','reference','service') if k in r},indent=1))
+        raise SystemExit(0 if r['passed'] else 1)
     if args.command=='regress':args.parts=args.parts.split(',');regress(args);return
     if args.command=='seed':
         r=seed_check(dict(x.split('=',1) for x in args.image))

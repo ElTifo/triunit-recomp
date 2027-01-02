@@ -1,56 +1,62 @@
 {
  "schema": "mk1-route-expected/1",
  "program_sha256": "ae1e5b310c6e512168b2ab7ff796a7656656898cf82ea98735bed0cd12288a06",
- "note": "comparison_sha256: SHA-256 of the route comparison object (canonical JSON, sorted keys, no spaces) with the CMOS seed of the setup (tools/setup/mk1.make_seed, 870c3244..., equal to MAME's factory nvram), re-pinned 16/11/2026; the same probe with the retired versioned seed (17e7e10f...) still gives the digests measured on 15/11 (front D, graphs equal to the installed engine 42bcd5a4...). tape_sha256: the probe text rendered from tapes/<route>.json (events after end_frame removed: the replay never reads them); full_tape_crlf_sha256: the recorded replay of the original receipts. state_sha256: SHA-256 of the probe line RAW original (terminal registers, memories, sampled rasters and PCM), pinned 22/12/2026 from a run whose seven comparison digests passed: it holds the engine to that run, it is not a new comparison with the Original. Re-pinned 27/12/2026 for the board's sound clock and filters (issue 51): the engine before the change repeated the old pins, and field by field only the PCM differs from it. comparison_sha256 of versus-b and versus-b-aligned re-pinned 28/12/2026: what a fighter throws is now a layer of its own; with that one rule undone the old pins repeat, field by field only layers (5979 to 7006, 6097 to 7125) and covered differ, and state_sha256 is the same.",
+ "note": "comparison_sha256: SHA-256 of the route comparison object (canonical JSON, sorted keys, no spaces) with the CMOS seed of the setup (tools/setup/mk1.make_seed, 870c3244..., equal to MAME's factory nvram), re-pinned 16/11/2026; the same probe with the retired versioned seed (17e7e10f...) still gives the digests measured on 15/11 (front D, graphs equal to the installed engine 42bcd5a4...). tape_sha256: the probe text rendered from tapes/<route>.json (events after end_frame removed: the replay never reads them); full_tape_crlf_sha256: the recorded replay of the original receipts. state_sha256: SHA-256 of the probe line RAW original (terminal registers, memories, sampled rasters and PCM), pinned 22/12/2026 from a run whose seven comparison digests passed: it holds the engine to that run, it is not a new comparison with the Original. Re-pinned 27/12/2026 for the board's sound clock and filters (issue 51): the engine before the change repeated the old pins, and field by field only the PCM differs from it. comparison_sha256 of versus-b and versus-b-aligned re-pinned 28/12/2026: what a fighter throws is now a layer of its own; with that one rule undone the old pins repeat, field by field only layers (5979 to 7006, 6097 to 7125) and covered differ, and state_sha256 is the same. Re-pinned 01/01/2027 after the CPU timing changes and the coin-audit IRQ fix. All seven prior state and comparison pairs reproduced at 46aa340. Same tapes and CMOS. The new state digests match 85eb255 Remastered with the session enabled (versus-b with its optional button filter omitted). With that filter, 85eb255 and the fixed runtime also agree on all seven routes. Original and Remastered in the probe agree on state, raw rasters and PCM. secret-menu added 01/01/2027: it opens the secret menu in the attract mode (mode 12 from frame 859), leaves through the restart and runs to the fighters of the attract mode; without the partition it stops at FFDD0D40, frame 858; the comparison with the Original is tools/oracle/mk1_secret_menu.py.",
  "routes": {
   "finish-continue-reselect": {
    "end_frame": 8859,
    "tape_sha256": "593866dfa6142acf5d7cd1a430a75052ef81a82f1f18f6fc5648865276005d1e",
    "full_tape_crlf_sha256": "ae9dbc8a33eca2fa46cf943df506ab6f6c0d4ae60360b18798442af8e666d0b4",
-   "comparison_sha256": "5a9daa65e4a0d2913eb43afda57a57ebb0a7c9b16639e8f1d00e1b3d986ba16e",
-   "state_sha256": "f48bc6fc07de175a28afa34de5c1e49e6597e32cbe80589bbf3404c33f981efb"
+   "comparison_sha256": "69f79a4f3e93b239456bc13e67c288d4ee22db7dfae6eabaf6ba8839d9615829",
+   "state_sha256": "5b64ec51f0701c330d4be213df5c056b2e68fd49503816cf7b7bf96dfbe98c04"
   },
   "versus-a": {
    "end_frame": 3832,
    "tape_sha256": "43eb4fa01911582504537c3d7dd04eae13c66c59f0e39d4787ac11d9285320cc",
    "full_tape_crlf_sha256": "16a3a4a0c56d636bae41dce5cc680e8f3d05779f6039fe91a04b39a5d548a9ee",
-   "comparison_sha256": "10d9e9d1e854cf9abae5c1e1d8d324d473196477ca3f13d8841bc42d1351e142",
-   "state_sha256": "17d10b90365d3c8250b68cffcb121307a372731ff67d0408ed70e4697f9f539f"
+   "comparison_sha256": "a6ee8a3988439402a38d46aa82edbd76af11dc7289c3ded9aa0f2ae2a7d91c58",
+   "state_sha256": "b83cb516cbe9d97c55be66e20e71cd67447b2dd913e525ccaf7fa94213d4e087"
   },
   "versus-b": {
    "end_frame": 3900,
    "tape_sha256": "acd760471f0eff370929c4815ac57435655406508fd8dd25187461fa45378a91",
    "full_tape_crlf_sha256": "b233563a82145cc047969fcfb1dfe46e09a5cc6984dc20d72be2f74de2b21099",
-   "comparison_sha256": "414047b777df51bed3a07529add70743556c9fb1ff835db142b235e1b449addc",
-   "state_sha256": "7592781223e2feec47bcc945fe391575af1a21491efd54f163f343d83955683a"
+   "comparison_sha256": "ed706b1b9e60caac840a5f18a9270c7daf07fa52817161c6099ba4b0b61cb59f",
+   "state_sha256": "66dac1b04fad37f72246db516cb8465b4b9bc30b807eee160738106274f1ad91"
   },
   "versus-a-aligned": {
    "end_frame": 3892,
    "tape_sha256": "ac74a08355ef852cb174ccb838d6d148de190999e010b85b6f26e527c14e2d78",
    "full_tape_crlf_sha256": "ac680b9d821ce25ccd4d577a3c000385e40c99b12dc33b15360aad6e14ab1815",
-   "comparison_sha256": "82383d81387c5eae43a8fec96a81428ce78566a7a03db8aeb530fb3d65aa0a78",
-   "state_sha256": "153be21bc304df40eae98f9e1b2a96cb81f6ac89ecfc0f867024a656962e4383"
+   "comparison_sha256": "7e3ef1040c778d259638591b09c91bab871878939f6c129cb3c15b8e438af971",
+   "state_sha256": "0a822d31bab32a21d62ab7a8c68169347efbc762d4746f6d7f644cab8c0dd6b9"
   },
   "versus-b-aligned": {
    "end_frame": 3960,
    "tape_sha256": "524295da9027e328d3a272d8502caa7139bd21afb633452ce167bf9641bb008b",
    "full_tape_crlf_sha256": "be512ba6509993ed50f1d375cd49bb81a4abb08006ea7e28cd8d5967606ff32a",
-   "comparison_sha256": "7856c85e1c2f381211d2f30466b13e1e6b951c95e29c9da715f151aa1ad9b09d",
-   "state_sha256": "3ba76322b3c63bf1cfc1bb28a18eebbab0b5ca12e5f4af753a75efd31bda87fb"
+   "comparison_sha256": "427ee9ab846dcfdf72d9291910d2d9387a929bafa13dd4e8f14723884ee98bcc",
+   "state_sha256": "c3a45ba762ee99ec92e607f58634915cb698101cdf943028fb1ec95bf917e9a7"
   },
   "campaign-projection": {
    "end_frame": 4000,
    "tape_sha256": "fead28b3d646b9c5b3c957742d316b960846b71a776a1714f9d93fb552717ba7",
    "full_tape_crlf_sha256": "b4da63bcd59ae5b69a5ee08fc8df83213298362e66ebd647ad89c37ac373670d",
-   "comparison_sha256": "8f33955ac82b4873435aa249fb2fd3c4d2642b4637904a58e1fc6dd60039da50",
-   "state_sha256": "0810f0101e3587f454f9a7ad5335ad3341a9b61785a8d73ac660a5b80a3ffe59"
+   "comparison_sha256": "0d817ec4b9201cc6fb1024432e0df4a8198aa0ecf641e017307bf04145b73ae5",
+   "state_sha256": "09f8efe74399872c3fa22ab4128030349769ddf3f0c6e187fa4a647a2afe1060"
   },
   "campaign-prefix": {
    "end_frame": 16000,
    "tape_sha256": "91729daa03045c8398875e70823e0da236434dab6610404fdeccf90ea6c4c92e",
    "full_tape_crlf_sha256": "b4da63bcd59ae5b69a5ee08fc8df83213298362e66ebd647ad89c37ac373670d",
-   "comparison_sha256": "6b488c60287efef60bd8f8398e887d2227faadc444a5d2b6ed3e0d221cd554ee",
-   "state_sha256": "f54527bcb9eaa98f1a04147a7a2b4a480c8bd497efe8ddf9bdbe6eba7841c644"
+   "comparison_sha256": "2d361cc71b0931edbac86e090f82a493b5a780ff36f675380bb7e202c2e892c3",
+   "state_sha256": "c6df99fdf1e57bbfac0f5a7d3907b011d39d3f9f801dd6e68ccb8e9fc25cd64b"
+  },
+  "secret-menu": {
+   "end_frame": 3900,
+   "tape_sha256": "db2d0bab3fab7f264ff5cfe1a0c2f9c5535cdc9322b9d43880b9516425818bbf",
+   "comparison_sha256": "fa852d1f93514b3d1b9076ba7c304ed1773636c83875ee5e6bd3efa26abe7390",
+   "state_sha256": "2ab00e758020a0e3d7e7c1a4b148728ccf7ef5991663fd004bb740bcc22c5e68"
   }
  }
 }

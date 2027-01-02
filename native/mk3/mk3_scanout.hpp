@@ -32,6 +32,8 @@
 #include "../include/mk5_projectiles.hpp"
 #include "../mk2/mk2_doors.hpp"
 #include "../include/mk5_hud_pens.hpp"
+#include "../include/mk5_finish.hpp"
+#include "mk3_widescreen.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
@@ -98,7 +100,7 @@ struct Scanout {
     std::function<uint16_t(uint32_t)> look_rom;
     std::function<unsigned()> look_mode; std::function<uint16_t(uint32_t)> look_ram; const std::vector<uint8_t>* look_graphics = nullptr;   // the game's mode, a word of its RAM, its graphics: the select screen's (Remastered)
     std::function<bool()> look_fight;   // a fight's mode (mk3::wide::FightMode): the HUD's gate (Remastered)
-    uint8_t look_arena = 0; uint16_t look_sky = 0;   // read by nothing since the looks by pen left (26/12/2026): the save states hold their bytes
+    uint8_t look_arena = 0; uint16_t look_sky = 0;   // look_arena: the last frames that showed a fight (InFight), a bit each, the newest lowest. look_sky: read by nothing since the looks by pen left (26/12/2026). The save states hold their bytes
     // The painted stages: `stages` from the product (MK3_DARK_STAGES, one bit an arena; 0: none); look_camera: the world camera's
     // column and row at the VBLANK. The page shown was drawn with the camera of the VBLANK before (19/12 probe, 1,326 frames), so
     // that one places the stage (not state: the first frame after a load stands a few columns off).
@@ -138,8 +140,19 @@ struct Scanout {
         if (look_mode && look_ram && look_rom && look_graphics && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5select::kArena3 - 1) & 1))
             select_.Read(look_mode(), look_ram, look_rom, *look_graphics);
         else { select_.now = {}; select_.open = false; }
+        ReadScreen();
+    }
+    mk5screens::Follow other_;   // the film's page, which it paints a background for (mk5_screens.hpp)
+    void ReadScreen() {
+        bool photo = false, words = false;
+        if (look_mode && look_slot && look_rom && look_mode() == 1 && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5screens::kArena3 - 1) & 1))
+            for (unsigned i = 0; i < 90; ++i) { const uint32_t p = look_slot(i); photo |= p == 0xffcd43d0; words |= p == 0xfff66780; }
+        other_.Read(photo && words ? mk5screens::kFilm : mk5screens::kNone, 256);
     }
     void ShowSelect(mk5presentation::FighterFrame& f, const std::vector<uint32_t>& shown, unsigned width) {
+        if (!select_.now && other_.See(shown, frames)) {
+            auto& s = f.dressing.stage; s = {}; s.arena = mk5screens::kArena3; s.screen = other_.screen; s.tick = uint32_t(frames - other_.since); s.colours = shown; s.kinds.assign(shown.size(), 0); return;
+        }
         if (!select_.now || !select_.See(shown.data(), width, unsigned(kFrameHeight))) return;
         if (select_.now.light == 0) f.layers.clear();
         auto& s = f.dressing.stage; s = {}; s.arena = mk5select::kArena3; s.tick = uint32_t(frames); s.select = select_.now; s.colours = shown; s.kinds.assign(shown.size(), 0);
@@ -322,7 +335,15 @@ struct Scanout {
             const uint32_t code = wide_pens[i] & ~kWideFlags;
             const uint32_t layer = (code & 0xf0000) == kWideColour && wide ? uint32_t(art_.Booked(wide->booked_pointer[code >> 24 & 127])) : 0u;
             return mk3art::Dot{code < 0x8000 ? int(code) : -1, false, (wide_pens[i] & kWideShade) != 0, layer ? layer << 24 | (wide_frame[i] & 0xffffff) : 0u, (code & 0xf0000) >= kWideMasked}; };
-        if (wide_soft_work && !filled && (art_.stage == mk3art::Stage::none || art_.low || (art_.risen && art_.above == mk3art::Stage::none)))
+        for (const auto& [to, from] : patched_) {
+            const size_t line = to / kFrameWidth * kWideWidth + mk5wide::kWideMargin, i = line + to % kFrameWidth;
+            wide_frame[i] = wide_frame[line + from % kFrameWidth]; wide_source[i] = int16_t(from % kFrameWidth); wide_blood[i] = 0;
+            if (draw_sampler.valid) draw_sampler.Generated(i);
+        }
+        const auto grown = [&](size_t i, int column) { wide_source[i] = int16_t(column); wide_blood[i] = 0; if (draw_sampler.valid) draw_sampler.Generated(i); };
+        if (wide_soft_work && look_mode && NoScenery() && !InFight()) mk5wide::CloseEnds(wide_frame.data(), unsigned(kFrameHeight), grown, mk5wide::kWideMargin);
+        if (wide_soft_work && !filled && (art_.stage == mk3art::Stage::none || art_.low || (art_.risen && art_.above == mk3art::Stage::none)) &&
+            !(look_mode && NoScenery() && mk5wide::FlatMargins(wide_frame.data(), unsigned(kFrameHeight), grown)))
             mk5wide::SoftMargins(wide_frame.data(), unsigned(kFrameHeight), mk5wide::StraightEnd(wide_frame.data(), unsigned(kFrameHeight), kWideShort), [&](size_t i) { wide_source[i] = kRaw; wide_blood[i] = 0;
                 if (draw_sampler.valid) draw_sampler.Generated(i); }, kWideShort, art_.low ? mk3art::Foot(art_, kWideWidth, kFrameHeight, art_.Fall(stood_[1]), dot) : 0);
         if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
@@ -391,6 +412,16 @@ struct Scanout {
         Bleed(f, wide_pens, kWideWidth, move);
         ShowSelect(f, wide_presentation, unsigned(kWideWidth));
     }
+    bool NoScenery() const { return art_.stage == mk3art::Stage::none && art_.above == mk3art::Stage::none && !art_.risen; }   // plain bands are a screen's, never a stage's
+    // A fight's mode, or the attract's demo fights: under an arena's limits, which the attract's pages can keep, and with an arena's palette held.
+    bool Fighting() const {
+        if (look_fight && look_fight()) return true;
+        if (!look_stage || !look_stage() || !look_slot) return false;
+        for (unsigned s = 0; s < 128; ++s) if (const uint32_t p = look_slot(s)) for (const auto& k : mk3art::kKeys) if (k.palette == p) return true;
+        return false;
+    }
+    bool InFight() const { return (look_arena & 3) || Fighting(); }   // and the frame after: a picture can leave the screen after its palettes
+    std::vector<std::pair<size_t, size_t>> patched_;   // the frame's pixels that took the wall's own stone, and from where (mk5finish::Patch)
     void ResetPartial() { last_partial_scan = 0; }   // scanline-0 timer: reset_partial_updates
 
     // update_partial(vcount) with the TMS registers and video RAM at that instant.
@@ -472,6 +503,7 @@ struct Scanout {
     void ReadCamera() { if (layers && look_rom && look_camera) { stood_ = camera_; if (!look_stage || look_stage() || !art_) camera_ = built_ ? *built_ : look_camera(); } }
     void Built() { if (look_camera) built_ = look_camera(); }   // the host, as the game begins to draw a page (mk3::wide::kQueueReset)
     void ReadArt(const std::vector<uint16_t>& palette) {
+        if (look_mode) look_arena = uint8_t(look_arena << 1 | int(Fighting()));
         art_.Read(look_slot && look_rom && look_camera && (!look_stage || look_stage() || art_) ? stages : 0, look_slot, look_rom, palette); layers->blood.liquid = bool(art_);
         // Advance once per game frame, including held frames, before either aspect ratio takes the picture.
         static_assert(mk5stage::kStages3 + unsigned(mk3art::Stage::soul) == mk5storm::Storm::soul);
@@ -528,6 +560,11 @@ struct Scanout {
             presentation.resize(frame.size());
             backdrop.resize(frame.size());
             const uint32_t* const shown_pens = presentation_pens.data(); uint32_t* const shown = presentation.data();
+            auto finish = look_mode && look_ram ? mk5finish::Read3(look_mode(), [&](unsigned slot) {
+                const uint32_t at = mk3::wide::kPaletteTable + slot * mk3::wide::kPaletteEntry;
+                return uint32_t(look_ram(at)) | uint32_t(look_ram(at + 16)) << 16;
+            },shown_pens,kFrameWidth*mk5look23::kHudBand3) : mk5finish::Frame{};
+            finish.Picture(kFrameWidth, kFrameHeight, shown_pens, rgb);
             // A row of what is behind the pixels shown (`pens_`, `flag` a mark of theirs kept as kSceneryRgb): most show their own, the
             // same pen at the same place, so 16 at a time are taken as such and only a block with another pen looks at each. (The
             // observer's other marks name no colour: they are not compared.)
@@ -547,8 +584,24 @@ struct Scanout {
                 const uint32_t *const row_pens_ = shown_pens + y * kFrameWidth, *const behind = &backdrop_pens[(y + kTop) * kWidth + kLeft];
                 uint32_t *const row = shown + y * kFrameWidth, *const back = &backdrop[y * kFrameWidth];
                 for (size_t x = 0; x < size_t(kFrameWidth); ++x) row[x] = rgb(row_pens_[x]);
+                if (finish.active) finish.Row(kFrameWidth, line, [&](unsigned x, int = 0) {
+                    return uint16_t(row_pens_[x] & FloorBlood::kMark ? kBlackPen : row_pens_[x]);
+                }, row, nullptr, [](unsigned) { return false; });
                 under(back, behind, DmaLayers::kScenery, y);
             });
+            patched_.clear();
+            if (finish.active && finish.walled())
+                mk5finish::Patch(kFrameWidth, kFrameHeight, [&](int x, int y) {
+                    const uint32_t pen = shown_pens[size_t(y) * kFrameWidth + size_t(x)];
+                    return pen & FloorBlood::kMark ? uint8_t(0) : finish.Kind(uint16_t(pen), rgb(pen));
+                }, [&](int x, int y, int from) {
+                    const size_t line = size_t(y) * kFrameWidth, to = line + size_t(x), a = line + size_t(from);
+                    patched_.push_back({to, a}); presentation[to] = presentation[a]; backdrop[to] = backdrop[a];
+                });
+            if (look_mode && NoScenery() && !(wide && wide_present)) {
+                const auto grown = [&](size_t i, int column) { backdrop[i] = backdrop[i / kFrameWidth * kFrameWidth + size_t(column)]; };
+                if (!mk5wide::FlatMargins(presentation.data(), unsigned(kFrameHeight), grown, 0) && !InFight()) mk5wide::CloseEnds(presentation.data(), unsigned(kFrameHeight), grown, 0);
+            }
             fighter_work.Complete(frames + 1, fighters);
             if (fighters.serial) {
                 Rows([&](unsigned y) {

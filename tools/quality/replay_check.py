@@ -66,7 +66,21 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def mk2(captures, mutations=None, timeout=600, *, workers=None):
+def build_foundation(sources,exe,scratch,env,timeout):
+    """Share fast's -O2 objects with the Windows tree and integral replays."""
+    from tools.mk2 import package_native as package
+    from tools.quality import cpp_build, run as q
+    from tools.setup.paths import with_generated
+    if q.SYSTEM!='windows':
+        raise ValueError('The foundation replay build is Windows only')
+    args=cpp_build.route(with_generated([q.DEFAULT_CC,*q.fast_flags(),*sources,*package.LIBRARIES,'-o',exe]))
+    # Only the window needs UNICODE at compile time. Both the window and core are cached.
+    args['link_flags'][:0]=['-municode','-static']
+    return cpp_build.build(**args,scratch=scratch,env=env,timeout=timeout,
+                           unicode_sources=[ROOT/'native/src/mk5_window.cpp'])
+
+
+def mk2(captures, mutations=None, timeout=600, *, workers=None, reuse_foundation=False):
     """({name: the route's result, `cpu34` and `sha256` of each file}, build seconds). mutations: {name: (word, xor, cycle)}, seeded faults of the tests."""
     from tools.mk2 import package_native as package
     from tools.quality import run as q
@@ -74,9 +88,13 @@ def mk2(captures, mutations=None, timeout=600, *, workers=None):
     setup.inc_dir()
     with q.scratch_tree() as (scratch, cleanup):
         env, exe, spec = {'PATH': str(q.DEFAULT_CC.parent) + os.pathsep + os.environ['PATH']}, scratch / 'mk2-replay.exe', [f'workers {workers or os.cpu_count() or 1}']
-        built = q.command([q.DEFAULT_CC, *package.FLAGS, ROOT / 'native/tests/mk2_replay_main.cpp',
-                           *[ROOT / p for p in package.SOURCES if p != 'native/mk2/mk2_native_check.cpp'], *package.LIBRARIES, '-o', exe],
-                          scratch, cwd=ROOT, env=env, timeout=timeout)
+        sources = [ROOT / 'native/tests/mk2_replay_main.cpp',
+                   *[ROOT / p for p in package.SOURCES if p != 'native/mk2/mk2_native_check.cpp']]
+        if reuse_foundation and q.SYSTEM=='windows':
+            built = build_foundation(sources,exe,scratch,env,timeout)
+        else:
+            built = q.command([q.DEFAULT_CC,*package.FLAGS,*sources,*package.LIBRARIES,'-o',exe],
+                              scratch,cwd=ROOT,env=env,timeout=timeout)
         if not built['passed']:
             raise RuntimeError('MK2 replay build failed: ' + json.dumps(q.compact(built))[:3000])
         for name, c in captures.items():
@@ -95,6 +113,15 @@ def mk2(captures, mutations=None, timeout=600, *, workers=None):
     return {n: [r['cpu34'], r['sha256']] for n, r in rows.items()}, built['wall_seconds']
 
 
+def original_digest(o):
+    if o.get('passed') is not True:
+        raise ValueError('Original comparison did not pass')
+    files = {n: f['original_sha256'] for part in (o['memories'], o['dsp_terminal']['files']) for n, f in part.items()}
+    files.update({n: o['audio'][n]['sha256'] for n in ('DAC', 'speaker', 'PCM16')}, raster=o['raster']['original_sha256'],
+                 **{f'frame-{f["frame"]}': f['original_sha256'] for f in o['sampled_rasters']})
+    return digest([o['observed_cpu34'][0], files])
+
+
 def original_digests(reports):
     """The digests of the cases these reports of tools/mk2/replay.py --original approved, from the Original's own hashes."""
     out = set()
@@ -102,10 +129,7 @@ def original_digests(reports):
         for case in json.loads(path.read_text('utf-8')).get('cases', []):
             o = case.get('original') or {}
             if o.get('passed') is True and 'dsp_terminal' in o:
-                files = {n: f['original_sha256'] for part in (o['memories'], o['dsp_terminal']['files']) for n, f in part.items()}
-                files.update({n: o['audio'][n]['sha256'] for n in ('DAC', 'speaker', 'PCM16')}, raster=o['raster']['original_sha256'],
-                             **{f'frame-{f["frame"]}': f['original_sha256'] for f in o['sampled_rasters']})
-                out.add(digest([o['observed_cpu34'][0], files]))
+                out.add(original_digest(o))
     return out
 
 

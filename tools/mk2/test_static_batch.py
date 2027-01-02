@@ -251,6 +251,20 @@ class StaticBatchTests(unittest.TestCase):
             offset = (pc - static_batch.BASE) // 8
             self.assertTrue(any(start <= offset < end for start,end in data.items()))
         self.assertIn(0xff8e48d0, graph)
+        # Returned byte pointer and indexed field read. Preserve the EXGPC site and its candidate.
+        chain = (0xffa2bb60, 0xffa2bbf0, 0xffa2b720, 0xffa2b730, 0xffa2b760, 0xffa2c8b0,
+                 0xffa2c8c0, 0xffa2c8e0, 0xffa2bb80, 0xffa2bc10, 0xffa2bfb0, 0xffa2bfc0,
+                 0xffa5e830, 0xffa5e840, 0xffa5e870, 0xffa5ed70, 0xffa5ed90, 0xffa5eda0,
+                 0xffa5ee50, 0xffa5ee60, 0xffa5ee70, 0xffa5eea0)
+        listing = '\n'.join(f"{pc:08x} {' '.join(rows[pc][3].split())}" for pc in chain)
+        self.assertEqual(hashlib.sha256(listing.encode('ascii')).hexdigest(),
+                         'd2f3d3c049a580483a9fa8a28e0afb32cf0bd2e335e0b4eeb1380b30a3161a7b')
+        for address, size in ((0xffa2b660, 1), (0xffa5f0e0, 2)):
+            offset = (address - static_batch.BASE) // 8
+            self.assertEqual(data[offset], offset + size)
+        self.assertIn(0xffa2b660, graph[0xffa2b650])
+        self.assertIn(0xffa5f0c0, graph[0xffa5f0b0])
+        self.assertNotIn((0xffa5f0c0 - static_batch.BASE) // 8, data)
         for source, targets in (
                 (0xff819bf0, (0xff964e10,)), (0xff8cdab0, (0xffa0ecd0,)),
                 (0xffa0ef10, (0xff810f80,)), (0xff814770, (0xff814c90, 0xff814cd0, 0xff814780)),
@@ -261,6 +275,11 @@ class StaticBatchTests(unittest.TestCase):
             self.assertNotIn(source, open_edges['computed:'+op])
         for pc in (0xff9e0820, 0xffa4ee00):
             self.assertIn(pc, open_edges['computed:EXGPC'])
+            width, _, _, asm = rows[pc]
+            self.assertEqual(static_batch.successors(rom, pc, width, asm, 0)[0], ())
+            self.assertEqual(static_batch.successors(rom, pc, width, asm, 0, mk2=False)[0], (pc+width,))
+            start = (pc+width-static_batch.BASE)//8
+            self.assertEqual(data[start]-start, static_batch.EXGPC_DATA[pc+width][0])
         changed = bytearray(rom)
         changed[(0xff888fa0-static_batch.BASE)//8] ^= 1
         with self.assertRaisesRegex(ValueError, 'Observed jump table provenance differs'):

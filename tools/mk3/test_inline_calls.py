@@ -44,6 +44,8 @@ class InlineCalls(unittest.TestCase):
         got=generate.inline_calls(rom,rows,graph)
         want={pc+32+0x30 for pc in sites}|{0xff982520,0xff9825b0,0xff982330,0xff9823b0,0xff9822f0,0xff982290}
         self.assertEqual(got,want)
+        self.assertEqual(generate.inline_calls(rom,rows,graph,{0xff97ef90}),want)
+        self.assertEqual(generate.inline_calls(rom,rows,graph,{sites[0]}),want-{pc+32+0x30 for pc in sites[1:]})
         self.assertEqual(generate.inline_calls(rom,rows,{pc:() for pc in sites}),set(),'only once the routine is in the closure')
 
     def test_reproducers_stop_without_the_rule_and_run_past_with_it(self):

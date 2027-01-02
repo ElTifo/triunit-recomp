@@ -189,13 +189,14 @@ int playGame(const fs::path& root,int game){
     log("game-return exit="+std::to_string(backend.exitCode()));
     return int(backend.exitCode());
 }
+using Updates=Backend::Updates;
 struct App {
     HWND window=nullptr;Backend backend;std::unique_ptr<Renderer> graphics;
     std::unique_ptr<MenuMusic> menuMusic;
     std::vector<Control> controls;
     int selected=0,chosen=-1,hover=-1,pressed=-1,focus=0,category=0,page=pageOverview,setupFocus=0,reportGame=0;
     bool settings=false,details=false,closing=false,active=true,fullscreen=false,restoring=false,padReady=false;
-    bool requirementsAsked=false,setupBusy=false;std::wstring seenStatus;
+    bool requirementsAsked=false,setupBusy=false,autoChecked=false,startupCheck=false;std::wstring seenStatus;
     std::array<SetupRecord,gameCount> records{};std::array<std::vector<std::wstring>,gameCount> manifestChecks{};
     mk5pad::Devices pads;ULONGLONG nextPadRepeat=0;WORD padDirections=0;
     Config draft{};GameAdjustments draftAdjustments{};
@@ -496,7 +497,7 @@ struct App {
     Rect cardRect(int i)const{const float right=sidePanel().x-16,w=(right-contentLeft-14)/2;return {contentLeft+float(i%2)*(w+14),246+float(i/2)*218,w,206};}
     Rect folderField(Rect card)const{const float x=card.x+218;return {x,card.y+98,card.x+card.w-14-x,28};}
     Rect romRow(int i)const{return {contentLeft,290+float(i)*80,contentRight()-contentLeft,74};}
-    Rect buildRow(int i)const{return {contentLeft,228+float(i)*173,contentRight()-contentLeft,163};}
+    Rect buildRow(int i)const{return {contentLeft,228+float(i)*173,contentRight()-contentLeft,i>=supportedGames&&backend.updatesEnabled()?74.f:163.f};}
     std::vector<Button> pageButtons()const{
         std::vector<Button> b;const float x1=contentRight();
         if(page==pageOverview){
@@ -527,6 +528,17 @@ struct App {
                 b.push_back({95+i,{r.x+160,r.y+r.h-42,150,32},L"Open folder",done,styleNormal});
                 b.push_back({100+i,{r.x+320,r.y+r.h-42,150,32},L"Copy report",s.state=="failed"&&!s.active,styleNormal});
                 b.push_back({110+i,{x1-190,r.y+r.h-48,170,38},L"Play",ready(i)&&idle(i),stylePrimary});}
+            if(backend.updatesEnabled()){
+                const bool idleNow=!setupBusy&&!backend.running()&&backend.setupRequirements().usablePython()&&!backend.restartRequired();
+                const auto& version=backend.releaseVersion();
+                const auto mode=backend.updateMode();
+                const auto label=mode==Updates::Auto?L"Auto-update: On":mode==Updates::Off?L"Updates: Off":
+                                 mode==Updates::Notify?L"Notify only":L"Auto-update: Ask";
+                b.push_back({127,{x1-650,847,194,42},label,!setupBusy,styleNormal});
+                b.push_back({128,{x1-444,847,200,42},L"Check for updates",idleNow,styleNormal});
+                const auto action=backend.installingRelease()?L"Updating...":version.empty()?L"Install & restart":L"Install "+widen(version);
+                b.push_back({129,{x1-232,847,212,42},action,idleNow&&!version.empty()&&!backend.drawingFighters(),stylePrimary});
+            }
         }else if(page==pageLegal){
             b.push_back({120,{contentLeft+30,790,x1-contentLeft-60,44},
                          L"I own the original board / ROM files of the games I set up, and I obtained them legally.",true,styleCheck});
@@ -584,6 +596,7 @@ struct App {
         act(navIds[size_t(k)]);
     }
     void close(){
+        if(backend.installingRelease()){notice=L"Please wait for the update to finish.";return;}
         if(backend.installingTools()){notice=L"Wait for the portable tools to finish installing before closing.";return;}
         if(backend.running()){closing=true;ShowWindow(window,SW_MINIMIZE);}   // the game stays: the launcher leaves when it closes
         else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote(true);invalidate();}
@@ -619,6 +632,8 @@ struct App {
         if(id==264)draft.violence=!draft.violence;
     }
     void act(int id){
+        if(backend.installingRelease())return;
+        if(backend.restartRequired())return;
         hitTargets();
         auto it=std::find_if(controls.begin(),controls.end(),[&](const Control& c){return c.id==id;});if(it!=controls.end()&&!it->enabled)return;
         invalidate();
@@ -637,6 +652,16 @@ struct App {
         if(id>=110&&id<110+supportedGames){if(chosen!=id-110)selectMachine(id-110);page=pagePlay;focus=supportedGames;return;}
         if(id==120){backend.acknowledgeRoms(!backend.romsAcknowledged());notice=backend.romsAcknowledged()?L"Confirmation saved. You can verify and build your games.":L"Confirmation withdrawn.";return;}
         if(id>=121&&id<=123){openPath(backend.root()/std::array<const wchar_t*,3>{L"DISCLAIMER.md",L"THIRD_PARTY_NOTICES.md",L"LICENSE"}[size_t(id-121)]);return;}
+        if(id==127){
+            autoChecked=true;
+            const auto mode=backend.updateMode();
+            const auto next=mode==Updates::Auto?Updates::Notify:mode==Updates::Notify?Updates::Off:Updates::Auto;
+            notice=!backend.setUpdateMode(next)?L"Could not save the update preference.":
+                next==Updates::Auto?L"At startup, TriUnit will install stable GitHub updates and restart automatically.":
+                next==Updates::Notify?L"TriUnit will check at startup. You choose when to install.":L"Automatic checks off.";
+            return;
+        }
+        if(id==128||id==129){autoChecked=true;startupCheck=false;backend.updateRelease(id==129);setupBusy=backend.updating();notice=backend.status();return;}
         if(id==124){backend.checkRequirements();notice=L"Checking Python and the compiler...";return;}
 #ifdef _WIN32
         if(id==125){
@@ -812,6 +837,42 @@ struct App {
         const WORD direction=buttons&0x000f;if(direction!=padDirections){padDirections=direction;nextPadRepeat=now+350;}else if(direction&&now>=nextPadRepeat){edge|=direction;nextPadRepeat=now+90;}
         padActions(edge);
     }
+    bool askAutoUpdate(){
+        const auto message=L"TriUnit "+widen(backend.releaseVersion())+
+            L" is available on GitHub. Install it now and automatically install future stable releases at startup?\n\n"
+            L"TriUnit restarts after installation. Choose No for notifications only. You can change this on Build.";
+#ifdef _WIN32
+        return MessageBoxW(window,message.c_str(),productName,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES;
+#else
+        const SDL_MessageBoxButtonData choices[]={{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,0,"No"},{0,1,"Yes"}};
+        const auto body=posixwin::utf8(message.c_str());
+        const SDL_MessageBoxData box{SDL_MESSAGEBOX_INFORMATION,posixwin::sdl(window),"TriUnit",body.c_str(),2,choices,nullptr};
+        int choice=0;return SDL_ShowMessageBox(&box,&choice)&&choice==1;
+#endif
+    }
+    void pollUpdates(){
+        if(backend.running()||closing||finishing){startupCheck=false;return;}
+        if(setupBusy)return;
+        if(requirementsAsked&&!autoChecked&&backend.setupRequirements().usablePython()){
+            autoChecked=true;
+            if(backend.updateMode()!=Updates::Off){
+                backend.updateRelease(false);startupCheck=setupBusy=backend.updating();notice=backend.status();
+            }
+            return;
+        }
+        if(!startupCheck)return;
+        startupCheck=false;
+        if(backend.releaseVersion().empty()||settings||backend.drawingFighters())return;
+        if(backend.updateMode()==Updates::Ask){
+            const bool consent=askAutoUpdate();
+            if(!backend.setUpdateMode(consent?Updates::Auto:Updates::Notify)){
+                notice=L"Could not save update preference. Use Build to install manually.";return;
+            }
+        }
+        if(backend.updateMode()==Updates::Auto){
+            backend.updateRelease(true);setupBusy=backend.updating();notice=backend.status();
+        }
+    }
     void poll(){
         const auto now=GetTickCount64();
         if(now<nextPoll)return;
@@ -825,6 +886,9 @@ struct App {
         if(backend.status()!=seenStatus){seenStatus=backend.status();if(busy||setupBusy)notice=seenStatus;}
         if(setupBusy&&!busy)availabilityDue=0;
         setupBusy=busy;
+        if(backend.restartRequired()){DestroyWindow(window);return;}
+        pollUpdates();
+        if(backend.installingRelease())return;
         if(availability.valid()&&availability.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             const auto ready=availability.get();
             mk1Available=ready[0];mk2Available=ready[1];mk3Available=ready[2];
@@ -1097,6 +1161,11 @@ struct App {
     void drawBuild(){
         auto& g=*graphics;const float x1=contentRight();const auto& req=backend.setupRequirements();
         g.text(L"Build",contentLeft,140,28,white,.5f);
+        if(backend.updatesEnabled()){
+            panel({contentLeft,831,x1-contentLeft,78});
+            g.text(L"TriUnit updates",contentLeft+20,846,20,white,.3f);
+            g.text(req.usablePython()?L"Restarts after installation":L"Requires Python 3.12+",contentLeft+20,875,14,muted,.1f);
+        }
         paragraph(L"Generates each game's C++ from your ROM files and compiles it on this machine, one game at a time.",contentLeft,180,15,x1-contentLeft-440,muted);
         const std::wstring tools=backend.installingTools()?L"Installing portable tools... See logs/portable.log":!req.checked?L"Checking Python and the compiler...":
             (req.python.empty()?L"Python 3 not found on PATH":L"Python "+widen(req.python))+L"  /  "+
@@ -1125,6 +1194,7 @@ struct App {
             else if(rec.outdated)line=L"Built by an older version of TriUnit Recomp: build it again to update this game.";
             else line=s.folder.empty()?L"Choose the ROM folder on the ROM Setup page first.":L"Not built yet.";
             g.text(fit(line,15,r.w-240),r.x+20,r.y+46,15,lineColor,.1f);
+            if(i>=supportedGames&&backend.updatesEnabled())continue;
             const Rect bar{r.x+20,r.y+70,r.w-240,12};g.rounded(bar,7,fieldFill);g.rounded(bar,7,panelEdge,1);
             if(sweep){const float p=float(std::fmod(t*.6,1.0));g.rounded({bar.x+(bar.w-bar.w*.25f)*p,bar.y,bar.w*.25f,bar.h},7,red);}
             else if(fraction>0)g.rounded({bar.x,bar.y,bar.w*std::min(fraction,1.f),bar.h},7,s.state=="failed"?gold:red);
@@ -1736,7 +1806,13 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
         const int n=WideCharToMultiByte(CP_UTF8,0,text.data(),int(text.size()),nullptr,0,nullptr,nullptr);std::string utf8(size_t(std::max(n,0)),'\0');
         if(n>0)WideCharToMultiByte(CP_UTF8,0,text.data(),int(text.size()),utf8.data(),n,nullptr,nullptr);
         utf8+="\n";
-        DWORD written=0;if(err&&err!=INVALID_HANDLE_VALUE)WriteFile(err,utf8.data(),DWORD(utf8.size()),&written,nullptr);return code;};
+        DWORD written=0;
+        if(code==2&&out&&out!=INVALID_HANDLE_VALUE){
+            const auto line="wrong-input game "+utf8;
+            WriteFile(out,line.data(),DWORD(line.size()),&written,nullptr);
+        }
+        if(err&&err!=INVALID_HANDLE_VALUE)WriteFile(err,utf8.data(),DWORD(utf8.size()),&written,nullptr);
+        return code;};
     const HANDLE singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");
     const bool open=GetLastError()==ERROR_ALREADY_EXISTS;struct MutexGuard{HANDLE h;bool owned;~MutexGuard(){if(owned)ReleaseMutex(h);CloseHandle(h);}} guard{singleton,!open};
     if(open)return fail(6,0,L"Close the TriUnit Recomp window first, then run the setup again.");
@@ -1744,6 +1820,7 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
     if(confirm&&!backend.romsAcknowledged()&&!backend.acknowledgeRoms(true))throw std::runtime_error("ROM ownership confirmation not saved");
     if(!backend.romsAcknowledged())return fail(3,0,L"Confirm that you own the original ROM files.");
     const auto wait=[&](const auto& report){while(backend.setupRunning()){report();Sleep(250);}report();};
+    if(!backend.setPrepareComplete(false))return fail(1,0,L"Could not clear the previous setup receipt in generated.");
     say(0,L"Checking Python and the compiler");backend.checkRequirements();wait([]{});
     const auto& r=backend.setupRequirements();
     // One sentence per cause: what was found, what is missing and what to install (issues #9 and #13).
@@ -1781,6 +1858,7 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
         if(backend.setupGame(i).state!="done"){const auto why=title+L": "+backend.failureText(i);if(failed.empty())failed=why+L" "+backend.failureHint(i);say(.05+.95*double(k+1)/double(found.size()),why);}
     }
     if(!failed.empty())return fail(1,1,failed);
+    if(!backend.setPrepareComplete(true))return fail(1,1,L"Could not save the setup receipt in generated.");
     say(1,L"Ready to play");return 0;
 }
 }
@@ -1798,6 +1876,8 @@ int launcherMain(){
         fs::path capture;bool captureSettings=false;int captureTab=-1,capturePage=-1,captureGame=-1,play=-1;
         // --ui-capture <png> [overview|roms|build|play|legal] / --settings-capture <png> [general|controls|support] /
         // --game-capture <png> <0|1|2> [picture|display|audio|arcade|art]: one deterministic frame (layout checks); nothing is saved.
+        const bool updated=args.size()==1&&args.front()==L"--updated";
+        if(updated)args.clear();
         if(!args.empty()){unattended=true;if(args[0]==L"--prepare")return prepare(root,args);
             const bool shot=args[0]==L"--ui-capture"||args[0]==L"--settings-capture",gameShot=args[0]==L"--game-capture";
             if(args[0]==L"--play"){
@@ -1812,6 +1892,8 @@ int launcherMain(){
                     if(gameShot||captureSettings){captureTab=-1;for(int k=gameShot?0:launcherTab;k<(gameShot?gameTabs:tabCount);++k)if(name==tabs[size_t(k)])captureTab=k;if(captureTab<0)throw std::runtime_error("unknown capture section");}
                     else{for(int k=0;k<5;++k)if(name==pages[size_t(k)])capturePage=k;if(capturePage<0)throw std::runtime_error("unknown capture page");}}}
             else throw std::runtime_error("unknown launcher argument");}
+        fs::path restart;
+        { // Release the single-instance lock and the renderer before starting the new version.
         HANDLE singleton=nullptr;if(capture.empty()){const auto name=launcherMutexName(root);singleton=CreateMutexW(nullptr,TRUE,name.c_str());if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);if(play>=0)return 6;auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
         struct MutexGuard{HANDLE h;~MutexGuard(){if(h){ReleaseMutex(h);CloseHandle(h);}}} mutexGuard{singleton};
         if(play>=0)return playGame(root,play);
@@ -1833,6 +1915,7 @@ int launcherMain(){
         app.window=window;SDL_SetWindowMinimumSize(window,768,512);SDL_SetWindowHitTest(window,App::hitTest,&app);
         struct WindowGuard{App& app;SDL_Window* h;~WindowGuard(){app.graphics.reset();SDL_DestroyWindow(h);}} windowGuard{app,window};
 #endif
+        if(updated){app.autoChecked=true;app.notice=L"TriUnit updated. Use Build to rebuild any games marked outdated.";}
         // A GPU reset (TDR) takes the device: build the renderer again, giving the driver a few seconds to come back. Issue #41
         // (GTX 1050): every device loss ended the launcher; Hi-Res Art drawing on the GPU is the likely trigger, not proven.
         const auto renew=[&]{app.graphics.reset();for(int t=0;;++t){try{app.graphics=std::make_unique<Renderer>(window);break;}catch(const DeviceLost&){if(t==9)throw;std::this_thread::sleep_for(std::chrono::milliseconds(500));}}app.stretched();};
@@ -1897,7 +1980,21 @@ int launcherMain(){
             SDL_WaitEventTimeout(nullptr,int(idleWaitMs(minimized,delay,left)));   // an event or the frame deadline
 #endif
         }
-        eventLog(root,"launcher-close frames="+std::to_string(app.graphics->frames()));return 0;
+        eventLog(root,"launcher-close frames="+std::to_string(app.graphics->frames()));
+        if(!app.backend.restartRequired())return 0;
+        restart=app.backend.verifiedRestartPath();
+        }
+        if(restart.empty())throw std::runtime_error("Updated launcher failed SHA-256 verification. Check the release files.");
+#ifdef _WIN32
+        STARTUPINFOW info{};info.cb=sizeof(info);PROCESS_INFORMATION process{};
+        std::wstring command=L"\""+restart.wstring()+L"\" --updated";
+        if(!CreateProcessW(restart.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,root.c_str(),&info,&process))
+            throw std::runtime_error("Update installed. Reopen TriUnit manually.");
+        CloseHandle(process.hThread);CloseHandle(process.hProcess);return 0;
+#else
+        execl(restart.c_str(),restart.c_str(),"--updated",static_cast<char*>(nullptr));
+        throw std::runtime_error("Update installed. Reopen TriUnit manually.");
+#endif
     }catch(const std::exception& e){try{if(!root.empty())eventLog(root,"fatal "+std::string(e.what()));}catch(...){}if(!unattended)MessageBoxW(nullptr,(L"The launcher could not start.\n\n"+widen(e.what())+L"\n\nKeep the EXE at the project root, next to native, build and roms.").c_str(),productName,MB_OK|MB_ICONERROR);return 4;}
 }
 #ifndef _WIN32
