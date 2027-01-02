@@ -50,6 +50,18 @@ inline std::shared_ptr<const Patch> Medal(const std::vector<float>& solid) {
     for (size_t i = 0; i < cover.size(); ++i) p->pixels[i] = 0xff000000u | uint32_t(std::clamp((cover[i] - .5f) * 2.2f + .5f, 0.f, 1.f) * 255) << 16 | uint32_t(std::clamp(far[i], 0.f, 1.f) * 255) << 8;
     return p;
 }
+// The emblem's dark parts. word(bit): a word of the program.
+template <class Word> std::shared_ptr<const mk5screens::Shape> Emblem(Word&& word, const std::vector<uint8_t>& graphics) {
+    auto shape = std::make_shared<mk5screens::Shape>(); auto& solid = shape->dark; static_assert(mk5screens::kShapeWide == kEmblemW && mk5screens::kShapeHigh == kEmblemH);
+    for (const Piece& e : kEmblem) {
+        const auto p = mk5draw::Decode({e.source, 0, uint16_t(e.width), uint16_t(e.height), e.command}, graphics).pixels;
+        for (unsigned y = 0; y < e.height; ++y) for (unsigned x = 0; x < e.width; ++x) {
+            const uint16_t pen = p[size_t(y) * e.width + x]; if (!pen || pen == mk5draw::kAbsent) continue;
+            const unsigned c = word(e.palette + 16 + 16 * pen); const auto wide = [](unsigned v) { v &= 31; return int(v << 3 | v >> 2); }; if (wide(c >> 10) - wide(c) <= 70) solid[size_t(e.y + int(y)) * kEmblemW + size_t(e.x + int(x))] = 1;   // the sun behind it is yellow to red
+        }
+    }
+    return shape;
+}
 // word(bit): a word of the program.
 template <class Word> std::shared_ptr<const Art> Load(Word&& word, const std::vector<uint8_t>& graphics) {
     const auto rgb = [&](uint32_t palette, unsigned pen) { const unsigned c = word(palette + 16 + 16 * pen); const auto wide = [](unsigned v) { return v << 3 | v >> 2; }; return 0xff000000u | wide(c >> 10 & 31) << 16 | wide(c >> 5 & 31) << 8 | wide(c & 31); };
@@ -64,14 +76,7 @@ template <class Word> std::shared_ptr<const Art> Load(Word&& word, const std::ve
         }
     }
     for (unsigned d = 0; d < 2; ++d) { const auto p = pens(kDigit[d].source, kDigit[d].width, 16, 0x9008); art->digit[d] = {kDigit[d].width, 16, {p.begin(), p.end()}}; }
-    std::vector<float> solid(size_t(kEmblemW) * kEmblemH, 0.f);
-    for (const Piece& e : kEmblem) {
-        const auto p = pens(e.source, e.width, e.height, e.command);
-        for (unsigned y = 0; y < e.height; ++y) for (unsigned x = 0; x < e.width; ++x) {
-            const uint16_t pen = p[size_t(y) * e.width + x]; if (!pen || pen == mk5draw::kAbsent) continue;
-            const uint32_t c = rgb(e.palette, pen); if (int(c >> 16 & 255) - int(c & 255) <= 70) solid[size_t(e.y + int(y)) * kEmblemW + size_t(e.x + int(x))] = 1;   // the sun behind it is yellow to red
-        }
-    }
+    const auto shape = Emblem(word, graphics); std::vector<float> solid(shape->dark.begin(), shape->dark.end());
     art->stone = Medal(solid); return art;
 }
 struct Follow {

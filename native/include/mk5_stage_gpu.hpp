@@ -10,6 +10,7 @@
 #include "mk5_select2_shader.hpp"
 #include "mk5_select3_shader.hpp"
 #include "mk5_select_sheet.hpp"
+#include "mk5_screens_shader.hpp"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -85,7 +86,7 @@ inline unsigned Grid(unsigned size,float rung){return (Rung(size*4,rung)+2*kGrid
 // The passes' constants (cbuffer U) but the first two, a pass's own: its target's size.
 inline constexpr unsigned kConstants=28;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
-inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
+inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena)||mk5screens::Is(arena);}
 // The painted stages, whose fighters are shown in their light; and the row (0..1) where the shadow at their feet starts, 15 lines over the feet, which goes with the floor (off once it leaves, and in the Pit II once somebody falls).
 inline constexpr bool Matched(unsigned arena){return (arena&&arena<mk5select::kArena3)||(arena>mk5stage::kStages2&&arena<=kStages&&!mk5select::Is(arena));}inline constexpr unsigned kLevelWide=134,kLevelHigh=64;
 inline constexpr float MatchedAs(bool matched,unsigned arena,bool lights){return !matched?0.f:lights?3.f:arena<=mk5stage::kStages2?1.f:2.f;}   // mk5_crt_shader.hpp's fighters_matched
@@ -95,6 +96,7 @@ inline float Ground(const mk5stage::StagePass& s){
     return s.fall<-8||(mk2&&second==8&&(s.strike!=0||s.wall!=0))?2.f:row+float(s.fall)/kHeight;}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
+    if(mk5screens::Is(s.arena)){const int which=int(s.screen);c[2]=float(s.tick)/54.7f;c[3]=float(width)/kWide*2560;std::memcpy(c+4,&which,4);c[5]=s.light;return;}
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.storm;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=s.arena==1||s.arena>mk5stage::kStages3?float(s.head):float(s.shape);c[15]=float(s.fall);
@@ -174,7 +176,7 @@ class Pipeline{
     static constexpr unsigned kSlots=11,kTables=64,kRtvs=160,kArtRtvs=kRtvs+10;
     const unsigned width_=mk5stage::gpu_width;ComPtr<ID3D12Device> device_;ComPtr<ID3D12DescriptorHeap> srv_,rtv_;ComPtr<ID3D12RootSignature> root_;UINT srv_stride_=0,rtv_stride_=0;unsigned table_=0,rtvs_=0;
     ComPtr<ID3D12PipelineState> lattice_,even_,masks_,actors_,down4_,down_hdr_,down_,sheet_down_,level_;
-    struct Shaders{ComPtr<ID3D12PipelineState> scene,floor,post;};std::array<Shaders,kStages+1> stage_;Shaders select_;ComPtr<ID3D12PipelineState> letters_,bake_;std::atomic<uint64_t> ready_{0};
+    struct Shaders{ComPtr<ID3D12PipelineState> scene,floor,post;};std::array<Shaders,kStages+1> stage_;Shaders select_,screen_;ComPtr<ID3D12PipelineState> screen_field_;mk5screens::Atlas atlas_;ComPtr<ID3D12Resource> atlas_at_,atlas_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT atlas_from_{};bool atlas_new_=false;unsigned screen_held_=0;ComPtr<ID3D12PipelineState> letters_,bake_;std::atomic<uint64_t> ready_{0};
     struct Plate{Image picture;ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT from{};enum{none,waiting,copied,ready} is=none;};std::array<Plate,kStages+1> plate_;
     std::vector<std::thread> makers_;std::atomic<bool> stop_{false};
     Image lat_,evened_,prep_[4],fig_,a_,b_,out_,light_,sheet_,text_,rock_,baked_[3];ComPtr<ID3D12Resource> sheet_upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT sheet_at_{};
@@ -250,7 +252,7 @@ public:
         makers_.emplace_back([this,ready]{try{
             const auto text=Text({});lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});even_=Make(text,"Even",{half});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});level_=Make(text,"Level",{half});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(uint64_t(1)<<(arena-1),std::memory_order_release);ready(uint64_t(1)<<(arena-1));};
-            for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
+            for(const unsigned k:{mk5select::kArena,mk5select::kArena2,mk5select::kArena3})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);if(k!=mk5select::kArena){const unsigned screens=k==mk5select::kArena2?mk5screens::kArena2:mk5screens::kArena3;MakeScreens(screens);arrived(screens);}}   // first: a game shows it before any stage; then its other screens
             std::atomic<unsigned> next{1};
             const auto stages=[&]{for(unsigned k;!stop_&&(k=next++)<=kStages;)if(kStage[k].source&&mk5stage::Wanted(k))try{   // a stage that fails stays the arcade's own
                 if(kStage[k].art[0]){const Art a=LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");MakePlate(k,a);}
@@ -264,6 +266,30 @@ public:
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=std::string(mk5select::kHead)+(arena==mk5select::kArena2?mk5select::kShader2:arena==mk5select::kArena3?mk5select::kShader3:mk5select::kShader);
         select_.scene=Make(t,"Scene",{half});bake_=Make(t,"Bake",{half,half,half});select_.floor=Make(t,"Floor",{half});letters_=Make(t,"Text",{rgba});select_.post=Make(t,"Post",{rgba});
     }
+    void MakeScreens(unsigned arena){
+        constexpr auto half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=mk5screens::kShader;
+        screen_field_=Make(t,"Field",{half});screen_.scene=Make(t,"Still",{half});screen_.floor=Make(t,"Mask",{half});screen_.post=Make(t,"Post",{DXGI_FORMAT_R8G8B8A8_UNORM});
+        atlas_=mk5screens::Build(arena);
+    }
+    // The screen's noises, once; its frame as a stage's.
+    void UploadScreen(const mk5stage::StagePass& s){
+        if(atlas_at_)return;
+        if(s.emblem)atlas_.Put(*s.emblem);
+        constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM;const auto d=Desc(atlas_.width,atlas_.height,1,bgra,D3D12_RESOURCE_FLAG_NONE);UINT64 bytes=0;device_->GetCopyableFootprints(&d,0,1,0,&atlas_from_,nullptr,nullptr,&bytes);
+        atlas_at_=Texture(d,D3D12_RESOURCE_STATE_COPY_DEST);atlas_upload_=buffer(device_.Get(),bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+        unsigned char* to=nullptr;D3D12_RANGE none{};check(atlas_upload_->Map(0,&none,reinterpret_cast<void**>(&to)));
+        for(unsigned y=0;y<atlas_.height;++y)std::memcpy(to+atlas_from_.Offset+size_t(y)*atlas_from_.Footprint.RowPitch,atlas_.pixels.data()+size_t(y)*atlas_.width,size_t(atlas_.width)*4);
+        atlas_upload_->Unmap(0,nullptr);atlas_.pixels={};atlas_new_=true;}
+    void DrawScreen(ID3D12GraphicsCommandList* c,const mk5stage::StagePass& s){
+        constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if(atlas_new_){atlas_new_=false;D3D12_TEXTURE_COPY_LOCATION d{},q{};d.pResource=atlas_at_.Get();d.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;q.pResource=atlas_upload_.Get();q.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;q.PlacedFootprint=atlas_from_;
+            c->CopyTextureRegion(&d,0,0,0,&q,nullptr);barrier(c,atlas_at_.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);}
+        const Input noise{atlas_at_.Get(),bgra},frame{colours_.Get(),bgra};
+        if(!rock_.width){const unsigned h=std::min(out_.height,1440u),w=std::max(1u,out_.width*h/out_.height);unsigned mips=1;while(mips<9&&(std::max(w,h)>>mips))++mips;
+            Target(rock_,w,h,mips,half);for(auto& i:baked_)Target(i,w,h,1,half);screen_held_=0;}   // the select screen's, which it draws again when it comes
+        if(screen_held_!=s.screen){screen_held_=s.screen;stone_=false;Pass(c,screen_field_.Get(),{&rock_},0,{noise});Pass(c,screen_.scene.Get(),{&baked_[0]},0,{noise,{},{},In(rock_,0)});}
+        Pass(c,screen_.floor.Get(),{&evened_},0,{noise,frame});
+        Pass(c,screen_.post.Get(),{&out_},0,{noise,frame,In(evened_),In(rock_,0),In(baked_[0])});}
     // Its sheet's parts that changed, into the upload buffer. The sheet is made the first time.
     void UploadSheet(const mk5select::Screen& s){
         using namespace mk5select;constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -288,7 +314,7 @@ public:
             const unsigned h=std::min(out_.height,1440u),w=std::max(1u,out_.width*h/out_.height);unsigned mips=1;while(mips<9&&(std::max(w,h)>>mips))++mips;
             Target(rock_,w,h,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);for(auto& i:baked_)Target(i,w,h,1,DXGI_FORMAT_R16G16B16A16_FLOAT);}
         const std::array<int,4> cursors{s.select.who[0],s.select.who[1],s.select.state[0],s.select.state[1]};
-        if(!stone_){draw(select_.scene.Get(),rock_);Mips(c,down_hdr_.Get(),rock_);Pass(c,bake_.Get(),{&baked_[0],&baked_[1],&baked_[2]},0,{{},{},{},In(rock_),{},{},{},{},In(lat_)});stone_=true;}   // rock_ is free after it: each frame's light
+        if(!stone_){draw(select_.scene.Get(),rock_);Mips(c,down_hdr_.Get(),rock_);Pass(c,bake_.Get(),{&baked_[0],&baked_[1],&baked_[2]},0,{{},{},{},In(rock_),{},{},{},{},In(lat_)});stone_=true;screen_held_=0;}   // rock_ is free after it: each frame's light
         if(!lettered_||cursors!=cursors_){draw(letters_.Get(),text_);lettered_=true;cursors_=cursors;}
         draw(select_.floor.Get(),rock_);Mips(c,down_hdr_.Get(),rock_);draw(select_.post.Get(),out_);}
     ~Pipeline(){stop_=true;for(auto& t:makers_)t.join();}
@@ -301,6 +327,8 @@ public:
     // The frame's scenery into the upload buffer (no submission in flight).
     void Upload(const mk5stage::StagePass& s){
         if(mk5select::Is(s.arena)){UploadSheet(s.select);return;}
+        if(mk5screens::Is(s.arena))UploadScreen(s);
+        else
         if(auto& p=plate_[s.arena];p.is==Plate::copied){p.upload.Reset();p.is=Plate::ready;}
         unsigned char* to=nullptr;D3D12_RANGE none{};check(upload_->Map(0,&none,reinterpret_cast<void**>(&to)));
         for(unsigned y=0;y<kHeight;++y){std::memcpy(to+colour_at_.Offset+size_t(y)*colour_at_.Footprint.RowPitch,s.colours.data()+size_t(y)*width_,width_*4);std::memcpy(to+kind_at_.Offset+size_t(y)*kind_at_.Footprint.RowPitch,s.kinds.data()+size_t(y)*width_,width_);}
@@ -319,10 +347,11 @@ public:
         ID3D12DescriptorHeap* heap=srv_.Get();c->SetDescriptorHeaps(1,&heap);c->SetGraphicsRootSignature(root_.Get());c->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if(fresh_){Pass(c,lattice_.Get(),{&lat_},0,{});fresh_=false;}
         if(mk5select::Is(s.arena)){DrawSelect(c,s,actors,large);return;}
-        const auto &st=stage_[s.arena],&up=stage_[s.above.arena];if(s.above.arena)ConstantsAbove(over_,constants_,s,width_,rung_);
+        const auto &st=stage_[mk5screens::Is(s.arena)?0:s.arena],&up=stage_[s.above.arena];if(s.above.arena)ConstantsAbove(over_,constants_,s,width_,rung_);
         if(pending_){pending_=false;const auto copy=[&](ID3D12Resource* to,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& from){barrier(c,to,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
                 D3D12_TEXTURE_COPY_LOCATION d{},q{};d.pResource=to;d.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;q.pResource=upload_.Get();q.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;q.PlacedFootprint=from;c->CopyTextureRegion(&d,0,0,0,&q,nullptr);barrier(c,to,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);};
             copy(colours_.Get(),colour_at_);copy(kinds_.Get(),kind_at_);}
+        if(mk5screens::Is(s.arena)){DrawScreen(c,s);return;}
         auto& plate=plate_[s.arena];
         if(plate.is==Plate::waiting){D3D12_RESOURCE_BARRIER b{};b.Transition={plate.picture.at.Get(),0,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST};c->ResourceBarrier(1,&b);
             D3D12_TEXTURE_COPY_LOCATION d{},q{};d.pResource=plate.picture.at.Get();d.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;q.pResource=plate.upload.Get();q.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;q.PlacedFootprint=plate.from;c->CopyTextureRegion(&d,0,0,0,&q,nullptr);

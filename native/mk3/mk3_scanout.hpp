@@ -140,8 +140,19 @@ struct Scanout {
         if (look_mode && look_ram && look_rom && look_graphics && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5select::kArena3 - 1) & 1))
             select_.Read(look_mode(), look_ram, look_rom, *look_graphics);
         else { select_.now = {}; select_.open = false; }
+        ReadScreen();
+    }
+    mk5screens::Follow other_;   // the film's page, which it paints a background for (mk5_screens.hpp)
+    void ReadScreen() {
+        bool photo = false, words = false;
+        if (look_mode && look_slot && look_rom && look_mode() == 1 && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (mk5screens::kArena3 - 1) & 1))
+            for (unsigned i = 0; i < 90; ++i) { const uint32_t p = look_slot(i); photo |= p == 0xffcd43d0; words |= p == 0xfff66780; }
+        other_.Read(photo && words ? mk5screens::kFilm : mk5screens::kNone, 256);
     }
     void ShowSelect(mk5presentation::FighterFrame& f, const std::vector<uint32_t>& shown, unsigned width) {
+        if (!select_.now && other_.See(shown, frames)) {
+            auto& s = f.dressing.stage; s = {}; s.arena = mk5screens::kArena3; s.screen = other_.screen; s.tick = uint32_t(frames - other_.since); s.colours = shown; s.kinds.assign(shown.size(), 0); return;
+        }
         if (!select_.now || !select_.See(shown.data(), width, unsigned(kFrameHeight))) return;
         if (select_.now.light == 0) f.layers.clear();
         auto& s = f.dressing.stage; s = {}; s.arena = mk5select::kArena3; s.tick = uint32_t(frames); s.select = select_.now; s.colours = shown; s.kinds.assign(shown.size(), 0);

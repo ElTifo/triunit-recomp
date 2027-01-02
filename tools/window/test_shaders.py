@@ -53,6 +53,10 @@ class Sources(unittest.TestCase):
             for entry in ("Scene", "Bake", "Floor", "Text", "Post"):
                 self.assertEqual(select.count(f"{'Baked' if entry == 'Bake' else 'float4'} {entry}("), 1)
                 self.assertEqual(entries[f"{name}-{entry.lower()}.fragment"], (entry, 10))
+        screens = shaders.sources()["screens"]                                   # the other screens': both raw literals
+        for entry in ("Field", "Still", "Mask", "Post"):
+            self.assertEqual(screens.count(f"float4 {entry}("), 1)
+            self.assertEqual(entries[f"screens-{entry.lower()}.fragment"], (entry, 10))
         for name in ("stage-3", "stage-7"):
             self.assertNotIn("register(t10", found[name])
         for name in ("stage-1", "stage-2", "stage-4", "stage-6"):     # their figures are the eleventh texture, theirs alone

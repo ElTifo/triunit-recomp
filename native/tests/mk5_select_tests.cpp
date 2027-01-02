@@ -402,5 +402,17 @@ int main() try {
     // Lift
     mk5presentation::FighterFrame fighters; fighters.layers.resize(1); fighters.layers[0].y = 100; fighters.opaque_order.assign(size_t(10) * 20, 0); fighters.opaque_order[10 * kLift + 3] = 7;
     Lift(fighters, 10); verify(fighters.layers[0].y == 96 && fighters.opaque_order.size() == 200 && fighters.opaque_order[3] == 7 && fighters.opaque_order[199] == 0, "the fighters and their order, four rows up");
+    {   // the other screens (mk5_screens.hpp): the noise is numpy's default_rng(47).random(), the sheets'; each game's atlas; what is followed
+        mk5screens::Random random(47); for (const double want : {.741801995, .753668817, .465180538}) verify(std::abs(random.Next() - want) < 1e-8, "the sheets' noise");
+        for (const unsigned arena : {mk5screens::kArena2, mk5screens::kArena3}) { auto a = mk5screens::Build(arena); verify(a.width == 4096 && a.height <= 4096 && a.pixels.size() == size_t(a.width) * a.height, "the atlas is whole"); if (arena == mk5screens::kArena2) { mk5screens::Shape s; s.dark.back() = 1; a.Put(s); } }
+        mk5screens::Follow f; std::vector<uint32_t> page(400 * 254, 0xff000000u); f.Read(mk5screens::kPresents, 300); verify(!f.See(page, 5) && f.light == 256, "its palettes come before its page");
+        std::fill_n(page.begin(), 1000, 0xffffffffu); verify(f.See(page, 7) && f.See(page, 9) && f.since == 7, "its page: it starts here");
+        f.Read(mk5screens::kPresents, 20); std::fill(page.begin(), page.end(), 0xff000000u); verify(f.See(page, 11) && f.since == 7, "faded out, it is still there");
+        f.Read(mk5screens::kSound, 256); verify(!f.See(page, 12), "another screen waits for its page"); f.Read(mk5screens::kNone, 256); verify(!f.See(page, 13), "no screen");
+        page.assign(page.size(), 0xff0000ffu); f.Read(mk5screens::kSound, 256); verify(f.See(page, 14), "the plate's page"); f.Read(mk5screens::kKontinues, 256); verify(f.See(page, 15) && f.screen == mk5screens::kSound, "its palettes go before its page: it stays");
+        page[0] = 0xffffffffu; verify(!f.See(page, 16), "a whole page is not the letters' screen, though its palette is there");
+        std::fill(page.begin() + 600, page.end(), 0xff000000u); verify(f.See(page, 17) && f.screen == mk5screens::kKontinues && f.since == 17, "the letters' screen");
+        verify(f.See(page, 9) && f.since == 9, "a state from before");
+    }
     std::cout << "select screen: ok\n"; return 0;
 } catch (const std::exception& e) { std::cerr << "select screen: " << e.what() << '\n'; return 1; }
