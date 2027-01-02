@@ -120,11 +120,11 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                     Bleed(0);fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
             auto& f=fighter_complete;
-            const auto put=[&](int x,int y,int from){   // a pixel of the arcade's frame takes another's of its row
+            const auto put=[&](int x,int y,int from){   // a pixel of the arcade's frame takes another's of its row; the fighters stay as they are, over it
                 const size_t line=size_t(y)*width_,to=line+size_t(x),a=line+size_t(from);
-                complete[to]=complete[a];
                 if(!backdrop_complete.empty())backdrop_complete[to]=backdrop_complete[a];
-                if(f.serial){f.underlay[to]=f.underlay[a];if(!f.backdrop.empty())f.backdrop[to]=f.backdrop[a];}
+                if(!f.serial)complete[to]=complete[a];
+                else{f.underlay[to]=f.underlay[a];if(!f.backdrop.empty())f.backdrop[to]=f.backdrop[a];if(!f.covered[to])complete[to]=f.underlay[to];}
                 if(!wide_video || wide_work.size()!=size_t(kWideWidth)*height_)return;
                 const size_t wide=size_t(y)*kWideWidth+(kWideWidth-width_)/2;
                 wide_work[wide+size_t(x)]=wide_work[wide+size_t(from)];
@@ -148,7 +148,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                 }
             }else if(presentation && !wide_video && !art_done && width_==unsigned(mk5wide::kVisible)){
                 const auto grown=[&](size_t i,int column){put(int(i%width_),int(i/width_),column);};
-                if(!mk5wide::FlatMargins(complete.data(),height_,grown,0,title_field) && !fight_mode && !arena_shown && !select.now)mk5wide::CloseEnds(complete.data(),height_,grown,0);
+                auto* page=f.serial?f.underlay.data():complete.data();
+                if(!mk5wide::FlatMargins(page,height_,grown,0,title_field) && !fight_mode && !arena_shown && !select.now)mk5wide::CloseEnds(page,height_,grown,0);
             }
             if(!select.now)select_done={};
             else{const auto cell=select_done.cell;select_done=select.now;std::copy_n(cell.begin(),mk5select::kMedal,select_done.cell.begin());if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
